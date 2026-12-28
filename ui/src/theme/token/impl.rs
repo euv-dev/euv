@@ -34,7 +34,7 @@ impl ThemeKey {
         (ThemeTokens::scheme_index(scheme) << 1) | ThemeTokens::mode_index(mode)
     }
 
-    /// Reconstructs a `ThemeKey` from its canonical `0..34` lookup index.
+    /// Reconstructs a `ThemeKey` from its canonical lookup index (supporting both built-in `0..34` and `DesignScheme::Custom`).
     ///
     /// # Arguments
     ///
@@ -47,22 +47,27 @@ impl ThemeKey {
     pub const fn from_lut_index(index: usize) -> Option<Self> {
         let schemes: [DesignScheme; 17] = DesignScheme::all();
         let scheme_idx: usize = index >> 1;
-        if scheme_idx >= schemes.len() {
-            return None;
-        }
         let mode: ThemeMode = if (index & 1) == 0 {
             ThemeMode::Light
         } else {
             ThemeMode::Dark
         };
-        Some(schemes[scheme_idx].theme_key(mode))
+        if scheme_idx < schemes.len() {
+            return Some(schemes[scheme_idx].theme_key(mode));
+        }
+        let custom_id: usize = scheme_idx - schemes.len();
+        if custom_id <= u16::MAX as usize {
+            Some(DesignScheme::Custom(custom_id as u16).theme_key(mode))
+        } else {
+            None
+        }
     }
 
-    /// Copies the matching `ThemeTokens` bundle from `THEME_TOKENS_LUT` in O(1).
+    /// Resolves the matching `ThemeTokens` bundle from `THEME_TOKENS_LUT` or the custom scheme registry.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Compact 2-byte theme key.
+    /// - `Self` - Compact theme key.
     ///
     /// # Returns
     ///
@@ -70,7 +75,7 @@ impl ThemeKey {
     #[inline(always)]
     #[must_use]
     pub fn resolve(self) -> ThemeTokens {
-        *ThemeTokens::resolve_static(self)
+        ThemeTokens::resolve(self.get_scheme(), self.get_mode())
     }
 }
 
@@ -118,6 +123,7 @@ impl ThemeTokens {
             DesignScheme::Radix => 14,
             DesignScheme::Stripe => 15,
             DesignScheme::Supabase => 16,
+            DesignScheme::Custom(id) => 17 + (id as usize),
         }
     }
 
@@ -167,6 +173,7 @@ impl ThemeTokens {
             DesignScheme::Radix => (0x3E63DD, 0x6E8BFF),
             DesignScheme::Stripe => (0x554CE8, 0x8A84FF),
             DesignScheme::Supabase => (0x047857, 0x3ECF8E),
+            DesignScheme::Custom(_) => (0x18181B, 0xFAFAFA),
         };
         let is_dark: bool = matches!(mode, ThemeMode::Dark);
         let primary_hex: u32 = if is_dark {
@@ -362,6 +369,16 @@ impl ThemeTokens {
                 Color::hex(0x262626),
                 Color::hex(0x333333),
             ),
+            DesignScheme::Custom(_) => (
+                Color::hex(0xFAFAFA),
+                Color::hex(0xFFFFFF),
+                Color::hex(0xF4F4F5),
+                Color::hex(0xE4E4E7),
+                Color::hex(0x09090B),
+                Color::hex(0x111113),
+                Color::hex(0x18181B),
+                Color::hex(0x27272A),
+            ),
         };
         if is_dark {
             ThemePalette {
@@ -523,10 +540,16 @@ impl ThemeTokens {
     #[inline(always)]
     #[must_use]
     pub(crate) fn resolve_static(key: ThemeKey) -> &'static Self {
-        &THEME_TOKENS_LUT.get_or_init(Self::build_tokens_lut)[key.lut_index()]
+        let lut: &'static [Self; 34] = THEME_TOKENS_LUT.get_or_init(Self::build_tokens_lut);
+        let idx: usize = key.lut_index();
+        if idx < lut.len() {
+            &lut[idx]
+        } else {
+            &lut[Self::mode_index(key.get_mode())]
+        }
     }
 
-    /// Returns the compact 2-byte `ThemeKey` identifying this token bundle.
+    /// Returns the compact theme key identifying this token bundle.
     ///
     /// # Arguments
     ///
@@ -534,14 +557,14 @@ impl ThemeTokens {
     ///
     /// # Returns
     ///
-    /// - `ThemeKey` - Compact 2-byte `(scheme, mode)` key.
+    /// - `ThemeKey` - Compact `(scheme, mode)` key.
     #[inline(always)]
     #[must_use]
     pub fn key(&self) -> ThemeKey {
         ThemeKey::new(self.get_scheme(), self.get_mode())
     }
 
-    /// Resolves complete `ThemeTokens` for any `(DesignScheme, ThemeMode)` pair via O(1) static LUT lookup.
+    /// Resolves complete `ThemeTokens` for any `(DesignScheme, ThemeMode)` pair including `DesignScheme::Custom(id)`.
     ///
     /// # Arguments
     ///
@@ -550,10 +573,28 @@ impl ThemeTokens {
     ///
     /// # Returns
     ///
-    /// - `Self` - Compiled zero-allocation token bundle.
+    /// - `Self` - Compiled token bundle.
     #[inline(always)]
     #[must_use]
     pub fn resolve(scheme: DesignScheme, mode: ThemeMode) -> Self {
+        if let DesignScheme::Custom(id) = scheme {
+            if let Some(spec) = DesignScheme::custom_spec(id) {
+                let (palette, geometry): (ThemePalette, ThemeGeometry) = match mode {
+                    ThemeMode::Light => (spec.get_light_palette(), spec.get_light_geometry()),
+                    ThemeMode::Dark => (spec.get_dark_palette(), spec.get_dark_geometry()),
+                };
+                return Self {
+                    scheme,
+                    mode,
+                    palette,
+                    geometry,
+                };
+            }
+            let mut fallback: Self =
+                *Self::resolve_static(ThemeKey::new(DesignScheme::Shadcn, mode));
+            let _: &mut Self = fallback.set_scheme(scheme);
+            return fallback;
+        }
         *Self::resolve_static(ThemeKey::new(scheme, mode))
     }
 
@@ -772,6 +813,7 @@ impl ThemePalette {
                 self.get_warning_foreground(),
                 self.get_warning(),
             ),
+            SurfaceRole::Custom(colors) => return colors,
         };
         let opaque_bg: Color = blend_over(bg, self.get_background());
         SurfaceColors::new(
@@ -906,6 +948,9 @@ impl ThemePalette {
         hovered: bool,
         pressed: bool,
     ) -> SurfaceColors {
+        if let InteractionRole::Custom(colors) = role {
+            return colors.resolve(active, hovered, pressed);
+        }
         let idle_surface: SurfaceColors = match role {
             InteractionRole::SolidPrimary => self.surface(SurfaceRole::Primary),
             InteractionRole::SolidDestructive => self.surface(SurfaceRole::Destructive),
@@ -1002,6 +1047,7 @@ impl ThemePalette {
                     SurfaceColors::new(COLOR_TRANSPARENT, card_surface.get_fg(), COLOR_TRANSPARENT)
                 }
             }
+            InteractionRole::Custom(colors) => return colors.resolve(active, hovered, pressed),
         };
         if !hovered && !pressed {
             return idle_surface;
@@ -1055,8 +1101,113 @@ impl ThemePalette {
                 fixed_fg,
                 pressed,
             ),
+            InteractionRole::Custom(colors) => return colors.resolve(active, hovered, pressed),
         };
         SurfaceColors::new(next_bg, fixed_fg, fixed_border)
+    }
+}
+
+/// Const constructors for `SurfaceColors`.
+impl SurfaceColors {
+    /// Constructs a `SurfaceColors` triple in `const` contexts from explicit background, foreground, and border colors.
+    ///
+    /// # Arguments
+    ///
+    /// - `Color` - Surface fill color.
+    /// - `Color` - Foreground text / icon color.
+    /// - `Color` - Border stroke color.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed `SurfaceColors` triple.
+    #[must_use]
+    pub const fn from_colors(bg: Color, fg: Color, border: Color) -> Self {
+        Self { bg, fg, border }
+    }
+}
+
+/// Constructors and state resolution helpers for `CustomInteractionColors`.
+impl CustomInteractionColors {
+    /// Creates a `CustomInteractionColors` table applying the same `SurfaceColors` to all 6 states.
+    ///
+    /// # Arguments
+    ///
+    /// - `SurfaceColors` - Uniform surface color triple applied to idle, hover, pressed, and active states.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Uniform 6-state interaction color table.
+    #[must_use]
+    pub const fn uniform(surface: SurfaceColors) -> Self {
+        Self {
+            idle: surface,
+            hover: surface,
+            pressed: surface,
+            active_idle: surface,
+            active_hover: surface,
+            active_pressed: surface,
+        }
+    }
+
+    /// Creates a `CustomInteractionColors` table from idle, hover, pressed, and active surface colors.
+    ///
+    /// # Arguments
+    ///
+    /// - `SurfaceColors` - Resting inactive surface colors.
+    /// - `SurfaceColors` - Hovered inactive surface colors.
+    /// - `SurfaceColors` - Pressed inactive surface colors.
+    /// - `SurfaceColors` - Active / selected surface colors applied across active states.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Complete 6-state interaction color table.
+    #[must_use]
+    pub const fn from_states(
+        idle: SurfaceColors,
+        hover: SurfaceColors,
+        pressed: SurfaceColors,
+        active: SurfaceColors,
+    ) -> Self {
+        Self {
+            idle,
+            hover,
+            pressed,
+            active_idle: active,
+            active_hover: active,
+            active_pressed: active,
+        }
+    }
+
+    /// Resolves the exact `SurfaceColors` matching the `(active, hovered, pressed)` interaction state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Custom 6-state interaction color table.
+    /// - `bool` - Whether the control is active / selected.
+    /// - `bool` - Whether the pointer is hovering the control.
+    /// - `bool` - Whether the pointer is pressing the control.
+    ///
+    /// # Returns
+    ///
+    /// - `SurfaceColors` - Exact state-matched surface colors.
+    #[must_use]
+    pub const fn resolve(&self, active: bool, hovered: bool, pressed: bool) -> SurfaceColors {
+        let Self {
+            idle,
+            hover,
+            pressed: pressed_surface,
+            active_idle,
+            active_hover,
+            active_pressed,
+        } = *self;
+        match (active, pressed, hovered) {
+            (true, true, _) => active_pressed,
+            (true, false, true) => active_hover,
+            (true, false, false) => active_idle,
+            (false, true, _) => pressed_surface,
+            (false, false, true) => hover,
+            (false, false, false) => idle,
+        }
     }
 }
 
@@ -1210,7 +1361,7 @@ impl UiPersistedPrefs {
             UI_PREFS_KEY_VERSION,
             UI_PREFS_FORMAT_VERSION,
             UI_PREFS_KEY_SCHEME,
-            self.get_scheme().as_str(),
+            self.get_scheme().persisted_id(),
             UI_PREFS_KEY_MODE,
             self.get_mode_preference().as_str(),
             UI_PREFS_KEY_LOCALE,

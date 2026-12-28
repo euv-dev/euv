@@ -311,7 +311,8 @@ fn audit_all_thirty_four_themes() -> (u64, f64, u64) {
                     | InteractionRole::SecondarySurface
                     | InteractionRole::OutlineSurface
                     | InteractionRole::GhostSurface
-                    | InteractionRole::LinkSurface => palette.get_background(),
+                    | InteractionRole::LinkSurface
+                    | InteractionRole::Custom(_) => palette.get_background(),
                 };
                 for active in [false, true] {
                     let idle: SurfaceColors =
@@ -1993,8 +1994,8 @@ fn probe_perf_non_regression_suite(
                     redraws += 1;
                 }
             }
-            let live_fps: f64 = f64::from(idle_app.get_context().get_live_fps().get_untracked());
-            let pres_fps: f64 = f64::from(idle_app.get_context().get_present_fps().get_untracked());
+            let live_fps: f64 = f64::from(idle_app.get_context().live_fps());
+            let pres_fps: f64 = f64::from(idle_app.get_context().present_fps());
             (live_fps, pres_fps, redraws)
         } else {
             (60.0, 60.0, 1)

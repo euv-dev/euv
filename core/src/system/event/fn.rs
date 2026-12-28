@@ -30,17 +30,17 @@ pub(crate) fn dispatch_system_event_listeners(event: &SystemEvent) {
     invoke_system_callbacks(callbacks, event);
 }
 
-/// Dispatches `event` synchronously to listeners owned by any reactive scope within `scopes`.
+/// Dispatches `event` synchronously to listeners owned by any tag within `owner_tags`.
 ///
 /// # Arguments
 ///
-/// - `&[ScopeId]` - Root scope identifiers defining the target page or component subtree.
+/// - `&[u64]` - Root owner tags defining the target page or component subtree.
 /// - `&SystemEvent` - System event payload (`Appear` or `Disappear`).
-pub(crate) fn dispatch_system_event_to_scopes(scopes: &[ScopeId], event: &SystemEvent) {
+pub(crate) fn dispatch_system_event_to_owner_tags(owner_tags: &[u64], event: &SystemEvent) {
     let callbacks: Vec<SystemEventCallback> = SYSTEM_EVENT_HUB
         .try_with(|cell: &RefCell<SystemEventHub>| {
             cell.try_borrow()
-                .map(|hub: Ref<'_, SystemEventHub>| hub.snapshot_for_scopes(scopes))
+                .map(|hub: Ref<'_, SystemEventHub>| hub.snapshot_for_owner_tags(owner_tags))
                 .unwrap_or_default()
         })
         .unwrap_or_default();
@@ -142,21 +142,18 @@ pub(crate) fn on_system_event<CallbackFn>(handler: CallbackFn) -> SystemEventSub
 where
     CallbackFn: FnMut(&SystemEvent) + 'static,
 {
-    let owner_scope: Option<ScopeId> = with_runtime(
-        |runtime_ref: &mut ReactiveRuntime| runtime_ref.current_scope_id(),
-        None,
-    );
+    let owner_tag: Option<u64> = core_current_owner_tag();
     let callback: SystemEventCallback = Rc::new(RefCell::new(handler));
     let id: u64 = SYSTEM_EVENT_HUB
         .try_with(|cell: &RefCell<SystemEventHub>| {
             cell.try_borrow_mut()
-                .map(|mut hub: RefMut<'_, SystemEventHub>| hub.register(owner_scope, callback))
+                .map(|mut hub: RefMut<'_, SystemEventHub>| hub.register(owner_tag, callback))
                 .unwrap_or(0)
         })
         .unwrap_or(0);
     let sub: SystemEventSubscription = SystemEventSubscription::new(id);
-    if owner_scope.is_some() && id != 0 {
-        on_cleanup(move || {
+    if owner_tag.is_some() && id != 0 {
+        core_register_current_owner_cleanup(move || {
             sub.unsubscribe();
         });
     }
@@ -548,46 +545,6 @@ where
     })
 }
 
-/// Returns the reactive `Signal<AppState>` from the active ambient `Context`.
-///
-/// # Returns
-///
-/// - `Signal<AppState>` - Reactive application lifecycle state signal.
-#[must_use]
-pub(crate) fn use_app_state() -> Signal<AppState> {
-    current_context().app_state_signal()
-}
-
-/// Returns the reactive `Signal<ThemeMode>` from the active ambient `Context`.
-///
-/// # Returns
-///
-/// - `Signal<ThemeMode>` - Reactive OS light/dark theme signal.
-#[must_use]
-pub(crate) fn use_system_theme() -> Signal<ThemeMode> {
-    current_context().get_theme_mode()
-}
-
-/// Returns the reactive `Signal<NetworkStatus>` from the active ambient `Context`.
-///
-/// # Returns
-///
-/// - `Signal<NetworkStatus>` - Reactive network connectivity status signal.
-#[must_use]
-pub(crate) fn use_network_status() -> Signal<NetworkStatus> {
-    current_context().get_network_status()
-}
-
-/// Returns the reactive `Signal<f32>` carrying current soft keyboard height in logical pixels.
-///
-/// # Returns
-///
-/// - `Signal<f32>` - Reactive keyboard height signal (`0.0` when hidden).
-#[must_use]
-pub(crate) fn use_keyboard_height() -> Signal<f32> {
-    current_context().get_keyboard_height()
-}
-
 /// Subscribes a scoped handler invoked whenever a 6-DOF gyroscope/accelerometer sample arrives.
 ///
 /// # Arguments
@@ -596,7 +553,7 @@ pub(crate) fn use_keyboard_height() -> Signal<f32> {
 ///
 /// # Returns
 ///
-/// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+/// - `SystemEventSubscription` - Subscription handle auto-cleaned on owner scope disposal.
 pub(crate) fn on_device_motion<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut(DeviceMotionSample) + 'static,
@@ -606,26 +563,6 @@ where
             handler(*sample);
         }
     })
-}
-
-/// Returns the reactive `Signal<SafeAreaInsets>` from the active ambient `Context`.
-///
-/// # Returns
-///
-/// - `Signal<SafeAreaInsets>` - Reactive display safe-area insets signal.
-#[must_use]
-pub(crate) fn use_safe_area() -> Signal<SafeAreaInsets> {
-    current_context().get_safe_area()
-}
-
-/// Returns the reactive `Signal<DeviceMotionSample>` from the active ambient `Context`.
-///
-/// # Returns
-///
-/// - `Signal<DeviceMotionSample>` - Reactive screen-aligned 6-DOF device motion signal.
-#[must_use]
-pub(crate) fn use_device_motion() -> Signal<DeviceMotionSample> {
-    current_context().get_device_motion()
 }
 
 /// Requests Web browser gyroscope/accelerometer permission (required by iOS Safari inside a user gesture) and attaches sensor listeners.

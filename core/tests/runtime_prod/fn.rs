@@ -10,7 +10,6 @@ fn bridged_theme_reader_dark() -> ThemeMode {
 
 #[test]
 fn ui_dispatcher_multithreaded_stress_priority_ordering_and_wakeup_coalescing() {
-    reset_reactive_runtime();
     let dispatcher: UiDispatcher =
         UiDispatcher::with_capacity(2_048, DispatchBackpressurePolicy::RejectNew);
     let wakeups: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
@@ -102,35 +101,6 @@ fn ui_dispatcher_multithreaded_stress_priority_ordering_and_wakeup_coalescing() 
         .map(|guard: MutexGuard<'_, Vec<&'static str>>| guard.clone())
         .unwrap_or_default();
     assert_eq!(recorded, vec!["crit-1", "norm-1", "norm-2", "bg-1"]);
-    let reactive_counter: Signal<i32> = Signal::new(10i32);
-    let effect_runs: Rc<Cell<usize>> = Rc::new(Cell::new(0));
-    let effect_runs_clone: Rc<Cell<usize>> = effect_runs.clone();
-    let _effect: Effect = Effect::new(move || {
-        let _: i32 = reactive_counter.get();
-        effect_runs_clone.set(effect_runs_clone.get() + 1);
-    });
-    assert_eq!(effect_runs.get(), 1);
-    let reactive_dispatch: UiDispatcher = dispatcher.clone();
-    let bg_thread: JoinHandle<()> = thread::spawn(move || {
-        assert!(
-            reactive_dispatch
-                .dispatch(move || {
-                    let _: bool = reactive_counter.set(21i32);
-                })
-                .is_ok()
-        );
-        assert!(
-            reactive_dispatch
-                .dispatch(move || {
-                    let _: bool = reactive_counter.set(42i32);
-                })
-                .is_ok()
-        );
-    });
-    assert!(bg_thread.join().is_ok());
-    let _: UiDrainSummary = dispatcher.drain_all();
-    assert_eq!(reactive_counter.get(), 42i32);
-    assert_eq!(effect_runs.get(), 2);
     let reject_dispatcher: UiDispatcher =
         UiDispatcher::with_capacity(2, DispatchBackpressurePolicy::RejectNew);
     assert!(reject_dispatcher.dispatch(|| {}).is_ok());

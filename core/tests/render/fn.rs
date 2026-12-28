@@ -23,7 +23,6 @@ fn rounded_rect_rasterizes_on_a_default_sized_thread_stack() {
 
 #[test]
 fn cross_platform_pixel_parity_across_all_seven_platforms_and_render_modes() {
-    reset_reactive_runtime();
     let mut hashes: Vec<u64> = Vec::new();
     for platform in PlatformKind::all_targets().into_iter() {
         let backend: HeadlessPlatform =
@@ -136,7 +135,6 @@ fn hardware_renderer_batches_primitives_and_selects_native_shaders() {
 
 #[test]
 fn app_run_frames_steps_multiple_frames_and_exits_on_close_event() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(200, 120).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -515,7 +513,6 @@ fn nil_metal_drawable_failures_release_retained_staging_slots() {
 
 #[test]
 fn transparent_canvas_hover_skips_gray_box_and_hardware_has_readback_framebuffer() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(240, 120).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -582,7 +579,6 @@ fn transparent_canvas_hover_skips_gray_box_and_hardware_has_readback_framebuffer
 
 #[test]
 fn lossless_multi_dpi_viewport_gaussian_shadow_and_supersampled_edges() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(411, 914).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -667,7 +663,6 @@ fn lossless_multi_dpi_viewport_gaussian_shadow_and_supersampled_edges() {
 
 #[test]
 fn translucent_rounded_rect_has_uniform_interior_and_no_nested_hover_tint() {
-    reset_reactive_runtime();
     let mut renderer: SoftwareRenderer =
         SoftwareRenderer::with_config(240, 120, RenderConfig::software());
     let mut display_list: DisplayList = DisplayList::default();
@@ -770,7 +765,6 @@ fn translucent_rounded_rect_has_uniform_interior_and_no_nested_hover_tint() {
 
 #[test]
 fn portal_dismiss_wrapper_and_dialog_barrier_never_tint_backdrop_on_tab_hover() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 300).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -859,7 +853,6 @@ fn portal_dismiss_wrapper_and_dialog_barrier_never_tint_backdrop_on_tab_hover() 
 
 #[test]
 fn touch_scroll_thumb_lift_reversal_never_flings_backward() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -939,9 +932,10 @@ fn touch_scroll_thumb_lift_reversal_never_flings_backward() {
 
 #[test]
 fn keyboard_tab_cycling_and_enter_activation_drive_focus_and_scroll() {
-    reset_reactive_runtime();
-    let clicks_a: Signal<u32> = Signal::new(0);
-    let clicks_b: Signal<u32> = Signal::new(0);
+    let clicks_a: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let clicks_b: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let clicks_a_cb: Rc<Cell<u32>> = Rc::clone(&clicks_a);
+    let clicks_b_cb: Rc<Cell<u32>> = Rc::clone(&clicks_b);
     let mut scroll_id: NodeId = NodeId::default();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 320).set_render(RenderConfig::software());
@@ -966,7 +960,7 @@ fn keyboard_tab_cycling_and_enter_activation_drive_focus_and_scroll() {
                 .cursor(CursorIcon::Pointer),
         );
         ctx.on_click(btn_a, move |_: &Event| {
-            let _: bool = clicks_a.set(clicks_a.get_untracked() + 1);
+            clicks_a_cb.set(clicks_a_cb.get() + 1);
         });
         let btn_b: NodeId = ctx.view(
             Style::default()
@@ -975,7 +969,7 @@ fn keyboard_tab_cycling_and_enter_activation_drive_focus_and_scroll() {
                 .cursor(CursorIcon::Pointer),
         );
         ctx.on_click(btn_b, move |_: &Event| {
-            let _: bool = clicks_b.set(clicks_b.get_untracked() + 1);
+            clicks_b_cb.set(clicks_b_cb.get() + 1);
         });
         ctx.append(node_id, btn_a);
         ctx.append(node_id, btn_b);
@@ -1013,8 +1007,8 @@ fn keyboard_tab_cycling_and_enter_activation_drive_focus_and_scroll() {
         KeyEvent::new(KeyCode::PageDown, Modifiers::default(), false),
     ));
     let _: FrameStats = app.step_frame().unwrap();
-    assert_eq!(clicks_a.get_untracked(), 1);
-    assert_eq!(clicks_b.get_untracked(), 1);
+    assert_eq!(clicks_a.get(), 1);
+    assert_eq!(clicks_b.get(), 1);
     let scrolled_y: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(scroll_id)
@@ -1030,7 +1024,6 @@ fn keyboard_tab_cycling_and_enter_activation_drive_focus_and_scroll() {
 
 #[test]
 fn layout_single_pass_and_translation_cache_skip_clean_sibling_subtrees() {
-    reset_reactive_runtime();
     let scene: SceneHandle = SceneHandle::new_tree();
     let mut ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
     let page: NodeId = ctx.view(
@@ -1095,7 +1088,6 @@ fn layout_single_pass_and_translation_cache_skip_clean_sibling_subtrees() {
 
 #[test]
 fn aspect_ratio_and_auto_height_centered_column_keep_children_visible_inside_bounds() {
-    reset_reactive_runtime();
     let scene: SceneHandle = SceneHandle::new_tree();
     let mut ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
     let page: NodeId = ctx.view(
@@ -1173,8 +1165,8 @@ fn aspect_ratio_and_auto_height_centered_column_keep_children_visible_inside_bou
 
 #[test]
 fn tap_jitter_and_right_edge_touch_cause_zero_scroll_drift_and_ime_focus_syncs() {
-    reset_reactive_runtime();
-    let clicks: Signal<u32> = Signal::new(0);
+    let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let clicks_cb: Rc<Cell<u32>> = Rc::clone(&clicks);
     let mut scroll_id: NodeId = NodeId::default();
     let mut btn_id: NodeId = NodeId::default();
     let mut inp_id: NodeId = NodeId::default();
@@ -1216,7 +1208,7 @@ fn tap_jitter_and_right_edge_touch_cause_zero_scroll_drift_and_ime_focus_syncs()
                 .background(Color::hex(0x2563EB)),
         );
         ctx.on_click(element_id, move |_: &Event| {
-            let _: bool = clicks.set(clicks.get_untracked() + 1);
+            clicks_cb.set(clicks_cb.get() + 1);
         });
         ctx.append(node_id, target_node_id);
         ctx.append(node_id, element_id);
@@ -1269,7 +1261,7 @@ fn tap_jitter_and_right_edge_touch_cause_zero_scroll_drift_and_ime_focus_syncs()
         },
         -1.0,
     );
-    assert_eq!(clicks.get_untracked(), 1);
+    assert_eq!(clicks.get(), 1);
     assert!(
         scroll_after_tap.abs() < 0.01,
         "tap with 7.2dp jitter must cause 0px drift, got {scroll_after_tap}"
@@ -1352,7 +1344,6 @@ fn tap_jitter_and_right_edge_touch_cause_zero_scroll_drift_and_ime_focus_syncs()
 
 #[test]
 fn portal_base_scene_cache_matches_uncached_full_redraw_bit_identically() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -1473,7 +1464,6 @@ fn portal_base_scene_cache_matches_uncached_full_redraw_bit_identically() {
 
 #[test]
 fn focused_input_retap_reopens_ime_after_keyboard_dismissal_without_blurring() {
-    reset_reactive_runtime();
     let mut inp_id: NodeId = NodeId::default();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 640).set_render(RenderConfig::software());
@@ -1573,7 +1563,6 @@ fn focused_input_retap_reopens_ime_after_keyboard_dismissal_without_blurring() {
 
 #[test]
 fn rounded_overflow_hidden_clips_child_corners_inside_parent_border() {
-    reset_reactive_runtime();
     let bg_blue: Color = Color::hex(0x0000FF);
     let border_dark: Color = Color::hex(0x111111);
     let child_red: Color = Color::hex(0xFF0000);
@@ -1647,7 +1636,6 @@ fn rounded_overflow_hidden_clips_child_corners_inside_parent_border() {
 
 #[test]
 fn native_display_refresh_rate_updates_context_and_telemetry_above_60hz() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(320, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -1657,23 +1645,19 @@ fn native_display_refresh_rate_updates_context_and_telemetry_above_60hz() {
     assert!(app.display_refresh_rate_hz() >= 60.0);
     app.update_display_refresh_rate_hz(180.0);
     assert_eq!(app.display_refresh_rate_hz(), 180.0);
-    assert_eq!(
-        app.get_context().get_display_refresh_rate().get_untracked(),
-        180.0
-    );
-    assert_eq!(app.get_context().get_live_fps().get_untracked(), 180.0);
+    assert_eq!(app.get_context().display_refresh_rate(), 180.0);
+    assert_eq!(app.get_context().live_fps(), 180.0);
     app.report_host_refresh_rate(144.0);
     assert_eq!(app.display_refresh_rate_hz(), 144.0);
-    assert_eq!(app.get_context().get_live_fps().get_untracked(), 144.0);
+    assert_eq!(app.get_context().live_fps(), 144.0);
     app.set_fps_limit(Some(120));
     app.report_host_refresh_rate(180.0);
     assert_eq!(app.display_refresh_rate_hz(), 180.0);
-    assert_eq!(app.get_context().get_live_fps().get_untracked(), 120.0);
+    assert_eq!(app.get_context().live_fps(), 120.0);
 }
 
 #[test]
 fn fractional_scroll_keeps_card_height_and_text_offset_strictly_invariant_across_dpis() {
-    reset_reactive_runtime();
     let scene: SceneHandle = SceneHandle::new_tree();
     let mut ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
     let node_id: NodeId = ctx.scroll_view(
@@ -1808,7 +1792,6 @@ fn fractional_scroll_keeps_card_height_and_text_offset_strictly_invariant_across
 
 #[test]
 fn hierarchical_transform_propagates_to_children_and_hit_test_in_pixel_lockstep() {
-    reset_reactive_runtime();
     let scene: SceneHandle = SceneHandle::new_tree();
     let mut ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
     let panel_bg: Color = Color::hex(0x1E293B);
@@ -1926,7 +1909,6 @@ fn hierarchical_transform_propagates_to_children_and_hit_test_in_pixel_lockstep(
 
 #[test]
 fn scroll_transitions_and_fixed_size_text_updates_trigger_zero_layout_recomputation() {
-    reset_reactive_runtime();
     let scene: SceneHandle = SceneHandle::new_tree();
     let mut ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
     let root_col: NodeId = ctx.view(
@@ -1995,7 +1977,6 @@ fn scroll_transitions_and_fixed_size_text_updates_trigger_zero_layout_recomputat
 
 #[test]
 fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() {
-    reset_reactive_runtime();
     let scene: SceneHandle = SceneHandle::new_tree();
     let caret_color: Color = Color::hex(0xEF4444);
     let text_color: Color = Color::hex(0x0F172A);
@@ -2297,7 +2278,6 @@ fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() 
 
 #[test]
 fn multiline_and_narrow_input_placeholder_stays_stationary_on_focus() {
-    reset_reactive_runtime();
     let scene: SceneHandle = SceneHandle::new_tree();
     let mut multi_state: InputNodeState = InputNodeState::default();
     let _: &mut InputNodeState = multi_state
@@ -2496,7 +2476,6 @@ fn multiline_and_narrow_input_placeholder_stays_stationary_on_focus() {
 
 #[test]
 fn input_pointer_hit_test_respects_leading_caret_clearance() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(320, 220).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -2651,7 +2630,6 @@ fn input_pointer_hit_test_respects_leading_caret_clearance() {
 
 #[test]
 fn selectable_text_drag_double_triple_click_highlight_and_clipboard_copy() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(480, 300).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -2991,7 +2969,6 @@ fn selectable_text_drag_double_triple_click_highlight_and_clipboard_copy() {
 
 #[test]
 fn viewport_and_scroll_clip_culling_preserves_bit_exact_parity_and_emits_zero_offscreen_commands() {
-    reset_reactive_runtime();
     let scene: SceneHandle = SceneHandle::new_tree();
     let mut ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
     let root_col: NodeId = ctx.view(
@@ -3316,7 +3293,6 @@ fn lazy_game_cold_start_constructors_allocate_on_first_active_step_and_render() 
 
 #[test]
 fn flex_wrap_row_distributes_flex_grow_per_wrapped_line_without_trailing_gap() {
-    reset_reactive_runtime();
     let scene: SceneHandle = SceneHandle::new_tree();
     let mut ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
     let wrap_row: NodeId = ctx.view(
@@ -3394,7 +3370,6 @@ fn flex_wrap_row_distributes_flex_grow_per_wrapped_line_without_trailing_gap() {
 
 #[test]
 fn gpu_direct_draw_skips_steady_state_cpu_rgba_mirror_and_supports_on_demand_readback() {
-    reset_reactive_runtime();
     let scene: SceneHandle = SceneHandle::new_tree();
     let mut ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
     let card: NodeId = ctx.view(
@@ -3620,7 +3595,6 @@ fn gpu_resource_ring_reuses_bounded_slots_handles_backpressure_and_defers_reclai
 
 #[test]
 fn backdrop_blur_effect_damage_propagation_fallback_and_order_preserving_occlusion_culling() {
-    reset_reactive_runtime();
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
     let bg_node: NodeId = tree.create_view(
@@ -6463,7 +6437,6 @@ fn translucent_portal_lightbox_pointer_sweep_zero_drift_and_zero_spurious_invali
         Color::rgba(data[off], data[off + 1], data[off + 2], data[off + 3])
     }
     for dirty_rect_enabled in [true, false] {
-        reset_reactive_runtime();
         let mut img_pixels: Vec<u8> = vec![0u8; 320 * 100 * 4];
         for py in 10..90usize {
             for px in 10..310usize {
@@ -6832,7 +6805,6 @@ fn translucent_portal_lightbox_pointer_sweep_zero_drift_and_zero_spurious_invali
 
 #[test]
 fn uncapped_fps_default_present_mode_plumbing_and_sub_ms_transition_accuracy() {
-    reset_reactive_runtime();
     let default_cfg: RenderConfig = RenderConfig::default();
     assert_eq!(default_cfg.get_present_mode(), PresentMode::VSync);
     assert_eq!(default_cfg.max_fps_limit(), None);
@@ -6891,89 +6863,7 @@ fn uncapped_fps_default_present_mode_plumbing_and_sub_ms_transition_accuracy() {
 }
 
 #[test]
-fn app_live_resize_renders_synchronously_updates_reactive_layout_and_wakes_idle() {
-    reset_reactive_runtime();
-    let mut win_cfg: WindowConfig = WindowConfig::default();
-    win_cfg
-        .set_size(1200, 800)
-        .set_render(RenderConfig::software());
-    let mut app_cfg: AppConfig = AppConfig::default();
-    app_cfg.set_window(win_cfg);
-    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
-    let mut app: App = App::new(app_cfg).unwrap();
-    let box_node: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let box_node_c: Rc<Cell<NodeId>> = Rc::clone(&box_node);
-    let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
-        let vp_sig: Signal<Size> = ctx.get_viewport_size();
-        let root: NodeId = ctx.view(
-            Style::default()
-                .width(Length::Percent(100.0))
-                .height(Length::Percent(100.0)),
-        );
-        let child: NodeId = ctx.view(
-            Style::default()
-                .width(Length::Number(vp_sig.get_untracked().get_width()))
-                .height(Length::Number(48.0))
-                .background(Color::hex(0x2563EB)),
-        );
-        box_node_c.set(child);
-        ctx.append(root, child);
-        let scene_ref: SceneHandle = ctx.get_scene().clone();
-        let _: Effect = Effect::new(move || {
-            let sz: Size = vp_sig.get();
-            scene_ref.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(child) {
-                        node.set_style(
-                            Style::default()
-                                .width(Length::Number(sz.get_width()))
-                                .height(Length::Number(48.0))
-                                .background(Color::hex(0x2563EB)),
-                        );
-                    }
-                    tree.mark_dirty(child, DIRTY_LAYOUT | DIRTY_PAINT);
-                },
-                (),
-            );
-        });
-        root
-    });
-    let frame_0: FrameStats = app.step_frame().unwrap();
-    let frames_before: u64 = app.get_renderer().get_frame_index();
-    let wid: WindowId = app.get_window_state().get_id();
-    let rendered_live: bool = app
-        .handle_live_resize_now(wid, 390, 844, 390, 844, 1.0)
-        .unwrap();
-    assert!(rendered_live);
-    assert_eq!(app.get_window_state().get_logical_width(), 390.0);
-    assert_eq!(app.get_window_state().get_logical_height(), 844.0);
-    assert_eq!(
-        app.get_context().get_breakpoint().get_untracked(),
-        Breakpoint::Compact
-    );
-    assert!(
-        app.get_renderer().get_frame_index() > frames_before,
-        "handle_live_resize_now must render and present synchronously in-place"
-    );
-    let child_bounds: Rect = app
-        .get_scene()
-        .with_read(
-            |tree: &SceneTree| tree.node_screen_bounds(box_node.get()),
-            None,
-        )
-        .expect("resized child layout bounds");
-    assert!(
-        (child_bounds.get_width() - 390.0).abs() < 1.0,
-        "reactive child width must refresh synchronously during live resize (got {})",
-        child_bounds.get_width()
-    );
-    assert_ne!(frame_0.get_frame_hash(), 0);
-}
-
-#[test]
 fn app_coalesces_burst_resize_events_and_dispatches_single_system_resize_per_change() {
-    reset_reactive_runtime();
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg
         .set_size(1200, 800)
@@ -7179,7 +7069,6 @@ fn live_resize_trampoline_lifecycle_reentrancy_unwind_and_app_modal_dispatch() {
     assert!(plain_headless.finish_native_events(Vec::new()).is_empty());
     assert!(plain_headless.window_id_for_native_handle(0).is_none());
 
-    reset_reactive_runtime();
     let live_active_log: Rc<RefCell<Vec<(WindowId, bool)>>> = Rc::new(RefCell::new(Vec::new()));
     let sync_log: Rc<RefCell<Vec<[u32; 4]>>> = Rc::new(RefCell::new(Vec::new()));
     let finish_calls: Rc<Cell<usize>> = Rc::new(Cell::new(0));
@@ -7729,7 +7618,6 @@ fn linux_headless_wayland_xdg_shm_and_present_mode_contracts() {
 
 #[test]
 fn hover_style_without_radius_inherits_base_corner_radius() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(240, 160).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -8517,7 +8405,6 @@ fn hardware_renderer_full_command_lowering_culling_caret_and_cache_paths() {
 
 #[test]
 fn app_runner_pointer_leave_ime_preedit_input_shortcuts_and_clipped_hscroll() {
-    reset_reactive_runtime();
     let mut win_cfg: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win_cfg
         .set_size(480, 360)
@@ -10451,91 +10338,7 @@ fn hardware_renderer_reuses_rgba_scratch_across_color_glyph_frames() {
 }
 
 #[test]
-fn damage_region_normalized_rects_and_partial_text_repaint_match_fresh_full_redraw() {
-    let empty: DamageRegion = DamageRegion::default();
-    assert_eq!(empty.normalized_rects(100, 80).1, 0);
-    assert_eq!(DamageRegion::full().normalized_rects(0, 80).1, 0);
-    let (full_rects, full_count): ([Rect; 8], usize) =
-        DamageRegion::full().normalized_rects(100, 80);
-    assert_eq!(full_count, 1);
-    assert_eq!(full_rects[0], Rect::new(0.0, 0.0, 100.0, 80.0));
-    let mut partial: DamageRegion = DamageRegion::default();
-    partial.add_rect(Rect::new(-10.0, 5.0, 30.0, 20.0));
-    partial.add_rect(Rect::new(80.0, 60.0, 40.0, 30.0));
-    let (rects, count): ([Rect; 8], usize) = partial.normalized_rects(100, 80);
-    assert!(count >= 1);
-    for rect in rects[..count].iter() {
-        assert!(rect.get_x() >= 0.0 && rect.get_y() >= 0.0);
-        assert!(rect.right() <= 100.0 && rect.bottom() <= 80.0);
-    }
-    reset_reactive_runtime();
-    let mut win: WindowConfig = WindowConfig::default();
-    let _: &mut WindowConfig = win.set_size(360, 140).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
-    let mut app: App = App::new(cfg).unwrap();
-    app.set_partial_layout_damage(true);
-    let text_sig: Signal<String> =
-        Signal::new("Long initial text line verifying zero stale glyph remnants".to_string());
-    let text_mount: Signal<String> = text_sig;
-    let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
-        let root: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Number(360.0))
-                .height(Length::Number(140.0))
-                .padding(Edges::all(12.0))
-                .background(COLOR_WHITE),
-        );
-        let mut t_style: Style = Style::default();
-        let _: &mut TextStyle = t_style
-            .get_mut_text()
-            .set_font_size(14.0)
-            .set_color(Color::rgb(24, 24, 27));
-        let dyn_node: NodeId = ctx.reactive_text(t_style, move || text_mount.get());
-        ctx.append(root, dyn_node);
-        root
-    });
-    let _: FrameStats = app.step_frame().unwrap();
-    for next in ["Short", ""] {
-        let _: bool = text_sig.set(next.to_string());
-        let _: FrameStats = app.step_frame().unwrap();
-        let actual: &Framebuffer = app.get_renderer().framebuffer().unwrap();
-        let phys_w: u32 = actual.get_width();
-        let phys_h: u32 = actual.get_height();
-        let vp: Size = Size::new(360.0, 140.0);
-        let mut sw_cfg: RenderConfig = app.get_renderer().get_config();
-        let _: &mut RenderConfig = sw_cfg
-            .set_mode(RenderMode::Software)
-            .set_direct_gpu_present(false);
-        let fp: NativeSystemFont = app
-            .get_renderer()
-            .get_font_service()
-            .get_font_provider()
-            .clone();
-        let expected: Framebuffer = SystemFontInfo::with_native_text_metrics(false, 1.0, || {
-            let mut dl: DisplayList = DisplayList::default();
-            app.get_scene().with_read(
-                |tree: &SceneTree| {
-                    PaintPass::build(tree, vp, 1.0, COLOR_WHITE, &mut dl);
-                },
-                (),
-            );
-            let mut sw: SoftwareRenderer =
-                SoftwareRenderer::with_font_provider(phys_w, phys_h, sw_cfg, fp);
-            let (_, _): (usize, usize) =
-                sw.render_with_physical_size(&dl, DamageRegion::full(), Some((phys_w, phys_h)));
-            sw.get_framebuffer().clone()
-        });
-        assert_eq!(actual.get_pixels(), expected.get_pixels(), "next={next:?}");
-    }
-}
-
-#[test]
 fn modal_dialog_barrier_blocks_backdrop_press_tint_and_click_bubble() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(400, 300).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -10658,7 +10461,6 @@ fn modal_dialog_barrier_blocks_backdrop_press_tint_and_click_bubble() {
 
 #[test]
 fn scroll_clamp_dispatches_scroll_event_on_shrink_and_hidden_children() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(320, 200).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -10784,7 +10586,6 @@ fn input_caret_screen_rect_tracks_preedit_cursor_multiline_scroll_and_password_g
     masked.set_caret_char_index(0, false);
     masked.set_caret_char_index("👨‍👩‍👧‍👦".chars().count(), true);
     assert_eq!(masked.selection_char_range(), Some((0, 1)));
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(360, 240).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -10989,7 +10790,6 @@ fn input_caret_screen_rect_tracks_preedit_cursor_multiline_scroll_and_password_g
 
 #[test]
 fn input_caret_screen_rect_accumulates_ancestor_scale_and_syncs_window_bg() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(400, 240).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -11144,7 +10944,6 @@ fn ime_caret_rect_deferred_modal_flush_and_software_caret_edge_coverage() {
             self.inner.system_theme()
         }
     }
-    reset_reactive_runtime();
     let live_log: Rc<RefCell<Vec<(WindowId, bool)>>> = Rc::new(RefCell::new(Vec::new()));
     let bg_log: Rc<RefCell<Vec<Color>>> = Rc::new(RefCell::new(Vec::new()));
     let ime_ctx_log: Rc<RefCell<Vec<(String, usize, usize)>>> = Rc::new(RefCell::new(Vec::new()));
@@ -11439,8 +11238,8 @@ fn ime_caret_rect_deferred_modal_flush_and_software_caret_edge_coverage() {
         },
         (),
     );
-    let _: bool = app.get_context().get_keyboard_height().set(180.0);
-    let _: bool = app.get_context().get_keyboard_visible().set(true);
+    let _: bool = app.get_context().set_keyboard_height(180.0);
+    let _: bool = app.get_context().set_keyboard_visible(true);
     app.dispatch_window_event(WindowEvent::Focused(wid, true));
     let _: FrameStats = app.step_frame().unwrap();
     assert!(!ime_ctx_log.borrow().is_empty());
@@ -11504,7 +11303,6 @@ fn input_ensure_caret_visible_auto_scrolls_on_nav_typing_preedit_and_paste() {
     assert_eq!(s_plain.caret_prefix_with_preedit(false), "x");
     let _: &mut InputNodeState = s_plain.set_preedit(String::new()).set_preedit_cursor(None);
     assert_eq!(s_plain.layout_sample().as_ref(), "xy");
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(320, 260).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -11753,7 +11551,6 @@ fn input_move_vertical_wrapped_steps_soft_lines_and_preserves_goal_x() {
         wrapped.move_vertical_wrapped(false, false, st, f32::NAN, None),
         None
     );
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(280, 140).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -11849,7 +11646,6 @@ fn input_move_vertical_wrapped_steps_soft_lines_and_preserves_goal_x() {
 
 #[test]
 fn input_escape_enter_order_and_modal_dialog_escape_bubbling() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(320, 220).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -12069,7 +11865,6 @@ fn input_escape_enter_order_and_modal_dialog_escape_bubbling() {
 
 #[test]
 fn context_current_works_inside_event_and_timeout_callbacks() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(120, 80).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -12259,7 +12054,6 @@ fn software_renderer_bidi_l2_visual_order_l4_mirroring_and_controls() {
 
 #[test]
 fn input_caret_screen_rect_and_paint_handle_rtl_and_mixed_bidi() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(260, 180).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -12599,7 +12393,6 @@ fn input_bidi_visual_arrow_navigation_and_vertical_goal_x() {
     assert_eq!(ltr_words.get_caret(), 11);
     ltr_words.move_left(false, true, false);
     assert_eq!(ltr_words.get_caret(), 0);
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(200, 80).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -12731,7 +12524,6 @@ fn find_display_list_fill_for_rect(dl: &DisplayList, target: Rect) -> Option<Col
 
 #[test]
 fn disable_auto_interactive_tint_preserves_display_list_fill_across_hover_and_press() {
-    reset_reactive_runtime();
     let opted_out_style: Style = Style::default().disable_auto_interactive_tint(true);
     assert!(
         opted_out_style
@@ -12740,7 +12532,7 @@ fn disable_auto_interactive_tint_preserves_display_list_fill_across_hover_and_pr
     );
     assert!(
         Style::default()
-            .merge_overrides(&opted_out_style)
+            .merge(opted_out_style)
             .get_paint()
             .get_disable_auto_interactive_tint()
     );
@@ -12980,7 +12772,6 @@ fn disable_auto_interactive_tint_preserves_display_list_fill_across_hover_and_pr
     ));
     let _: FrameStats = app.step_frame().expect("norm btn release");
     assert_eq!(norm_clicks.get(), 1);
-    reset_reactive_runtime();
 }
 
 fn ref_gpu_unpack_rgba(packed: u32) -> [f32; 4] {
@@ -13876,10 +13667,10 @@ fn layout_hit_test_portal_ordering_z_sorted_children_and_scene_dispose_guards() 
         hit_test_with_cache(&tree, Point::new(150.0, 50.0), None, &mut visited),
         Some(p_mid)
     );
-    let mut scopes: Vec<Scope> = Vec::new();
+    let mut cleanups: Vec<Box<dyn FnOnce()>> = Vec::new();
     let mut observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = Vec::new();
-    tree.dispose_subtree_collect_into(root, &mut scopes, &mut observers);
-    assert!(scopes.is_empty());
+    tree.dispose_subtree_collect_into(root, &mut cleanups, &mut observers);
+    assert!(cleanups.is_empty());
     assert!(observers.is_empty());
     let mut big_children: Vec<NodeId> = Vec::with_capacity(40);
     for _ in 0..40_usize {
@@ -13890,54 +13681,6 @@ fn layout_hit_test_portal_ordering_z_sorted_children_and_scene_dispose_guards() 
     tree.replace_children(container, big_children.clone());
     tree.replace_children(container, big_children[..20].to_vec());
     assert_eq!(tree.children_vec(container).len(), 20);
-}
-
-#[test]
-fn reactive_large_effect_batch_sort_and_edge_index_tombstone_rehash_paths() {
-    let ok: bool = thread::spawn(|| {
-        reset_reactive_runtime();
-        let mut edge_map: ReactiveEdgeIndex = ReactiveEdgeIndex::default();
-        assert_eq!(edge_map.insert(7, 10), None);
-        assert_eq!(edge_map.insert(7, 20), Some(10));
-        assert_eq!(edge_map.remove(&999), None);
-        for round in 0..12_u64 {
-            let k: u64 = 100 + round;
-            assert_eq!(edge_map.insert(k, round as u32), None);
-            assert_eq!(edge_map.remove(&k), Some(round as u32));
-        }
-        assert_eq!(edge_map.get(&7).copied(), Some(20));
-        let sig_a: Signal<u32> = Signal::new(0);
-        let sig_b: Signal<u32> = Signal::new(0);
-        let memo_b: Memo<u32> = Memo::new(move || sig_b.get() + 1);
-        let hits: Rc<Cell<usize>> = Rc::new(Cell::new(0));
-        let mut effects: Vec<Effect> = Vec::with_capacity(30);
-        for idx in 0..30_usize {
-            let hits_cb: Rc<Cell<usize>> = Rc::clone(&hits);
-            let eff: Effect = Effect::new(move || {
-                let val: u32 = if idx.is_multiple_of(5) {
-                    memo_b.get() + sig_a.get()
-                } else {
-                    sig_a.get()
-                };
-                if val > 0 {
-                    hits_cb.set(hits_cb.get() + 1);
-                }
-            });
-            effects.push(eff);
-        }
-        hits.set(0);
-        batch(|| {
-            let _: bool = sig_a.set(5);
-            let _: bool = sig_b.set(3);
-        });
-        let count: usize = hits.get();
-        drop(effects);
-        reset_reactive_runtime();
-        count == 30
-    })
-    .join()
-    .expect("reactive thread join");
-    assert!(ok);
 }
 
 #[test]
@@ -14169,7 +13912,6 @@ fn app_launch_bg_native_action_syncs_and_deduplicates_light_and_dark_surfaces() 
         }
         true
     }
-    reset_reactive_runtime();
     if let Ok(mut guard) = CAPTURED.get_or_init(|| Mutex::new(Vec::new())).lock() {
         guard.clear();
     }
@@ -14179,44 +13921,39 @@ fn app_launch_bg_native_action_syncs_and_deduplicates_light_and_dark_surfaces() 
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
     let mut app: App = App::with_platform(cfg, Box::new(HeadlessPlatform::default())).unwrap();
-    let bg_sig: Signal<Color> = Signal::new(COLOR_WHITE);
-    let _: NodeId = app.mount(move || {
+    let root_id: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
-        let root: NodeId = ctx.view(
+        ctx.view(
             Style::default()
                 .column()
                 .width(Length::Number(240.0))
                 .height(Length::Number(240.0))
-                .background(bg_sig.get_untracked()),
-        );
-        let root_scene: SceneHandle = ctx.get_scene().clone();
-        let _: Effect = Effect::new(move || {
-            let next_c: Color = bg_sig.get();
-            root_scene.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(root) {
-                        let _: &mut PaintStyle = node
-                            .get_mut_style()
-                            .get_mut_paint()
-                            .set_background(Some(next_c));
-                        tree.mark_dirty(root, DIRTY_PAINT);
-                    }
-                },
-                (),
-            );
-        });
-        root
+                .background(COLOR_WHITE),
+        )
     });
     let _: FrameStats = app.step_frame().unwrap();
     let _: FrameStats = app.step_frame().unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::ThemeChanged(wid, ThemeMode::Dark));
-    let _: bool = bg_sig.set(Color::rgb(9, 9, 11));
-    let _: FrameStats = app.step_frame().unwrap();
-    let _: bool = bg_sig.set(Color::rgba(20, 30, 40, 128));
-    let _: FrameStats = app.step_frame().unwrap();
-    let _: bool = bg_sig.set(Color::rgba(0, 0, 0, 0));
-    let _: FrameStats = app.step_frame().unwrap();
+    for next_c in [
+        Color::rgb(9, 9, 11),
+        Color::rgba(20, 30, 40, 128),
+        Color::rgba(0, 0, 0, 0),
+    ] {
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(root_id) {
+                    let _: &mut PaintStyle = node
+                        .get_mut_style()
+                        .get_mut_paint()
+                        .set_background(Some(next_c));
+                    tree.mark_dirty(root_id, DIRTY_PAINT);
+                }
+            },
+            (),
+        );
+        let _: FrameStats = app.step_frame().unwrap();
+    }
     EXTERNAL_NATIVE_ACTION_BRIDGE.store(null_mut(), Ordering::Release);
     let events: Vec<(String, String, String)> = CAPTURED
         .get_or_init(|| Mutex::new(Vec::new()))
@@ -14254,7 +13991,6 @@ fn opaque_fullscreen_portal_never_overwrites_persisted_launch_bg() {
         }
         true
     }
-    reset_reactive_runtime();
     if let Ok(mut guard) = CAPTURED_FS.get_or_init(|| Mutex::new(Vec::new())).lock() {
         guard.clear();
     }
@@ -14264,7 +14000,8 @@ fn opaque_fullscreen_portal_never_overwrites_persisted_launch_bg() {
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
     let mut app: App = App::with_platform(cfg, Box::new(HeadlessPlatform::default())).unwrap();
-    let open_sig: Signal<bool> = Signal::new(false);
+    let portal_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let portal_mount: Rc<Cell<NodeId>> = Rc::clone(&portal_cell);
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
@@ -14296,26 +14033,23 @@ fn opaque_fullscreen_portal_never_overwrites_persisted_launch_bg() {
             },
             (),
         );
-        let portal_scene: SceneHandle = ctx.get_scene().clone();
-        let _: Effect = Effect::new(move || {
-            let show: bool = open_sig.get();
-            portal_scene.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(node) = tree.get_node_mut(portal) {
-                        let _: &mut LayoutStyle = node
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_display(if show { Display::Flex } else { Display::None });
-                        tree.mark_dirty(portal, DIRTY_LAYOUT | DIRTY_PAINT);
-                    }
-                },
-                (),
-            );
-        });
+        portal_mount.set(portal);
         root
     });
     let _: FrameStats = app.step_frame().unwrap();
-    let _: bool = open_sig.set(true);
+    let portal: NodeId = portal_cell.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(portal) {
+                let _: &mut LayoutStyle = node
+                    .get_mut_style()
+                    .get_mut_layout()
+                    .set_display(Display::Flex);
+                tree.mark_dirty(portal, DIRTY_LAYOUT | DIRTY_PAINT);
+            }
+        },
+        (),
+    );
     let _: FrameStats = app.step_frame().unwrap();
     let _: FrameStats = app.step_frame().unwrap();
     EXTERNAL_NATIVE_ACTION_BRIDGE.store(null_mut(), Ordering::Release);

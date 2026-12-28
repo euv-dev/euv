@@ -5,11 +5,10 @@ mod r#impl;
 mod r#static;
 mod r#struct;
 mod r#trait;
+mod r#type;
 
-pub use {r#const::*, r#enum::*, r#struct::*, r#trait::*};
+pub use {r#const::*, r#enum::*, r#struct::*, r#trait::*, r#type::*};
 
-pub(crate) use r#static::*;
-
-pub(crate) use r#fn::*;
+pub(crate) use {r#fn::*, r#static::*};
 
 use super::*;

@@ -60,4 +60,7 @@ pub struct EuvStreamingMarkdown {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_copy: Option<MarkdownStrCallback>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

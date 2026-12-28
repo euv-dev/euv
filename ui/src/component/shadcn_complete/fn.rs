@@ -229,5 +229,6 @@ pub(crate) fn tone_to_surface_role(tone: EuvTone) -> SurfaceRole {
         EuvTone::Success => SurfaceRole::Success,
         EuvTone::Warning => SurfaceRole::Warning,
         EuvTone::Destructive => SurfaceRole::Destructive,
+        EuvTone::Custom(colors) => SurfaceRole::Custom(colors),
     }
 }

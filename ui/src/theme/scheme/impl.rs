@@ -59,6 +59,7 @@ impl DesignScheme {
             Self::Radix => SCHEME_NAME_RADIX,
             Self::Stripe => SCHEME_NAME_STRIPE,
             Self::Supabase => SCHEME_NAME_SUPABASE,
+            Self::Custom(_) => SCHEME_NAME_CUSTOM,
         }
     }
 
@@ -91,14 +92,101 @@ impl DesignScheme {
             Self::Radix => "Radix",
             Self::Stripe => "Stripe",
             Self::Supabase => "Supabase",
+            Self::Custom(_) => SCHEME_LABEL_CUSTOM,
         }
+    }
+
+    /// Returns the canonical persistence identifier string, encoding `Custom(id)` as `"custom:<id>"`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Design scheme variant.
+    ///
+    /// # Returns
+    ///
+    /// - `Cow<'static, str>` - Borrowed built-in identifier or owned `"custom:<id>"` string.
+    #[must_use]
+    pub fn persisted_id(&self) -> Cow<'static, str> {
+        match *self {
+            Self::Custom(id) => Cow::Owned(format!("{SCHEME_CUSTOM_PREFIX}{id}")),
+            other => Cow::Borrowed(other.as_str()),
+        }
+    }
+
+    /// Registers a new `CustomDesignScheme` in the thread-safe global registry and returns its `DesignScheme::Custom(id)` handle.
+    ///
+    /// # Arguments
+    ///
+    /// - `CustomDesignScheme` - Custom Light/Dark palette and geometry bundle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Newly allocated `DesignScheme::Custom(id)` handle.
+    #[must_use]
+    pub fn register_custom(spec: CustomDesignScheme) -> Self {
+        let lock: &RwLock<CustomSchemeRegistry> =
+            CUSTOM_DESIGN_SCHEMES.get_or_init(|| RwLock::new(CustomSchemeRegistry::default()));
+        let Ok(mut guard) = lock.write() else {
+            return Self::Custom(1);
+        };
+        let mut candidate: u16 = guard.get_next_id().saturating_add(1);
+        if candidate == 0 || candidate > SCHEME_CUSTOM_MAX_ID {
+            candidate = 1;
+        }
+        while guard.get_entries().contains_key(&candidate) && candidate < SCHEME_CUSTOM_MAX_ID {
+            candidate += 1;
+        }
+        let _: &mut CustomSchemeRegistry = guard.set_next_id(candidate);
+        let _: Option<CustomDesignScheme> = guard.get_mut_entries().insert(candidate, spec);
+        Self::Custom(candidate)
+    }
+
+    /// Replaces the `CustomDesignScheme` registered under `id` if it already exists.
+    ///
+    /// # Arguments
+    ///
+    /// - `u16` - Registered custom design scheme identifier.
+    /// - `CustomDesignScheme` - Replacement Light/Dark palette and geometry bundle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `id` existed and was updated; `false` otherwise.
+    pub fn update_custom(id: u16, spec: CustomDesignScheme) -> bool {
+        let Some(lock) = CUSTOM_DESIGN_SCHEMES.get() else {
+            return false;
+        };
+        let Ok(mut guard) = lock.write() else {
+            return false;
+        };
+        if let Some(slot) = guard.get_mut_entries().get_mut(&id) {
+            *slot = spec;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Looks up a previously registered `CustomDesignScheme` by its runtime identifier.
+    ///
+    /// # Arguments
+    ///
+    /// - `u16` - Custom design scheme identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<CustomDesignScheme>` - Cloned custom scheme specification when registered.
+    #[must_use]
+    pub fn custom_spec(id: u16) -> Option<CustomDesignScheme> {
+        let lock: &RwLock<CustomSchemeRegistry> = CUSTOM_DESIGN_SCHEMES.get()?;
+        let guard: RwLockReadGuard<'_, CustomSchemeRegistry> = lock.read().ok()?;
+        guard.get_entries().get(&id).cloned()
     }
 
     /// Resolves a `DesignScheme` from its canonical lowercase identifier (case-insensitive, whitespace-trimmed).
     ///
     /// # Arguments
     ///
-    /// - `&str` - Serialized scheme identifier such as `"shadcn"` or `"cupertino"`.
+    /// - `&str` - Serialized scheme identifier such as `"shadcn"`, `"cupertino"`, or `"custom:1"`.
     ///
     /// # Returns
     ///
@@ -106,6 +194,9 @@ impl DesignScheme {
     #[must_use]
     pub fn from_str_id(raw: &str) -> Option<Self> {
         let normalized: String = raw.trim().to_ascii_lowercase();
+        if let Some(id_str) = normalized.strip_prefix(SCHEME_CUSTOM_PREFIX) {
+            return id_str.parse::<u16>().ok().map(Self::Custom);
+        }
         Self::all()
             .into_iter()
             .find(|scheme: &Self| scheme.as_str() == normalized.as_str())

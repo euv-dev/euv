@@ -118,63 +118,6 @@ pub(crate) fn current_platform() -> PlatformKind {
     with_current_context(|ctx: &Context| ctx.get_platform())
 }
 
-/// Mounts a reactive `Text` node in the ambient `Context` without cloning the full `Context` struct.
-///
-/// # Arguments
-///
-/// - `Style` - Initial text style.
-/// - `CallbackFn` - Reactive text producer closure.
-///
-/// # Returns
-///
-/// - `NodeId` - Created reactive text node handle.
-pub(crate) fn mount_reactive_text<CallbackFn>(style: Style, producer: CallbackFn) -> NodeId
-where
-    CallbackFn: FnMut() -> String + 'static,
-{
-    let handle: SceneHandle = with_current_context(|ctx: &Context| ctx.get_scene().clone());
-    let node_id: NodeId = handle.with_write(
-        |tree: &mut SceneTree| tree.create_text(String::new(), style),
-        NodeId::default(),
-    );
-    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| handle.bind_text(node_id, producer));
-    handle.mutate(move |tree: &mut SceneTree| {
-        tree.attach_scope(node_id, scope);
-    });
-    node_id
-}
-
-/// Binds a reactive `Style` closure onto `node_id` in the ambient `Context` without cloning `Context`.
-///
-/// # Arguments
-///
-/// - `NodeId` - Target scene node handle.
-/// - `CallbackFn` - Reactive `Style` producer closure.
-pub(crate) fn bind_style_current<CallbackFn>(node_id: NodeId, producer: CallbackFn)
-where
-    CallbackFn: FnMut() -> Style + 'static,
-{
-    let handle: SceneHandle = with_current_context(|ctx: &Context| ctx.get_scene().clone());
-    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| handle.bind_style(node_id, producer));
-    handle.mutate(move |tree: &mut SceneTree| {
-        tree.attach_scope(node_id, scope);
-    });
-}
-
-/// Mounts a reactive child builder onto `host` using the ambient `Context`.
-///
-/// # Arguments
-///
-/// - `NodeId` - Host container node handle.
-/// - `CallbackFn` - Reactive child builder returning ordered `NodeId` values.
-pub(crate) fn bind_children_current<CallbackFn>(host: NodeId, builder: CallbackFn)
-where
-    CallbackFn: FnMut() -> Vec<NodeId> + 'static,
-{
-    let mut ctx: Context = current_context();
-    ctx.bind_children(host, builder);
-}
-
 /// Converts any string-like value into an owned `String` for declarative `view!` macro expansion.
 ///
 /// # Arguments

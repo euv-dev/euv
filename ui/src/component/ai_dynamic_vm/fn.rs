@@ -1034,16 +1034,50 @@ pub(crate) fn lex_ai_script_source(
                     i += 1;
                     col += 1;
                     match bytes[i] {
-                        b'n' => buf.push('\n'),
-                        b'r' => buf.push('\r'),
-                        b't' => buf.push('\t'),
-                        b'\\' => buf.push('\\'),
-                        b'"' => buf.push('"'),
-                        b'\'' => buf.push('\''),
-                        other => buf.push(other as char),
+                        b'n' => {
+                            buf.push('\n');
+                            i += 1;
+                            col += 1;
+                        }
+                        b'r' => {
+                            buf.push('\r');
+                            i += 1;
+                            col += 1;
+                        }
+                        b't' => {
+                            buf.push('\t');
+                            i += 1;
+                            col += 1;
+                        }
+                        b'\\' => {
+                            buf.push('\\');
+                            i += 1;
+                            col += 1;
+                        }
+                        b'"' => {
+                            buf.push('"');
+                            i += 1;
+                            col += 1;
+                        }
+                        b'\'' => {
+                            buf.push('\'');
+                            i += 1;
+                            col += 1;
+                        }
+                        _ => {
+                            let Some(escaped_ch) = code[i..].chars().next() else {
+                                break;
+                            };
+                            if escaped_ch == '\n' {
+                                line += 1;
+                                col = 1;
+                            } else {
+                                col += 1;
+                            }
+                            buf.push(escaped_ch);
+                            i += escaped_ch.len_utf8();
+                        }
                     }
-                    i += 1;
-                    col += 1;
                     continue;
                 }
                 if c == quote {

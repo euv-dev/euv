@@ -1,5 +1,28 @@
 use super::*;
 
+/// Custom geometry metrics payload for `EuvButtonSize::Custom`.
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub struct CustomButtonMetrics {
+    /// Button height in logical pixels.
+    #[get(type(copy))]
+    pub(crate) height: f32,
+    /// Minimum button width in logical pixels (`0.0` leaves width unconstrained).
+    #[get(type(copy))]
+    pub(crate) min_width: f32,
+    /// Horizontal inner padding in logical pixels.
+    #[get(type(copy))]
+    pub(crate) padding_x: f32,
+    /// Label font size in logical pixels.
+    #[get(type(copy))]
+    pub(crate) font_size: f32,
+    /// Corner radius in logical pixels.
+    #[get(type(copy))]
+    pub(crate) radius: f32,
+    /// Spinner / icon size in logical pixels.
+    #[get(type(copy))]
+    pub(crate) icon_size: f32,
+}
+
 /// Cross-platform interactive button component styled exclusively via `ThemeTokens`.
 #[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
@@ -54,4 +77,7 @@ pub struct EuvButton {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_click: Option<EventHandler>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

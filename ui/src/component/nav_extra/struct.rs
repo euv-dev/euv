@@ -14,6 +14,13 @@ pub struct EuvBreadcrumb {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Interactive page navigation bar bound to `Signal<usize>`.
@@ -29,6 +36,13 @@ pub struct EuvPagination {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Multi-step progress indicator bound to `Signal<usize>`.
@@ -43,6 +57,13 @@ pub struct EuvSteps {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Single collapsible item inside `EuvAccordion`.
@@ -66,6 +87,13 @@ pub struct EuvAccordion {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Table-of-contents outline panel with active anchor selection.
@@ -80,4 +108,11 @@ pub struct EuvToc {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

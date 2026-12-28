@@ -950,6 +950,9 @@ pub(crate) fn parse_css_color(raw: &str) -> Option<Color> {
 ///
 /// - `Option<Color>` - Parsed `Color` when valid.
 fn parse_hex_color(hex: &str) -> Option<Color> {
+    if !hex.is_ascii() {
+        return None;
+    }
     let bytes: &[u8] = hex.as_bytes();
     match bytes.len() {
         3 => {

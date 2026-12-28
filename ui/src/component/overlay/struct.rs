@@ -15,6 +15,13 @@ pub struct EuvModal {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Floating toast notification banner rendered at `Z_INDEX_TOAST`.
@@ -38,4 +45,11 @@ pub struct EuvToast {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_click: Option<EventHandler>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

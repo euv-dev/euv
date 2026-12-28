@@ -65,8 +65,10 @@ pub(crate) struct WasmGuestSpec {
 pub(crate) struct RealMountedAppGuest {
     pub(crate) app: App,
     pub(crate) wid: WindowId,
-    pub(crate) route: Signal<String>,
-    pub(crate) clicks: Signal<u32>,
+    pub(crate) route: Rc<RefCell<String>>,
+    pub(crate) clicks: Rc<Cell<u32>>,
+    pub(crate) route_text_id: NodeId,
+    pub(crate) count_text_id: NodeId,
     pub(crate) dirty: bool,
 }
 

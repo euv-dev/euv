@@ -42,8 +42,16 @@ pub struct EuvErrorBoundary {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) fallback: Option<EuvErrorBoundaryFallbackFn>,
+    /// Optional custom padding applied inside the built-in fallback card body.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) fallback_padding: Option<Edges>,
     /// Optional style overrides merged onto the boundary host container.
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

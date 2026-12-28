@@ -45,6 +45,9 @@ pub struct EuvDescriptions {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Full-state outcome feedback panel with crisp vector status emblem, title, subtitle, and optional primary/secondary actions.
@@ -76,6 +79,9 @@ pub struct EuvResult {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Rich empty-state placeholder card with vector illustration icon, heading, description, and optional call-to-action node.
@@ -104,6 +110,9 @@ pub struct EuvEmptyState {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Single step descriptor inside an interactive `EuvTour` guided onboarding sequence.
@@ -143,6 +152,9 @@ pub struct EuvTour {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Single notification entry managed by `EuvNotificationCenter`.
@@ -198,4 +210,7 @@ pub struct EuvNotificationCenter {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

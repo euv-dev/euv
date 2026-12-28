@@ -272,10 +272,22 @@ impl EuvLogViewer {
         let Self {
             title,
             style,
+            parts,
             on_clear,
             on_copy,
             ..
         } = self;
+        let root_ov: Option<Style> = parts.root_override(*style);
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
+        let indicator_ov: Option<Style> = parts.get(EuvUiPart::Indicator);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let toolbar_ov: Option<Style> = parts.get(EuvUiPart::Toolbar);
+        let content_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Body),
+            parts.get(EuvUiPart::Content),
+        );
+        let helper_ov: Option<Style> = parts.get(EuvUiPart::Helper);
+        let empty_ov: Option<Style> = parts.get(EuvUiPart::Empty);
         let i18n_log: UiI18nStrings = UiI18nStrings::current();
         let header_title: String = if title.is_empty() {
             i18n_log.get_log_title().clone()
@@ -298,7 +310,7 @@ impl EuvLogViewer {
             Paint::Border(Border::new(init_geom.get_border_width(), card_surf.get_border()))
             Paint::Radius(Length::Number(init_geom.get_radius_lg()))
         }
-        .with_overrides(*style);
+        .with_overrides(root_ov);
         let header_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
@@ -306,7 +318,8 @@ impl EuvLogViewer {
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Flex::Wrap(FlexWrap::Wrap)
             Space::Gap(Length::Number(SPACE_SM))
-        };
+        }
+        .with_overrides(header_ov);
         let title_wrap_st: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Stretch)
@@ -318,13 +331,15 @@ impl EuvLogViewer {
             Flex::Shrink(FlexFactor::None)
             Paint::Background(init_pal.get_primary())
             Paint::Radius(Length::Number(RADIUS_PILL))
-        };
+        }
+        .with_overrides(indicator_ov);
         let title_st: Style = style! {
             Flex::AlignSelf(AlignSelf::Center)
             Text::Size(Length::Number(14.0))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(card_surf.get_fg())
-        };
+        }
+        .with_overrides(title_ov);
         let toolbar_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
@@ -332,7 +347,8 @@ impl EuvLogViewer {
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Flex::Wrap(FlexWrap::Wrap)
             Space::Gap(Length::Number(SPACE_XS))
-        };
+        }
+        .with_overrides(toolbar_ov);
         let chips_st: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
@@ -348,7 +364,8 @@ impl EuvLogViewer {
             Paint::Border(Border::new(init_geom.get_border_width(), card_surf.get_border()))
             Paint::Radius(Length::Number(init_geom.get_radius_md()))
             Layout::Overflow(Overflow::Scroll)
-        };
+        }
+        .with_overrides(content_ov);
         let rows_host_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Column)
@@ -358,7 +375,8 @@ impl EuvLogViewer {
             Text::Family(FontFamily::Monospace)
             Text::Size(Length::Number(11.5))
             Text::Color(init_pal.get_muted_foreground())
-        };
+        }
+        .with_overrides(helper_ov);
         let search_input: NodeId =
             EuvInput::new(query_sig, LOG_SEARCH_PLACEHOLDER.to_string(), base_tokens).mount();
         let ctx_copy: Context = ctx.clone();
@@ -678,6 +696,10 @@ impl EuvLogViewer {
                                         geometry.get_border_width(),
                                         card_surface.get_border(),
                                     ));
+                                EuvPartStyles::reapply_paint_overrides(
+                                    node.get_mut_style().get_mut_paint(),
+                                    root_ov,
+                                );
                                 tree.mark_dirty(root_node, DIRTY_PAINT);
                             }
                             if let Some(node) = tree.get_node_mut(viewport_node) {
@@ -689,6 +711,10 @@ impl EuvLogViewer {
                                         geometry.get_border_width(),
                                         card_surface.get_border(),
                                     ));
+                                EuvPartStyles::reapply_paint_overrides(
+                                    node.get_mut_style().get_mut_paint(),
+                                    content_ov,
+                                );
                                 tree.mark_dirty(viewport_node, DIRTY_PAINT);
                             }
                             if let Some(node) = tree.get_node_mut(count_node) {
@@ -696,6 +722,10 @@ impl EuvLogViewer {
                                     .get_mut_style()
                                     .get_mut_text()
                                     .set_color(pal.get_muted_foreground());
+                                EuvPartStyles::reapply_text_overrides(
+                                    node.get_mut_style().get_mut_text(),
+                                    helper_ov,
+                                );
                                 tree.mark_dirty(count_node, DIRTY_PAINT);
                             }
                         },
@@ -716,7 +746,8 @@ impl EuvLogViewer {
                                 Text::Size(Length::Number(12.5))
                                 Text::Color(pal.get_muted_foreground())
                                 Space::Padding(Edges::all(SPACE_MD))
-                            };
+                            }
+                            .with_overrides(empty_ov);
                             view! {
                                 text {
                                     style: empty_st

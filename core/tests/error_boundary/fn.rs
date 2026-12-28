@@ -11,503 +11,8 @@ fn headless_test_app() -> (App, WindowId) {
     (app, wid)
 }
 
-fn click_point(app: &mut App, wid: WindowId, pt: Point) {
-    app.dispatch_window_event(WindowEvent::PointerDown(
-        wid,
-        PointerEvent::new(
-            1,
-            PointerDevice::Mouse,
-            pt,
-            PointerButton::Primary,
-            1.0,
-            Modifiers::default(),
-        ),
-    ));
-    app.dispatch_window_event(WindowEvent::PointerUp(
-        wid,
-        PointerEvent::new(
-            1,
-            PointerDevice::Mouse,
-            pt,
-            PointerButton::Primary,
-            0.0,
-            Modifiers::default(),
-        ),
-    ));
-}
-
-fn collect_subtree_texts(tree: &SceneTree, root: NodeId) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut stack: Vec<NodeId> = vec![root];
-    while let Some(nid) = stack.pop() {
-        if let Some(node) = tree.get_node(nid) {
-            if let NodeKind::Text(text) = node.get_kind() {
-                out.push(text.clone());
-            }
-            for child in tree.children_iter(nid) {
-                stack.push(child);
-            }
-        }
-    }
-    out
-}
-
-#[test]
-fn scene_error_boundary_isolates_mount_panic_and_recovers_on_retry_and_reset_key() {
-    reset_reactive_runtime();
-    let (mut app, wid): (App, WindowId) = headless_test_app();
-    let should_crash: Signal<bool> = Signal::new(true);
-    let reset_key: Signal<u64> = Signal::new(1);
-    let captured_retry: Rc<RefCell<Option<ErrorBoundaryRetryHandle>>> = Rc::new(RefCell::new(None));
-    let retry_slot: Rc<RefCell<Option<ErrorBoundaryRetryHandle>>> = Rc::clone(&captured_retry);
-    let notice_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
-    let notice_clone: Rc<Cell<u32>> = Rc::clone(&notice_count);
-    let sibling_hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
-    let sibling_hits_btn: Rc<Cell<u32>> = Rc::clone(&sibling_hits);
-    let sibling_id_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let sibling_id_mount: Rc<Cell<NodeId>> = Rc::clone(&sibling_id_cell);
-    let boundary_id_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let boundary_id_mount: Rc<Cell<NodeId>> = Rc::clone(&boundary_id_cell);
-    let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
-        let root_node: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Number(640.0))
-                .height(Length::Number(400.0)),
-        );
-        let mut sibling_style: Style = Style::default();
-        let _: &mut LayoutStyle = sibling_style
-            .get_mut_layout()
-            .set_width(Length::Number(120.0))
-            .set_height(Length::Number(40.0));
-        let sibling_btn: NodeId = ctx.view(sibling_style);
-        let sibling_label: NodeId = ctx.text("sibling-alive".to_string(), Style::default());
-        ctx.append(sibling_btn, sibling_label);
-        ctx.on_click(sibling_btn, move |_: &Event| {
-            sibling_hits_btn.set(sibling_hits_btn.get().saturating_add(1));
-        });
-        sibling_id_mount.set(sibling_btn);
-        ctx.append(root_node, sibling_btn);
-        let cfg: SceneErrorBoundaryConfig = {
-            let mut item_val: SceneErrorBoundaryConfig =
-                SceneErrorBoundaryConfig::named("mount-iso").with_max_consecutive_faults(2);
-            let _: &mut SceneErrorBoundaryConfig = item_val.set_reset_key(Some(reset_key));
-            item_val
-        }
-        .with_on_error(Rc::new(
-            move |rec: &FaultRecord, _: ErrorBoundaryTelemetry| {
-                assert_eq!(rec.get_origin(), FaultOrigin::ComponentMount);
-                notice_clone.set(notice_clone.get().saturating_add(1));
-            },
-        ));
-        let boundary_host: NodeId = ctx.mount_error_boundary(
-            cfg,
-            move || {
-                if should_crash.get_untracked() {
-                    panic!("intentional-mount-boom");
-                }
-                let mut inner_ctx: Context = current_context();
-                inner_ctx.text("mount-recovered-ok".to_string(), Style::default())
-            },
-            move |rec: &FaultRecord,
-                  tel: ErrorBoundaryTelemetry,
-                  retry: ErrorBoundaryRetryHandle| {
-                if let Ok(mut slot) = retry_slot.try_borrow_mut() {
-                    *slot = Some(retry);
-                }
-                let mut fb_ctx: Context = current_context();
-                let msg: String = format!(
-                    "fallback:{}:{}:{}",
-                    rec.get_scope(),
-                    rec.get_message(),
-                    tel.get_total_faults()
-                );
-                fb_ctx.text(msg, Style::default())
-            },
-        );
-        boundary_id_mount.set(boundary_host);
-        ctx.append(root_node, boundary_host);
-        root_node
-    });
-    let _: FrameStats = app.step_frame().expect("first frame should succeed");
-    assert_eq!(notice_count.get(), 1);
-    let initial_texts: Vec<String> = app.get_scene().with_read(
-        |tree: &SceneTree| collect_subtree_texts(tree, boundary_id_cell.get()),
-        Vec::new(),
-    );
-    assert!(
-        initial_texts
-            .iter()
-            .any(|line: &String| line.contains("intentional-mount-boom")),
-        "expected mount fallback text, got {initial_texts:?}"
-    );
-    let sibling_bounds: Rect = app.get_scene().with_read(
-        |tree: &SceneTree| {
-            tree.get_node(sibling_id_cell.get())
-                .map(|node: &SceneNode| node.get_layout_box().get_bounds())
-                .unwrap_or_default()
-        },
-        Rect::default(),
-    );
-    let click_pt: Point = Point::new(
-        sibling_bounds.get_x() + sibling_bounds.get_width() * 0.5,
-        sibling_bounds.get_y() + sibling_bounds.get_height() * 0.5,
-    );
-    click_point(&mut app, wid, click_pt);
-    assert_eq!(sibling_hits.get(), 1);
-    let retry_handle: ErrorBoundaryRetryHandle = captured_retry
-        .try_borrow()
-        .ok()
-        .and_then(|slot: Ref<'_, Option<ErrorBoundaryRetryHandle>>| slot.clone())
-        .expect("retry handle should be captured");
-    assert!(!retry_handle.is_tripped());
-    assert!(retry_handle.retry());
-    let _: FrameStats = app.step_frame().expect("second crash frame should succeed");
-    assert_eq!(notice_count.get(), 2);
-    assert!(retry_handle.is_tripped());
-    assert!(!retry_handle.retry());
-    should_crash.set(false);
-    reset_key.set(2);
-    let _: FrameStats = app.step_frame().expect("reset_key recovery frame");
-    assert!(!retry_handle.is_tripped());
-    let recovered_texts: Vec<String> = app.get_scene().with_read(
-        |tree: &SceneTree| collect_subtree_texts(tree, boundary_id_cell.get()),
-        Vec::new(),
-    );
-    assert!(
-        recovered_texts
-            .iter()
-            .any(|line: &String| line == "mount-recovered-ok"),
-        "expected recovered mount text, got {recovered_texts:?}"
-    );
-}
-
-#[test]
-fn scene_error_boundary_isolates_reactive_effect_and_event_handler_panics() {
-    reset_reactive_runtime();
-    let (mut app, wid): (App, WindowId) = headless_test_app();
-    let trigger_effect: Signal<u32> = Signal::new(0);
-    let effect_boundary_id: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let effect_boundary_mount: Rc<Cell<NodeId>> = Rc::clone(&effect_boundary_id);
-    let event_boundary_id: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let event_boundary_mount: Rc<Cell<NodeId>> = Rc::clone(&event_boundary_id);
-    let crash_btn_id: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let crash_btn_mount: Rc<Cell<NodeId>> = Rc::clone(&crash_btn_id);
-    let healthy_btn_id: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let healthy_btn_mount: Rc<Cell<NodeId>> = Rc::clone(&healthy_btn_id);
-    let healthy_clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
-    let healthy_clicks_cb: Rc<Cell<u32>> = Rc::clone(&healthy_clicks);
-    let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
-        let root_node: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Number(640.0))
-                .height(Length::Number(400.0)),
-        );
-        let eb_effect: NodeId = ctx.mount_error_boundary(
-            SceneErrorBoundaryConfig::named("effect-iso"),
-            move || {
-                let mut inner_ctx: Context = current_context();
-                let label: NodeId = inner_ctx.text("effect-healthy".to_string(), Style::default());
-                let _: Effect = Effect::new(move || {
-                    if trigger_effect.get() >= 2 {
-                        panic!("intentional-effect-boom");
-                    }
-                });
-                label
-            },
-            move |rec: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
-                let mut fb_ctx: Context = current_context();
-                fb_ctx.text(
-                    format!(
-                        "effect-fallback:{:?}:{}",
-                        rec.get_origin(),
-                        rec.get_message()
-                    ),
-                    Style::default(),
-                )
-            },
-        );
-        effect_boundary_mount.set(eb_effect);
-        ctx.append(root_node, eb_effect);
-        let eb_event: NodeId = ctx.mount_error_boundary(
-            SceneErrorBoundaryConfig::named("event-iso"),
-            move || {
-                let mut inner_ctx: Context = current_context();
-                let mut btn_style: Style = Style::default();
-                let _: &mut LayoutStyle = btn_style
-                    .get_mut_layout()
-                    .set_width(Length::Number(140.0))
-                    .set_height(Length::Number(40.0));
-                let btn: NodeId = inner_ctx.view(btn_style);
-                let txt: NodeId = inner_ctx.text("crash-button".to_string(), Style::default());
-                inner_ctx.append(btn, txt);
-                inner_ctx.on_click(btn, move |_: &Event| {
-                    panic!("intentional-click-boom");
-                });
-                crash_btn_mount.set(btn);
-                btn
-            },
-            move |rec: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
-                let mut fb_ctx: Context = current_context();
-                fb_ctx.text(
-                    format!(
-                        "event-fallback:{:?}:{}",
-                        rec.get_origin(),
-                        rec.get_message()
-                    ),
-                    Style::default(),
-                )
-            },
-        );
-        event_boundary_mount.set(eb_event);
-        ctx.append(root_node, eb_event);
-        let mut ok_style: Style = Style::default();
-        let _: &mut LayoutStyle = ok_style
-            .get_mut_layout()
-            .set_width(Length::Number(140.0))
-            .set_height(Length::Number(40.0));
-        let ok_btn: NodeId = ctx.view(ok_style);
-        ctx.on_click(ok_btn, move |_: &Event| {
-            healthy_clicks_cb.set(healthy_clicks_cb.get().saturating_add(1));
-        });
-        healthy_btn_mount.set(ok_btn);
-        ctx.append(root_node, ok_btn);
-        root_node
-    });
-    let _: FrameStats = app.step_frame().expect("initial healthy frame");
-    trigger_effect.set(2);
-    let _: FrameStats = app.step_frame().expect("frame after effect panic");
-    let eff_texts: Vec<String> = app.get_scene().with_read(
-        |tree: &SceneTree| collect_subtree_texts(tree, effect_boundary_id.get()),
-        Vec::new(),
-    );
-    assert!(
-        eff_texts.iter().any(|line: &String| {
-            line.contains("ReactiveEffect") && line.contains("intentional-effect-boom")
-        }),
-        "expected reactive effect fallback, got {eff_texts:?}"
-    );
-    let crash_bounds: Rect = app.get_scene().with_read(
-        |tree: &SceneTree| {
-            tree.get_node(crash_btn_id.get())
-                .map(|node: &SceneNode| node.get_layout_box().get_bounds())
-                .unwrap_or_default()
-        },
-        Rect::default(),
-    );
-    let crash_pt: Point = Point::new(
-        crash_bounds.get_x() + crash_bounds.get_width() * 0.5,
-        crash_bounds.get_y() + crash_bounds.get_height() * 0.5,
-    );
-    click_point(&mut app, wid, crash_pt);
-    let _: FrameStats = app.step_frame().expect("frame after click panic");
-    let ev_texts: Vec<String> = app.get_scene().with_read(
-        |tree: &SceneTree| collect_subtree_texts(tree, event_boundary_id.get()),
-        Vec::new(),
-    );
-    assert!(
-        ev_texts.iter().any(|line: &String| {
-            line.contains("UserCallback") && line.contains("intentional-click-boom")
-        }),
-        "expected event handler fallback, got {ev_texts:?}"
-    );
-    let ok_bounds: Rect = app.get_scene().with_read(
-        |tree: &SceneTree| {
-            tree.get_node(healthy_btn_id.get())
-                .map(|node: &SceneNode| node.get_layout_box().get_bounds())
-                .unwrap_or_default()
-        },
-        Rect::default(),
-    );
-    let ok_pt: Point = Point::new(
-        ok_bounds.get_x() + ok_bounds.get_width() * 0.5,
-        ok_bounds.get_y() + ok_bounds.get_height() * 0.5,
-    );
-    click_point(&mut app, wid, ok_pt);
-    assert_eq!(healthy_clicks.get(), 1);
-}
-
-#[test]
-fn scene_error_boundary_isolates_canvas_paint_panic_with_atomic_display_list_rollback() {
-    reset_reactive_runtime();
-    let (mut app, _): (App, WindowId) = headless_test_app();
-    let paint_should_crash: Signal<bool> = Signal::new(true);
-    let boundary_id_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let boundary_id_mount: Rc<Cell<NodeId>> = Rc::clone(&boundary_id_cell);
-    let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
-        let root_node: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Number(640.0))
-                .height(Length::Number(400.0)),
-        );
-        let eb_canvas: NodeId = ctx.mount_error_boundary(
-            SceneErrorBoundaryConfig::named("canvas-iso"),
-            move || {
-                let mut inner_ctx: Context = current_context();
-                let mut cv_style: Style = Style::default();
-                let _: &mut LayoutStyle = cv_style
-                    .get_mut_layout()
-                    .set_width(Length::Number(200.0))
-                    .set_height(Length::Number(120.0));
-                inner_ctx.canvas(cv_style, move |bounds: Rect, dl: &mut DisplayList| {
-                    dl.push(DrawCommand::PushClip(bounds));
-                    if paint_should_crash.get_untracked() {
-                        panic!("intentional-canvas-paint-boom");
-                    }
-                    dl.push(DrawCommand::PopClip);
-                })
-            },
-            move |rec: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
-                let mut fb_ctx: Context = current_context();
-                fb_ctx.text(
-                    format!(
-                        "canvas-fallback:{:?}:{}",
-                        rec.get_origin(),
-                        rec.get_message()
-                    ),
-                    Style::default(),
-                )
-            },
-        );
-        boundary_id_mount.set(eb_canvas);
-        ctx.append(root_node, eb_canvas);
-        let sibling_after: NodeId =
-            ctx.text("sibling-after-canvas-intact".to_string(), Style::default());
-        ctx.append(root_node, sibling_after);
-        root_node
-    });
-    let _: FrameStats = app
-        .step_frame()
-        .expect("canvas paint panic should recover cleanly in same frame");
-    let canvas_texts: Vec<String> = app.get_scene().with_read(
-        |tree: &SceneTree| collect_subtree_texts(tree, boundary_id_cell.get()),
-        Vec::new(),
-    );
-    assert!(
-        canvas_texts.iter().any(|line: &String| {
-            line.contains("RenderHook") && line.contains("intentional-canvas-paint-boom")
-        }),
-        "expected canvas paint fallback on first frame, got {canvas_texts:?}"
-    );
-    let root_texts: Vec<String> = app.get_scene().with_read(
-        |tree: &SceneTree| collect_subtree_texts(tree, tree.get_root()),
-        Vec::new(),
-    );
-    assert!(
-        root_texts
-            .iter()
-            .any(|line: &String| line == "sibling-after-canvas-intact"),
-        "expected sibling after crashing canvas to remain intact"
-    );
-}
-
-#[test]
-fn nested_error_boundaries_isolate_inner_fault_and_clean_up_on_disposal() {
-    reset_reactive_runtime();
-    let (mut app, _): (App, WindowId) = headless_test_app();
-    let show_outer: Signal<bool> = Signal::new(true);
-    let outer_id_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let outer_id_mount: Rc<Cell<NodeId>> = Rc::clone(&outer_id_cell);
-    let inner_id_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let inner_id_mount: Rc<Cell<NodeId>> = Rc::clone(&inner_id_cell);
-    let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
-        let host: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Number(640.0))
-                .height(Length::Number(400.0)),
-        );
-        let outer_slot: Rc<Cell<NodeId>> = Rc::clone(&outer_id_mount);
-        let inner_slot: Rc<Cell<NodeId>> = Rc::clone(&inner_id_mount);
-        ctx.bind_children(host, move || {
-            if !show_outer.get() {
-                return Vec::new();
-            }
-            let mut b_ctx: Context = current_context();
-            let inner_for_outer: Rc<Cell<NodeId>> = Rc::clone(&inner_slot);
-            let outer_eb: NodeId = b_ctx.mount_error_boundary(
-                SceneErrorBoundaryConfig::named("outer-boundary"),
-                move || {
-                    let mut o_ctx: Context = current_context();
-                    let wrap: NodeId = o_ctx.view(Style::default());
-                    let outer_label: NodeId =
-                        o_ctx.text("outer-still-healthy".to_string(), Style::default());
-                    o_ctx.append(wrap, outer_label);
-                    let inner_eb: NodeId = o_ctx.mount_error_boundary(
-                        SceneErrorBoundaryConfig::named("inner-boundary"),
-                        move || {
-                            panic!("inner-only-crash");
-                        },
-                        move |_: &FaultRecord,
-                              _: ErrorBoundaryTelemetry,
-                              _: ErrorBoundaryRetryHandle| {
-                            panic!("even-custom-fallback-panics");
-                        },
-                    );
-                    inner_for_outer.set(inner_eb);
-                    o_ctx.append(wrap, inner_eb);
-                    wrap
-                },
-                move |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
-                    let mut fb_ctx: Context = current_context();
-                    fb_ctx.text("outer-should-not-trip".to_string(), Style::default())
-                },
-            );
-            outer_slot.set(outer_eb);
-            vec![outer_eb]
-        });
-        host
-    });
-    let _: FrameStats = app.step_frame().expect("nested boundary frame");
-    assert!(app.get_scene().has_error_boundaries());
-    let live_boundaries: usize = app
-        .get_scene()
-        .with_read(|tree: &SceneTree| tree.error_boundary_count(), 0);
-    assert_eq!(live_boundaries, 2);
-    let outer_texts: Vec<String> = app.get_scene().with_read(
-        |tree: &SceneTree| collect_subtree_texts(tree, outer_id_cell.get()),
-        Vec::new(),
-    );
-    assert!(
-        outer_texts
-            .iter()
-            .any(|line: &String| line == "outer-still-healthy"),
-        "outer boundary should remain healthy: {outer_texts:?}"
-    );
-    assert!(
-        !outer_texts
-            .iter()
-            .any(|line: &String| line == "outer-should-not-trip"),
-        "outer fallback must not trigger on inner crash"
-    );
-    let inner_texts: Vec<String> = app.get_scene().with_read(
-        |tree: &SceneTree| collect_subtree_texts(tree, inner_id_cell.get()),
-        Vec::new(),
-    );
-    assert!(
-        inner_texts
-            .iter()
-            .any(|line: &String| line.contains("even-custom-fallback-panics")),
-        "emergency fallback must catch panicking custom fallback: {inner_texts:?}"
-    );
-    show_outer.set(false);
-    let _: FrameStats = app.step_frame().expect("frame after disposing boundaries");
-    let remaining_boundaries: usize = app
-        .get_scene()
-        .with_read(|tree: &SceneTree| tree.error_boundary_count(), 99);
-    assert_eq!(remaining_boundaries, 0);
-    assert!(!app.get_scene().has_error_boundaries());
-}
-
 #[test]
 fn close_requested_short_circuits_present_and_app_drop_closes_window() {
-    reset_reactive_runtime();
     let (mut app, wid): (App, WindowId) = headless_test_app();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -530,119 +35,7 @@ fn close_requested_short_circuits_present_and_app_drop_closes_window() {
 }
 
 #[test]
-fn scene_error_boundary_edge_paths_cover_empty_stale_disposed_sync_fault_and_style() {
-    reset_reactive_runtime();
-    let (mut app, _wid): (App, WindowId) = headless_test_app();
-    let handle: SceneHandle = app.get_scene().clone();
-    assert!(
-        handle
-            .find_enclosing_error_boundary(NodeId::new(0, 1))
-            .is_none()
-    );
-    let empty_tree_hit: bool = handle.with_read(
-        |tree: &SceneTree| {
-            tree.find_enclosing_error_boundary(NodeId::new(0, 1))
-                .is_some()
-        },
-        true,
-    );
-    assert!(!empty_tree_hit);
-    let dead_disposed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-    let dead_boundary: Rc<RefCell<ErrorBoundary>> = Rc::new(RefCell::new(ErrorBoundary::default()));
-    let dead_tripper: Rc<ErrorBoundaryTripper> = Rc::new(ErrorBoundaryTripper::new(
-        Rc::clone(&dead_disposed),
-        dead_boundary,
-        Rc::new(|_: FaultOrigin, _: String| {}),
-    ));
-    let dead_node: NodeId = NodeId::new(999_999, 1);
-    handle.with_write(
-        |tree: &mut SceneTree| {
-            tree.register_error_boundary(dead_node, Rc::clone(&dead_tripper));
-            tree.unregister_error_boundary(dead_node);
-        },
-        (),
-    );
-    assert!(dead_disposed.get());
-    let reset_key: Signal<u64> = Signal::new(1);
-    let host_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let host_mount: Rc<Cell<NodeId>> = Rc::clone(&host_cell);
-    let child_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let child_mount: Rc<Cell<NodeId>> = Rc::clone(&child_cell);
-    let should_sync_fail: Signal<bool> = Signal::new(true);
-    let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
-        let root_node: NodeId = ctx.view(Style::default());
-        let mut eb_cfg: SceneErrorBoundaryConfig =
-            SceneErrorBoundaryConfig::named("edge-sync-fault");
-        let _: &mut SceneErrorBoundaryConfig = eb_cfg.set_reset_key(Some(reset_key));
-        let _: &mut SceneErrorBoundaryConfig = eb_cfg.set_style(Some(Style::default()));
-        let eb_host: NodeId = ctx.mount_error_boundary(
-            eb_cfg,
-            move || {
-                let mut inner_ctx: Context = current_context();
-                let leaf: NodeId = inner_ctx.view(Style::default());
-                child_mount.set(leaf);
-                if should_sync_fail.get_untracked() {
-                    let _: Effect = Effect::new(|| {
-                        panic!("intentional-sync-mount-effect-boom");
-                    });
-                }
-                leaf
-            },
-            |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
-                let mut inner_ctx: Context = current_context();
-                inner_ctx.text("sync-fault-fallback".to_string(), Style::default())
-            },
-        );
-        host_mount.set(eb_host);
-        ctx.append(root_node, eb_host);
-        root_node
-    });
-    let _: FrameStats = app.step_frame().expect("sync fault frame");
-    let texts: Vec<String> = handle.with_read(
-        |tree: &SceneTree| collect_subtree_texts(tree, host_cell.get()),
-        Vec::new(),
-    );
-    assert!(texts.iter().any(|t: &String| t == "sync-fault-fallback"));
-    should_sync_fail.set(false);
-    reset_key.set(2);
-    let _: FrameStats = app.step_frame().expect("reset key frame");
-    reset_key.set(2);
-    let _: FrameStats = app.step_frame().expect("same reset key frame");
-    let captured_tripper: Rc<ErrorBoundaryTripper> = handle
-        .find_enclosing_error_boundary(host_cell.get())
-        .expect("enclosing tripper");
-    let oob_hit: bool = handle.with_read(
-        |tree: &SceneTree| tree.find_enclosing_error_boundary(dead_node).is_some(),
-        true,
-    );
-    assert!(!oob_hit);
-    let stale_child: NodeId = NodeId::new(
-        child_cell.get().get_index(),
-        child_cell.get().get_generation().wrapping_add(7),
-    );
-    let stale_hit: bool = handle.with_read(
-        |tree: &SceneTree| tree.find_enclosing_error_boundary(stale_child).is_some(),
-        true,
-    );
-    assert!(!stale_hit);
-    handle.with_write(
-        |tree: &mut SceneTree| {
-            tree.unregister_error_boundary(host_cell.get());
-        },
-        (),
-    );
-    captured_tripper.trip(FaultOrigin::UserCallback, "after-dispose".to_string());
-    assert!(
-        handle
-            .find_enclosing_error_boundary(host_cell.get())
-            .is_none()
-    );
-}
-
-#[test]
 fn drag_cursor_stays_anchored_to_pressed_node_and_resolves_hit_on_release() {
-    reset_reactive_runtime();
     let (mut app, wid): (App, WindowId) = headless_test_app();
     let sibling_hovered: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let sibling_hovered_enter: Rc<Cell<bool>> = Rc::clone(&sibling_hovered);
@@ -913,187 +306,6 @@ where
 }
 
 #[test]
-fn error_boundary_isolates_reused_callbacks_scope_dispose_lifecycle_memo_and_report_fault() {
-    reset_reactive_runtime();
-    assert_eq!(
-        ErrorBoundary::is_panic_unwind_supported(),
-        cfg!(panic = "unwind")
-    );
-    let (mut app, wid): (App, WindowId) = headless_test_app();
-    let faults_move: Rc<Cell<u32>> = Rc::new(Cell::new(0));
-    let faults_move_cb: Rc<Cell<u32>> = Rc::clone(&faults_move);
-    let faults_canvas: Rc<Cell<u32>> = Rc::new(Cell::new(0));
-    let faults_canvas_cb: Rc<Cell<u32>> = Rc::clone(&faults_canvas);
-    let faults_memo: Rc<Cell<u32>> = Rc::new(Cell::new(0));
-    let faults_memo_cb: Rc<Cell<u32>> = Rc::clone(&faults_memo);
-    let trigger_memo: Signal<bool> = Signal::new(false);
-    let dispose_flag: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-    let dispose_flag_cb: Rc<Cell<bool>> = Rc::clone(&dispose_flag);
-    let cleanup_second_ran: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-    let cleanup_second_cb: Rc<Cell<bool>> = Rc::clone(&cleanup_second_ran);
-    let unmount_host_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let unmount_host_set: Rc<Cell<NodeId>> = Rc::clone(&unmount_host_cell);
-    let unmount_child_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let unmount_child_set: Rc<Cell<NodeId>> = Rc::clone(&unmount_child_cell);
-    let memo_cell: Rc<Cell<Option<Memo<i32>>>> = Rc::new(Cell::new(None));
-    let memo_set: Rc<Cell<Option<Memo<i32>>>> = Rc::clone(&memo_cell);
-    struct PanicLifecycle {
-        destroyed: Rc<Cell<bool>>,
-    }
-    impl Lifecycle for PanicLifecycle {
-        fn on_unmount(&self, _node: NodeId) {
-            panic_any("simulated unmount panic");
-        }
-        fn on_destroy(&self) {
-            self.destroyed.set(true);
-            panic_any("simulated destroy panic");
-        }
-    }
-    let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
-        let root: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Number(640.0))
-                .height(Length::Number(400.0)),
-        );
-        let cfg_move: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("move-iso")
-            .with_on_error(Rc::new(
-                move |_: &FaultRecord, _: ErrorBoundaryTelemetry| {
-                    faults_move_cb.set(faults_move_cb.get().saturating_add(1));
-                },
-            ));
-        let move_host: NodeId = ctx.mount_error_boundary(
-            cfg_move,
-            move || {
-                let mut inner_ctx: Context = current_context();
-                let mut box_style: Style = Style::default();
-                let _: &mut LayoutStyle = box_style
-                    .get_mut_layout()
-                    .set_width(Length::Number(120.0))
-                    .set_height(Length::Number(60.0));
-                let target: NodeId = inner_ctx.view(box_style);
-                inner_ctx.on_pointer_move(target, |_: &Event| {
-                    panic_any("simulated pointer move panic");
-                });
-                target
-            },
-            |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
-                current_context().text("move-fallback".to_string(), Style::default())
-            },
-        );
-        ctx.append(root, move_host);
-        let cfg_canvas: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("canvas-report")
-            .with_on_error(Rc::new(
-                move |_: &FaultRecord, _: ErrorBoundaryTelemetry| {
-                    faults_canvas_cb.set(faults_canvas_cb.get().saturating_add(1));
-                },
-            ));
-        let canvas_host: NodeId = ctx.mount_error_boundary(
-            cfg_canvas,
-            move || {
-                let mut inner_ctx: Context = current_context();
-                let mut c_style: Style = Style::default();
-                let _: &mut LayoutStyle = c_style
-                    .get_mut_layout()
-                    .set_width(Length::Number(120.0))
-                    .set_height(Length::Number(60.0));
-                inner_ctx.canvas(c_style, |_: Rect, _: &mut DisplayList| {
-                    let _: bool = ErrorBoundary::report_active_fault(
-                        FaultOrigin::RenderHook,
-                        "deferred canvas fault report".to_string(),
-                    );
-                })
-            },
-            |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
-                current_context().text("canvas-report-fallback".to_string(), Style::default())
-            },
-        );
-        ctx.append(root, canvas_host);
-        let cfg_memo: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("memo-iso")
-            .with_on_error(Rc::new(
-                move |_: &FaultRecord, _: ErrorBoundaryTelemetry| {
-                    faults_memo_cb.set(faults_memo_cb.get().saturating_add(1));
-                },
-            ));
-        let memo_set_inner: Rc<Cell<Option<Memo<i32>>>> = Rc::clone(&memo_set);
-        let memo_host: NodeId = ctx.mount_error_boundary(
-            cfg_memo,
-            move || {
-                let mut inner_ctx: Context = current_context();
-                let derived: Memo<i32> = Memo::new(move || {
-                    if trigger_memo.get() {
-                        panic_any("simulated memo panic");
-                    }
-                    7
-                });
-                memo_set_inner.set(Some(derived));
-                inner_ctx.text(format!("memo={}", derived.get()), Style::default())
-            },
-            |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
-                current_context().text("memo-fallback".to_string(), Style::default())
-            },
-        );
-        ctx.append(root, memo_host);
-        let lifecycle_parent: NodeId = ctx.view(Style::default());
-        let lifecycle_child: NodeId = ctx.view(Style::default());
-        let hook: Rc<dyn Lifecycle> = Rc::new(PanicLifecycle {
-            destroyed: Rc::clone(&dispose_flag_cb),
-        });
-        ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-            tree.attach_lifecycle(lifecycle_child, hook);
-        });
-        ctx.append(lifecycle_parent, lifecycle_child);
-        ctx.append(root, lifecycle_parent);
-        unmount_host_set.set(lifecycle_parent);
-        unmount_child_set.set(lifecycle_child);
-        let (scope, _): (Scope, ()) = Scope::run(|_: Scope| {
-            on_cleanup(|| {
-                panic_any("simulated first cleanup panic");
-            });
-            on_cleanup(move || {
-                cleanup_second_cb.set(true);
-            });
-        });
-        scope.dispose();
-        root
-    });
-    let _: FrameStats = app.step_frame().unwrap();
-    let _: FrameStats = app.step_frame().unwrap();
-    assert!(cleanup_second_ran.get());
-    assert!(faults_canvas.get() >= 1);
-    app.dispatch_window_event(WindowEvent::PointerMove(
-        wid,
-        PointerEvent::new(
-            1,
-            PointerDevice::Mouse,
-            Point::new(20.0, 20.0),
-            PointerButton::Primary,
-            0.0,
-            Modifiers::default(),
-        ),
-    ));
-    let _: FrameStats = app.step_frame().unwrap();
-    assert!(faults_move.get() >= 1);
-    let _: bool = trigger_memo.set(true);
-    if let Some(derived) = memo_cell.get() {
-        let _: i32 = derived.get();
-    }
-    let _: FrameStats = app.step_frame().unwrap();
-    assert!(faults_memo.get() >= 1);
-    let host_to_clear: NodeId = unmount_host_cell.get();
-    let child_to_clear: NodeId = unmount_child_cell.get();
-    app.get_scene()
-        .remove_and_dispose_child(host_to_clear, child_to_clear);
-    let _: FrameStats = app.step_frame().unwrap();
-    assert!(dispose_flag.get());
-    assert!(!ErrorBoundary::report_active_fault(
-        FaultOrigin::UserCallback,
-        "no-op outside boundary".to_string(),
-    ));
-}
-
-#[test]
 fn capabilities_progress_notification_and_installer_validation() {
     let ok_active: bool = SystemCapabilities::notify_progress(
         "dl-test",
@@ -1153,7 +365,6 @@ fn capabilities_progress_notification_and_installer_validation() {
 
 #[test]
 fn release_updater_covers_parsing_selection_verification_lifecycle_and_local_curl() {
-    reset_reactive_runtime();
     assert!(ReleaseInfo::is_newer("0.73.24", "v0.73.25"));
     assert!(!ReleaseInfo::is_newer("0.73.25", "0.73.25"));
     assert!(!ReleaseInfo::is_newer("0.73.26", "0.73.25"));
@@ -1564,74 +775,6 @@ fn release_updater_covers_parsing_selection_verification_lifecycle_and_local_cur
 }
 
 #[test]
-fn scene_tree_error_boundary_snapshots_returns_sorted_active_entries_excluding_disposed() {
-    reset_reactive_runtime();
-    let (mut app, _wid): (App, WindowId) = headless_test_app();
-    let healthy_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let healthy_mount: Rc<Cell<NodeId>> = Rc::clone(&healthy_cell);
-    let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
-        let root: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Number(320.0))
-                .height(Length::Number(200.0)),
-        );
-        let healthy_cfg: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("eb-one");
-        let healthy_id: NodeId = ctx.mount_error_boundary(
-            healthy_cfg,
-            || -> NodeId {
-                let mut inner: Context = current_context();
-                inner.text("ok".to_string(), Style::default())
-            },
-            |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
-                let mut inner: Context = current_context();
-                inner.text("fb".to_string(), Style::default())
-            },
-        );
-        let tripped_cfg: SceneErrorBoundaryConfig =
-            SceneErrorBoundaryConfig::named("eb-two").with_max_consecutive_faults(1);
-        let tripped_id: NodeId = ctx.mount_error_boundary(
-            tripped_cfg,
-            || -> NodeId {
-                panic!("trip-snapshot");
-            },
-            |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
-                let mut inner: Context = current_context();
-                inner.text("fb2".to_string(), Style::default())
-            },
-        );
-        healthy_mount.set(healthy_id);
-        ctx.append(root, healthy_id);
-        ctx.append(root, tripped_id);
-        root
-    });
-    let _: FrameStats = app.step_frame().unwrap();
-    let snaps: Vec<(NodeId, String, ErrorBoundaryTelemetry, Option<FaultRecord>)> = app
-        .get_scene()
-        .with_read(SceneTree::error_boundary_snapshots, Vec::new());
-    assert_eq!(snaps.len(), 2);
-    assert!(snaps[0].0.get_index() < snaps[1].0.get_index());
-    assert_eq!(snaps[0].1, "eb-one");
-    assert_eq!(snaps[0].2.get_state(), ErrorBoundaryState::Healthy);
-    assert_eq!(snaps[1].1, "eb-two");
-    assert_eq!(snaps[1].2.get_state(), ErrorBoundaryState::Tripped);
-    assert!(snaps[1].3.is_some());
-    let dispose_id: NodeId = healthy_cell.get();
-    app.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            tree.dispose_subtree(dispose_id);
-        },
-        (),
-    );
-    let after: Vec<(NodeId, String, ErrorBoundaryTelemetry, Option<FaultRecord>)> = app
-        .get_scene()
-        .with_read(SceneTree::error_boundary_snapshots, Vec::new());
-    assert_eq!(after.len(), 1);
-    assert_eq!(after[0].1, "eb-two");
-}
-
-#[test]
 fn weak_scene_handle_forwards_while_alive_and_noops_after_drop() {
     let empty_weak: WeakSceneHandle = WeakSceneHandle::default();
     assert!(empty_weak.upgrade().is_none());
@@ -1675,224 +818,6 @@ fn weak_scene_handle_forwards_while_alive_and_noops_after_drop() {
     weak.mark_dirty(root, DIRTY_PAINT);
     assert!(weak.node_screen_bounds(root).is_none());
     weak.remove_and_dispose_child(root, child);
-}
-
-#[test]
-fn app_drop_clears_scene_cycles_observers_timers_and_deferred_writes() {
-    struct DropCounter {
-        count: Rc<Cell<u32>>,
-    }
-    impl Drop for DropCounter {
-        fn drop(&mut self) {
-            let Self { count } = self;
-            count.set(count.get().saturating_add(1));
-        }
-    }
-    struct DropLifecycle {
-        unmounts: Rc<Cell<u32>>,
-        destroys: Rc<Cell<u32>>,
-        sentinel: DropCounter,
-    }
-    impl Lifecycle for DropLifecycle {
-        fn on_unmount(&self, _node: NodeId) {
-            let Self {
-                unmounts, sentinel, ..
-            } = self;
-            let _: u32 = sentinel.count.get();
-            unmounts.set(unmounts.get().saturating_add(1));
-            panic_any("drop-unmount-panic");
-        }
-        fn on_destroy(&self) {
-            let Self { destroys, .. } = self;
-            destroys.set(destroys.get().saturating_add(1));
-            panic_any("drop-destroy-panic");
-        }
-    }
-    reset_reactive_runtime();
-    let (mut app, _wid): (App, WindowId) = headless_test_app();
-    let probe: SceneHandle = app.get_scene().clone();
-    let weak: WeakSceneHandle = probe.downgrade();
-    let tree_root: NodeId = probe.with_read(SceneTree::get_root, NodeId::default());
-    let dropped: Rc<Cell<u32>> = Rc::new(Cell::new(0));
-    let unmounts: Rc<Cell<u32>> = Rc::new(Cell::new(0));
-    let destroys: Rc<Cell<u32>> = Rc::new(Cell::new(0));
-    let mount_cleanup_ran: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-    let node_scope_cleanup_ran: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-    let child_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let detached_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let dropped_mount: Rc<Cell<u32>> = Rc::clone(&dropped);
-    let mount_cleanup_flag: Rc<Cell<bool>> = Rc::clone(&mount_cleanup_ran);
-    let child_set: Rc<Cell<NodeId>> = Rc::clone(&child_cell);
-    let detached_set: Rc<Cell<NodeId>> = Rc::clone(&detached_cell);
-    let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
-        let container: NodeId = ctx.view(Style::default());
-        let child: NodeId = ctx.view(Style::default());
-        let detached: NodeId = ctx.view(Style::default());
-        ctx.append(container, child);
-        let child_scene: SceneHandle = ctx.get_scene().clone();
-        let child_ctx: Context = ctx.clone();
-        let child_drop: DropCounter = DropCounter {
-            count: Rc::clone(&dropped_mount),
-        };
-        ctx.on_scroll(child, move |_: &Event| {
-            let _: usize = child_scene.strong_count();
-            let _: usize = child_ctx.get_scene().strong_count();
-            let _: u32 = child_drop.count.get();
-        });
-        let detached_scene: SceneHandle = ctx.get_scene().clone();
-        let detached_drop: DropCounter = DropCounter {
-            count: Rc::clone(&dropped_mount),
-        };
-        ctx.on_scroll(detached, move |_: &Event| {
-            let _: usize = detached_scene.strong_count();
-            let _: u32 = detached_drop.count.get();
-        });
-        let root_scene: SceneHandle = ctx.get_scene().clone();
-        let root_drop: DropCounter = DropCounter {
-            count: Rc::clone(&dropped_mount),
-        };
-        ctx.on_scroll(tree_root, move |_: &Event| {
-            let _: usize = root_scene.strong_count();
-            let _: u32 = root_drop.count.get();
-        });
-        let cleanup_scene: SceneHandle = ctx.get_scene().clone();
-        let cleanup_drop: DropCounter = DropCounter {
-            count: Rc::clone(&dropped_mount),
-        };
-        on_cleanup(move || {
-            mount_cleanup_flag.set(true);
-            let _: usize = cleanup_scene.strong_count();
-            let _: u32 = cleanup_drop.count.get();
-        });
-        let timer_ctx: Context = ctx.clone();
-        let timer_drop: DropCounter = DropCounter {
-            count: Rc::clone(&dropped_mount),
-        };
-        let _: u64 = ctx.schedule_timeout(60_000, move || {
-            let _: usize = timer_ctx.get_scene().strong_count();
-            let _: u32 = timer_drop.count.get();
-        });
-        let eb_host: NodeId = ctx.mount_error_boundary(
-            SceneErrorBoundaryConfig::named("drop-eb"),
-            || -> NodeId {
-                let mut inner_ctx: Context = current_context();
-                inner_ctx.text("ok".to_string(), Style::default())
-            },
-            |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
-                let mut inner_ctx: Context = current_context();
-                inner_ctx.text("fb".to_string(), Style::default())
-            },
-        );
-        ctx.append(container, eb_host);
-        child_set.set(child);
-        detached_set.set(detached);
-        container
-    });
-    let child_id: NodeId = child_cell.get();
-    let detached_id: NodeId = detached_cell.get();
-    let node_scope_flag: Rc<Cell<bool>> = Rc::clone(&node_scope_cleanup_ran);
-    let node_scope_scene: SceneHandle = probe.clone();
-    let node_scope_drop: DropCounter = DropCounter {
-        count: Rc::clone(&dropped),
-    };
-    let (node_scope, ()): (Scope, ()) = Scope::run(|_: Scope| {
-        on_cleanup(move || {
-            node_scope_flag.set(true);
-            let _: usize = node_scope_scene.strong_count();
-            let _: u32 = node_scope_drop.count.get();
-        });
-    });
-    let direct_disposed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-    let eb_scene: SceneHandle = probe.clone();
-    let eb_drop: DropCounter = DropCounter {
-        count: Rc::clone(&dropped),
-    };
-    let direct_tripper: Rc<ErrorBoundaryTripper> = Rc::new(ErrorBoundaryTripper::new(
-        Rc::clone(&direct_disposed),
-        Rc::new(RefCell::new(ErrorBoundary::default())),
-        Rc::new(move |_: FaultOrigin, _: String| {
-            let _: usize = eb_scene.strong_count();
-            let _: u32 = eb_drop.count.get();
-        }),
-    ));
-    probe.register_error_boundary(detached_id, direct_tripper);
-    let observer: Rc<dyn Lifecycle> = Rc::new(DropLifecycle {
-        unmounts: Rc::clone(&unmounts),
-        destroys: Rc::clone(&destroys),
-        sentinel: DropCounter {
-            count: Rc::clone(&dropped),
-        },
-    });
-    let pending_scene: SceneHandle = probe.clone();
-    let pending_drop: DropCounter = DropCounter {
-        count: Rc::clone(&dropped),
-    };
-    let pending_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
-        let _: usize = pending_scene.strong_count();
-        let _: u32 = pending_drop.count.get();
-    }));
-    probe.with_write(
-        |tree: &mut SceneTree| {
-            tree.attach_scope(child_id, node_scope);
-            tree.attach_lifecycle(child_id, observer);
-            tree.set_active_webview_node(Some(child_id));
-            tree.pending_interaction_events
-                .push((pending_handler, Event::new(child_id, EventKind::Blur)));
-        },
-        (),
-    );
-    let deferred_scene: SceneHandle = probe.clone();
-    let deferred_drop: DropCounter = DropCounter {
-        count: Rc::clone(&dropped),
-    };
-    if let Ok(mut queue) = probe.inner.deferred_writes.try_borrow_mut() {
-        queue.push(Box::new(move |_: &mut SceneTree| {
-            let _: usize = deferred_scene.strong_count();
-            let _: u32 = deferred_drop.count.get();
-        }));
-        probe.inner.has_deferred.set(true);
-    }
-    assert!(probe.strong_count() > 3);
-    assert!(probe.has_error_boundaries());
-    assert!(probe.has_deferred_writes());
-    drop(app);
-    assert_eq!(probe.strong_count(), 1);
-    assert_eq!(dropped.get(), 10);
-    assert_eq!(unmounts.get(), 1);
-    assert_eq!(destroys.get(), 1);
-    assert!(mount_cleanup_ran.get());
-    assert!(node_scope_cleanup_ran.get());
-    assert!(direct_disposed.get());
-    assert!(!probe.has_error_boundaries());
-    assert!(!probe.has_deferred_writes());
-    assert_eq!(probe.with_read(SceneTree::live_node_count, 99), 1);
-    assert_eq!(probe.with_read(SceneTree::get_live_lifecycle_count, 99), 0);
-    assert!(
-        probe
-            .with_read(SceneTree::active_webview_node, Some(NodeId::default()))
-            .is_none()
-    );
-    assert!(
-        probe
-            .with_read(SceneTree::error_boundary_snapshots, Vec::new())
-            .is_empty()
-    );
-    drop(probe);
-    assert!(weak.upgrade().is_none());
-    let (borrowed_app, _): (App, WindowId) = headless_test_app();
-    let held: SceneHandle = borrowed_app.get_scene().clone();
-    let held_weak: WeakSceneHandle = held.downgrade();
-    let mut app_slot: Option<App> = Some(borrowed_app);
-    held.with_read(
-        |_: &SceneTree| {
-            let _: Option<App> = app_slot.take();
-        },
-        (),
-    );
-    assert_eq!(held.strong_count(), 1);
-    drop(held);
-    assert!(held_weak.upgrade().is_none());
 }
 
 fn assert_updater_cache_reuse_and_semver_rules() {
@@ -2745,7 +1670,6 @@ fn assert_updater_wasm_live_mount_persistence_and_abi_rejection() {
 
 #[test]
 fn indefinite_column_ignores_percent_flex_basis_on_mobile_portrait() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(412, 915).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -3296,7 +2220,6 @@ fn renderer_render_display_list_executes_software_hardware_dpi_and_skip_paths() 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn app_guest_hot_swap_lifecycle_native_handoff_swap_clipboard_and_trap_rollback() {
-    ReactiveRuntime::reset();
     let mut bridge: AppGuestHostBridge = AppGuestHostBridge::default();
     assert!(bridge.now_unix_ms() > 0);
     let _mono: u64 = bridge.now_monotonic_ns();
@@ -3413,7 +2336,6 @@ fn app_guest_hot_swap_lifecycle_native_handoff_swap_clipboard_and_trap_rollback(
     assert!(!app.is_guest_hot_swap_active());
     assert!(restored_native.get());
     assert!(fallback_stats.get_pixels_shaded() > 0);
-    ReactiveRuntime::reset();
 }
 
 #[test]
@@ -3750,7 +2672,6 @@ fn run_eb_mock_gpu_guest_frame(
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn app_guest_runner_platform_inits_event_traps_render_paths_and_gpu_present_recovery() {
-    ReactiveRuntime::reset();
     let platform_cases: [(PlatformKind, &str); 11] = [
         (PlatformKind::MacOs, GUEST_PLAT_MACOS),
         (PlatformKind::Windows, GUEST_PLAT_WINDOWS),
@@ -3957,7 +2878,6 @@ fn app_guest_runner_platform_inits_event_traps_render_paths_and_gpu_present_reco
         Err(PlatformError::SurfaceError(_))
     ));
     let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
-    ReactiveRuntime::reset();
 }
 
 #[test]
@@ -4309,7 +3229,6 @@ fn platform_kind_is_mobile_is_desktop_is_web_exhaustive_matrix() {
 
 #[test]
 fn system_back_focused_input_and_single_emit_across_harmony_wearable_quickapp() {
-    reset_reactive_runtime();
     let (mut app, wid): (App, WindowId) = headless_test_app();
     let input_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let input_slot: Rc<Cell<NodeId>> = Rc::clone(&input_cell);
@@ -4361,8 +3280,7 @@ fn system_back_focused_input_and_single_emit_across_harmony_wearable_quickapp() 
     let _: FrameStats = app.step_frame().expect("mount input frame");
     let inp_id: NodeId = input_cell.get();
     let guarded_id: NodeId = guarded_input_cell.get();
-    let back_sig: Signal<u64> = app.get_context().get_system_back();
-    let base_back: u64 = back_sig.get_untracked();
+    let base_back: u64 = app.get_context().system_back();
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
             drop(tree.update_focus(Some(inp_id)));
@@ -4378,7 +3296,7 @@ fn system_back_focused_input_and_single_emit_across_harmony_wearable_quickapp() 
         wid,
         KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
     ));
-    assert_eq!(back_sig.get_untracked(), base_back);
+    assert_eq!(app.get_context().system_back(), base_back);
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(inp_id)
@@ -4393,12 +3311,12 @@ fn system_back_focused_input_and_single_emit_across_harmony_wearable_quickapp() 
         wid,
         KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
     ));
-    assert_eq!(back_sig.get_untracked(), base_back);
+    assert_eq!(app.get_context().system_back(), base_back);
     app.dispatch_window_event(WindowEvent::KeyDown(
         wid,
         KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
     ));
-    assert_eq!(back_sig.get_untracked(), base_back + 1);
+    assert_eq!(app.get_context().system_back(), base_back + 1);
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
             drop(tree.update_focus(Some(inp_id)));
@@ -4409,7 +3327,7 @@ fn system_back_focused_input_and_single_emit_across_harmony_wearable_quickapp() 
         wid,
         KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
     ));
-    assert_eq!(back_sig.get_untracked(), base_back + 2);
+    assert_eq!(app.get_context().system_back(), base_back + 2);
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
             drop(tree.update_focus(Some(guarded_id)));
@@ -4421,7 +3339,7 @@ fn system_back_focused_input_and_single_emit_across_harmony_wearable_quickapp() 
         KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
     ));
     assert_eq!(custom_key_hits.get(), 1);
-    assert_eq!(back_sig.get_untracked(), base_back + 2);
+    assert_eq!(app.get_context().system_back(), base_back + 2);
     let mut harmony: HarmonyPlatform = HarmonyPlatform::default();
     let _: WindowState = harmony
         .create_window(&WindowConfig::default())
@@ -4454,12 +3372,10 @@ fn system_back_focused_input_and_single_emit_across_harmony_wearable_quickapp() 
         q_evs[0],
         WindowEvent::System(SystemEvent::BackPressed)
     ));
-    reset_reactive_runtime();
 }
 
 #[test]
 fn stress_uncapped_fps_ceiling_and_immediate_zero_cpu_idle() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let mut rcfg: RenderConfig = RenderConfig::software();
     let _: &mut RenderConfig = rcfg.set_present_mode(PresentMode::Immediate);
@@ -4470,7 +3386,8 @@ fn stress_uncapped_fps_ceiling_and_immediate_zero_cpu_idle() {
         HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
             .with_refresh_rate_hz(120.0);
     let mut app: App = App::with_platform(cfg, Box::new(backend)).expect("uncapped macos app");
-    let tick_sig: Signal<u32> = Signal::new(0);
+    let box_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let box_mount: Rc<Cell<NodeId>> = Rc::clone(&box_cell);
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
@@ -4486,23 +3403,7 @@ fn stress_uncapped_fps_ceiling_and_immediate_zero_cpu_idle() {
                 .background(Color::rgb(40, 120, 220)),
         );
         ctx.append(root, box_node);
-        let ctx_eff: Context = ctx.clone();
-        let _: Effect = Effect::new(move || {
-            let v: u32 = tick_sig.get();
-            ctx_eff.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(n) = tree.get_node_mut(box_node) {
-                        let c: u8 = ((v * 7) % 250) as u8;
-                        let _: &mut PaintStyle = n
-                            .get_mut_style()
-                            .get_mut_paint()
-                            .set_background(Some(Color::rgb(c, 120, 220)));
-                        tree.mark_dirty(box_node, DIRTY_PAINT);
-                    }
-                },
-                (),
-            );
-        });
+        box_mount.set(box_node);
         root
     });
     let wid: WindowId = app.get_window_state().get_id();
@@ -4510,8 +3411,21 @@ fn stress_uncapped_fps_ceiling_and_immediate_zero_cpu_idle() {
         .push(WindowCommand::SetTitle(wid, "Uncapped".to_string()));
     let _: FrameStats = app.step_frame().expect("warmup frame");
     let mut submitted_count: u32 = 0;
+    let box_node: NodeId = box_cell.get();
     for step in 1..=60u32 {
-        let _: bool = tick_sig.set(step);
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(n) = tree.get_node_mut(box_node) {
+                    let c: u8 = ((step * 7) % 250) as u8;
+                    let _: &mut PaintStyle = n
+                        .get_mut_style()
+                        .get_mut_paint()
+                        .set_background(Some(Color::rgb(c, 120, 220)));
+                    tree.mark_dirty(box_node, DIRTY_PAINT);
+                }
+            },
+            (),
+        );
         let stats: FrameStats = app.step_frame().expect("uncapped animated frame");
         if stats.get_submit_outcome() == FrameSubmitOutcome::Submitted {
             submitted_count += 1;
@@ -4524,7 +3438,19 @@ fn stress_uncapped_fps_ceiling_and_immediate_zero_cpu_idle() {
         FrameSubmitOutcome::SkippedNoDamage
     );
     app.set_present_mode(PresentMode::VSync);
-    let _: bool = tick_sig.set(61);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(n) = tree.get_node_mut(box_node) {
+                let c: u8 = ((61 * 7) % 250) as u8;
+                let _: &mut PaintStyle = n
+                    .get_mut_style()
+                    .get_mut_paint()
+                    .set_background(Some(Color::rgb(c, 120, 220)));
+                tree.mark_dirty(box_node, DIRTY_PAINT);
+            }
+        },
+        (),
+    );
     let vsync_stats: FrameStats = app.step_frame().expect("vsync frame");
     assert_eq!(
         vsync_stats.get_submit_outcome(),
@@ -4545,7 +3471,6 @@ fn stress_uncapped_fps_ceiling_and_immediate_zero_cpu_idle() {
     assert!(driver.should_attach_presented_handler());
     driver.attach_metal_layer(0);
     assert_eq!(driver.get_cached_drawable_dims(), (0, 0));
-    reset_reactive_runtime();
 }
 
 #[test]
@@ -5009,7 +3934,6 @@ fn builtin_bitmap_fallback_renders_common_unicode_punctuation_without_tofu() {
 
 #[test]
 fn headless_system_font_layout_matches_rasterizer_metrics_without_premature_truncation() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(640, 240).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -5114,12 +4038,10 @@ fn headless_system_font_layout_matches_rasterizer_metrics_without_premature_trun
         RenderConfig::hardware(),
     );
     assert!(hw_sys.uses_native_text_metrics());
-    reset_reactive_runtime();
 }
 
 #[test]
 fn default_vsync_device_max_refresh_cap_across_display_rates_and_immediate_opt_in() {
-    reset_reactive_runtime();
     assert_eq!(PresentMode::default(), PresentMode::VSync);
     let default_rc: RenderConfig = RenderConfig::default();
     assert_eq!(default_rc.get_present_mode(), PresentMode::VSync);
@@ -5152,15 +4074,13 @@ fn default_vsync_device_max_refresh_cap_across_display_rates_and_immediate_opt_i
     assert_eq!(app.min_frame_interval_secs(), 0.0);
     app.set_present_mode(PresentMode::Mailbox);
     assert_eq!(app.min_frame_interval_secs(), 0.0);
-    reset_reactive_runtime();
 }
 
 #[test]
 fn app_guest_display_list_and_host_event_bridge_drives_full_reactive_app() {
-    reset_reactive_runtime();
     let (mut app, _local_wid): (App, WindowId) = headless_test_app();
-    let click_count: Signal<u32> = Signal::new(0);
-    let click_count_view: Signal<u32> = click_count;
+    let click_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let click_count_view: Rc<Cell<u32>> = Rc::clone(&click_count);
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
@@ -5177,8 +4097,7 @@ fn app_guest_display_list_and_host_event_bridge_drives_full_reactive_app() {
                 .background(Color::rgb(37, 99, 235)),
         );
         ctx.on_click(btn, move |_: &Event| {
-            let next: u32 = click_count_view.get_untracked().saturating_add(1);
-            let _: bool = click_count_view.set(next);
+            click_count_view.set(click_count_view.get().saturating_add(1));
         });
         let label: NodeId = ctx.text("Tap Counter".to_string(), Style::default());
         ctx.append(btn, label);
@@ -5216,7 +4135,7 @@ fn app_guest_display_list_and_host_event_bridge_drives_full_reactive_app() {
     ));
     let _: bool = app.dispatch_guest_host_event(&down_ev);
     let _: bool = app.dispatch_guest_host_event(&up_ev);
-    assert_eq!(click_count.get_untracked(), 1);
+    assert_eq!(click_count.get(), 1);
 
     let theme_ev: GuestHostEvent =
         GuestHostEvent::System(SystemEvent::ThemeChanged(ThemeMode::Dark));
@@ -5228,7 +4147,6 @@ fn app_guest_display_list_and_host_event_bridge_drives_full_reactive_app() {
     let resized_dl: &DisplayList = app.render_guest_display_list(Size::new(500.0, 350.0), 2.0);
     assert!(!resized_dl.get_commands().is_empty());
     assert_eq!(resized_dl.get_viewport(), Size::new(500.0, 350.0));
-    reset_reactive_runtime();
 }
 
 #[test]
@@ -5342,7 +4260,6 @@ fn app_guest_host_bridge_native_text_persistent_kv_and_http_forwarding() {
 
 #[test]
 fn scroll_inertia_preserves_velocity_across_zero_dt_sub_ms_zero_delta_lift_and_repeated_cycles() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 320).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -5535,12 +4452,10 @@ fn scroll_inertia_preserves_velocity_across_zero_dt_sub_ms_zero_delta_lift_and_r
         }
         assert!(read_scroll_y(&app, scroller_id) > y_fling_start + 25.0);
     }
-    reset_reactive_runtime();
 }
 
 #[test]
 fn headless_e2e_natural_scroll_torture_nested_and_ten_cycle_matrix() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 360).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -5727,7 +4642,6 @@ fn headless_e2e_natural_scroll_torture_nested_and_ten_cycle_matrix() {
         ));
         assert_eq!(app.get_scroll_velocity(), Point::default());
     }
-    reset_reactive_runtime();
 }
 
 #[test]
@@ -5742,7 +4656,6 @@ fn headless_e2e_system_back_focused_input_and_multi_platform_single_emit() {
         PlatformKind::Web,
     ];
     for kind in platforms {
-        reset_reactive_runtime();
         let mut win: WindowConfig = WindowConfig::default();
         win.set_size(420, 320).set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
@@ -5843,7 +4756,6 @@ fn headless_e2e_system_back_focused_input_and_multi_platform_single_emit() {
 
         let _: SystemEventSubscription = sub;
     }
-    reset_reactive_runtime();
 }
 
 #[test]
@@ -5859,7 +4771,6 @@ fn headless_e2e_device_max_refresh_pacing_and_guest_bridge_full_matrix() {
     ];
     let rates: [f32; 7] = [60.0, 90.0, 120.0, 144.0, 240.0, 360.0, 480.0];
     for kind in platforms {
-        reset_reactive_runtime();
         let mut win: WindowConfig = WindowConfig::default();
         win.set_size(320, 240).set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
@@ -5923,13 +4834,11 @@ fn headless_e2e_device_max_refresh_pacing_and_guest_bridge_full_matrix() {
                 if *request_id == req_id && chunk.as_slice() == b"body:https://api.example.test/v1/health"
         ));
     }
-    reset_reactive_runtime();
 }
 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn app_guest_host_bridge_and_event_rebind_covers_all_variants_and_local_curl() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 240).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -6206,12 +5115,10 @@ fn app_guest_host_bridge_and_event_rebind_covers_all_variants_and_local_curl() {
         stop_srv.store(true, Ordering::Release);
         let _: thread::Result<()> = srv.join();
     }
-    reset_reactive_runtime();
 }
 
 #[test]
 fn guest_wasm_browser_trap_free_fallback_contracts() {
-    reset_reactive_runtime();
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_retain_data_on_uninstall(true);
     let mut app: App =
@@ -6257,7 +5164,6 @@ fn guest_wasm_browser_trap_free_fallback_contracts() {
     assert!(GuestSdkHost::host_notify(b"guest:ready"));
     let _clip_ok: bool = SystemCapabilities::write_clipboard("guest-clipboard");
     let _url_ok: bool = SystemCapabilities::open_external_url("https://example.test/guest");
-    reset_reactive_runtime();
 }
 
 #[test]
@@ -6322,7 +5228,6 @@ fn cjk_kinsoku_prevents_forbidden_line_start_punctuation_and_preserves_size_pari
 
 #[test]
 fn platform_kind_guest_host_platform_override_and_host_locale_propagation() {
-    reset_reactive_runtime();
     let native_plat: PlatformKind = PlatformKind::current();
     PlatformKind::set_guest_host_platform(PlatformKind::Android);
     assert_eq!(PlatformKind::current(), PlatformKind::Android);
@@ -6338,13 +5243,9 @@ fn platform_kind_guest_host_platform_override_and_host_locale_propagation() {
     assert_eq!(PlatformKind::current(), native_plat);
 
     let (app, _wid): (App, WindowId) = headless_test_app();
-    let _: bool = app
-        .get_context()
-        .get_locale()
-        .set_if_changed("zh-CN".to_string());
+    let _: bool = app.get_context().set_locale("zh-CN".to_string());
     let init: GuestHostInit = app.build_guest_host_init("0.75.3");
     assert_eq!(init.get_locale(), "zh-CN");
-    reset_reactive_runtime();
 }
 
 #[test]
@@ -6391,7 +5292,6 @@ fn guest_hot_swap_record_active_preserves_confirmed_health_and_staging_state() {
 
 #[test]
 fn touch_drag_engages_at_six_dp_slop_without_ten_dp_dead_zone() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(360, 640).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -6450,7 +5350,6 @@ fn touch_drag_engages_at_six_dp_slop_without_ten_dp_dead_zone() {
         wid,
         PointerEvent::touch(1, 180.0, 312.0),
     ));
-    reset_reactive_runtime();
 }
 
 fn assert_release_updater_resumes_stalled_and_failed_downloads_on_foreground_return() {
@@ -6757,7 +5656,7 @@ fn guest_display_list_ticks_caret_blink_maximize_scroll_cancel_and_exit() {
     let _: &DisplayList =
         app.render_guest_display_list_with_dt(Size::new(400.0, 300.0), 2.0, 0.016);
     assert!(app.get_running());
-    let _: bool = app.get_context().get_exit_requested().set(true);
+    let _: bool = app.get_context().set_exit_requested(true);
     let _: &DisplayList =
         app.render_guest_display_list_with_dt(Size::new(400.0, 300.0), 2.0, 0.016);
     assert!(!app.get_running());

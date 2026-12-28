@@ -253,6 +253,70 @@ fn record(name: &str) {
         self.assertEqual(seen["copy_cut_paste"], seen["preserves_copy"])
         self.assertNotEqual(seen["copy_cut_paste"], seen["layout_widget"])
 
+    def test_parallel_binding_binary_isolates_idle_settle_and_shares_workspace_filters(self):
+        sys.path.insert(0, str(RUNNER.parent))
+        try:
+            import coverage_runner
+            import workspace_tests
+        finally:
+            sys.path.pop(0)
+        missing = set(workspace_tests.SHARED_GLOBAL_STATE_FILTERS) - set(coverage_runner.SERIAL)
+        self.assertEqual(missing, set(), f"coverage_runner.SERIAL drifted from workspace_tests: {sorted(missing)}")
+
+        binding_bin = self.root / "euv_binding-1122334455667788"
+        code = textwrap.dedent("""
+            fn record(name: &str) {
+                let dir = std::env::var("RECORD_DIR").unwrap();
+                let pid = std::process::id().to_string();
+                let path = std::path::Path::new(&dir).join(name);
+                std::fs::write(path, pid).unwrap();
+            }
+            mod tests {
+                use super::record;
+                pub mod idle_settle {
+                    use super::record;
+                    #[test]
+                    fn unchanged_safe_area_theme_resize_and_refresh_updates_preserve_idle_badge() {
+                        record("idle_settle");
+                    }
+                }
+                pub mod reactive_coherency {
+                    use super::record;
+                    #[test]
+                    fn idle_signal_mutation() { record("idle_signal_mutation"); }
+                }
+                pub mod hover_boundary {
+                    use super::record;
+                    #[test]
+                    fn key_down_hover() { record("key_down_hover"); }
+                }
+            }
+        """)
+        subprocess.run(
+            ["rustc", "--edition=2021", "--test", "-", "-o", str(binding_bin)],
+            input=code,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+        for p in list(self.records.iterdir()):
+            p.unlink()
+        env = os.environ.copy()
+        env["RECORD_DIR"] = str(self.records)
+        result = subprocess.run(
+            [sys.executable, "-B", str(RUNNER), "--run", str(binding_bin), "--test-threads=1"],
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        seen = {p.name: p.read_text() for p in self.records.iterdir()}
+        self.assertEqual(set(seen), {"idle_settle", "idle_signal_mutation", "key_down_hover"})
+        self.assertEqual(seen["idle_settle"], seen["idle_signal_mutation"])
+        self.assertNotEqual(seen["idle_settle"], seen["key_down_hover"])
+
 
 if __name__ == "__main__":
     unittest.main()

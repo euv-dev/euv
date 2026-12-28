@@ -1,5 +1,22 @@
 use super::*;
 
+/// Custom explicit viewport inset anchor offsets for `EuvInspectorCorner::Custom`.
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub struct CustomInspectorAnchor {
+    /// Optional top inset offset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) top: Option<f32>,
+    /// Optional right inset offset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) right: Option<f32>,
+    /// Optional bottom inset offset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) bottom: Option<f32>,
+    /// Optional left inset offset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) left: Option<f32>,
+}
+
 /// Point-in-time frame, scene, memory, and plugin telemetry rendered by `EuvDevInspectorHud`.
 #[derive(Clone, Data, Debug, New, PartialEq)]
 pub struct EuvInspectorSnapshot {
@@ -53,4 +70,7 @@ pub struct EuvDevInspectorHud {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

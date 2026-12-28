@@ -52,6 +52,17 @@ thread_local! {
     pub(crate) static CORETEXT_FONT_CACHE: RefCell<CoreTextFontCache> = const { RefCell::new(CoreTextFontCache::new()) };
 }
 
+#[cfg(all(
+    any(target_os = "macos", target_os = "ios", target_os = "watchos"),
+    test
+))]
+thread_local! {
+    /// Per-thread count of cached non-color CoreText fallback font hits bypassing `CTFontCreateForString`.
+    pub(crate) static THREAD_CORETEXT_FALLBACK_CACHE_HITS: Cell<usize> = const { Cell::new(0) };
+    /// Per-thread count of `CTFontCreateForString` cascade calls executed on fallback misses.
+    pub(crate) static THREAD_CORETEXT_CASCADE_CALLS: Cell<usize> = const { Cell::new(0) };
+}
+
 #[cfg(target_os = "windows")]
 thread_local! {
     /// Per-thread fixed O(1) Clock-LRU cache of Windows Win32 `HDC`, `HFONT` handles, lazy `IDWriteFactory`, and outline scratch storage.

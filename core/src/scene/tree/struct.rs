@@ -332,11 +332,11 @@ pub(crate) struct SceneHandleInner {
 #[derive(Debug)]
 pub(crate) struct SceneBorrowGuard;
 
-/// Owned scene payloads detached during `App::drop` so drops, scopes, and lifecycle hooks run outside any tree borrow.
+/// Owned scene payloads detached during `App::drop` so drops, cleanups, and lifecycle hooks run outside any tree borrow.
 #[derive(Default)]
 pub(crate) struct SceneDropPayload {
-    /// Reactive scopes collected from live nodes in the scene arena.
-    pub(crate) scopes: Vec<Scope>,
+    /// Imperative cleanup callbacks collected from live nodes in the scene arena.
+    pub(crate) cleanups: Vec<Box<dyn FnOnce()>>,
     /// Lifecycle observers collected from live nodes in the scene arena.
     pub(crate) observers: Vec<(NodeId, Rc<dyn Lifecycle>)>,
     /// Unboxed node extras removed from live nodes for post-borrow drop.
@@ -349,7 +349,7 @@ pub(crate) struct SceneDropPayload {
     pub(crate) had_webview: bool,
 }
 
-/// Shared handle wrapping a `SceneTree` so reactive `Effect` closures can patch nodes directly.
+/// Shared handle wrapping a `SceneTree` so UI code and external bridges can inspect or patch nodes directly.
 #[derive(Clone, CustomDebug)]
 pub struct SceneHandle {
     /// Shared interior-mutable scene storage and deferred mutation queue.
@@ -363,98 +363,98 @@ pub struct WeakSceneHandle {
     pub(crate) inner: Weak<SceneHandleInner>,
 }
 
-/// Ambient framework-managed UI context binding the active `SceneHandle`, responsive signals, and platform metadata.
+/// Inline-first active touch contact buffer keeping up to 8 simultaneous pointers allocation-free.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ActiveTouchBuffer {
+    /// Stack-inline sorted touch storage for the common `<= 8` pointer case.
+    pub(crate) inline: [(u64, Point); 8],
+    /// Number of valid entries stored in `inline`.
+    pub(crate) inline_len: u8,
+    /// Heap overflow storage used only when more than 8 pointers are active simultaneously.
+    pub(crate) overflow: Vec<(u64, Point)>,
+}
+
+/// Plain imperative runtime state stored inside `ContextShared` with zero reactive allocations.
+#[derive(Clone, CustomDebug)]
+pub(crate) struct ContextState {
+    /// Current viewport logical breakpoint.
+    pub(crate) breakpoint: Breakpoint,
+    /// Current logical viewport dimensions.
+    pub(crate) viewport_size: Size,
+    /// Current OS/app theme mode (`Light` / `Dark`).
+    pub(crate) theme_mode: ThemeMode,
+    /// Whether the host OS currently prefers Dark appearance.
+    pub(crate) system_prefers_dark: bool,
+    /// Active display safe-area insets.
+    pub(crate) safe_area: SafeAreaInsets,
+    /// Most recent recognized cross-platform gesture event.
+    pub(crate) gesture: Option<GestureEvent>,
+    /// Live horizontal touch-swipe drag displacement in logical pixels.
+    pub(crate) swipe_drag_offset: f32,
+    /// Monotonic counter incremented on OS Back button / Escape / edge-back triggers.
+    pub(crate) system_back: u64,
+    /// Optional target FPS cap (`None` = unlimited).
+    pub(crate) fps_limit: Option<u32>,
+    /// Smoothed live rendered frames-per-second telemetry.
+    pub(crate) live_fps: f32,
+    /// Idle-aware active presented frames-per-second telemetry.
+    pub(crate) present_fps: f32,
+    /// Whether the frame loop is currently idle.
+    pub(crate) is_idle: bool,
+    /// Native hardware display refresh rate in Hertz.
+    pub(crate) display_refresh_rate: f32,
+    /// Inline-first snapshot of currently active touch/pointer contacts `(pointer_id, position)` avoiding heap allocation for up to 8 pointers.
+    pub(crate) active_touches: ActiveTouchBuffer,
+    /// Whether the application has requested graceful termination.
+    pub(crate) exit_requested: bool,
+    /// Canonical cross-platform application lifecycle state.
+    pub(crate) app_state: AppState,
+    /// Live network reachability status.
+    pub(crate) network_status: NetworkStatus,
+    /// Whether the soft virtual keyboard / IME is currently visible.
+    pub(crate) keyboard_visible: bool,
+    /// Current soft virtual keyboard height in logical pixels.
+    pub(crate) keyboard_height: f32,
+    /// Current screen or window orientation.
+    pub(crate) orientation: ScreenOrientation,
+    /// Whether OS battery saver / low-power mode is currently enabled.
+    pub(crate) low_power_mode: bool,
+    /// Active OS/browser preferred BCP-47 locale string.
+    pub(crate) locale: String,
+    /// Whether the primary application window currently holds keyboard/input focus.
+    pub(crate) window_focused: bool,
+    /// Whether immersive fullscreen mode is active across app chrome and OS system bars.
+    pub(crate) immersive_fullscreen: bool,
+    /// Live screen-aligned 6-DOF gravity, linear acceleration, and gyroscope sensor sample.
+    pub(crate) device_motion: DeviceMotionSample,
+    /// Most recently received custom-scheme or universal deep link event.
+    pub(crate) deep_link: Option<DeepLinkEvent>,
+}
+
+/// Ambient framework-managed imperative UI context binding the active `SceneHandle`, platform state, and typed extensions.
 #[derive(Clone, CustomDebug, Data)]
 pub struct Context {
-    /// Shared scene tree handle for creating and binding nodes.
+    /// Shared scene tree handle for creating and mutating retained scene nodes.
     pub(crate) scene: SceneHandle,
-    /// Current viewport logical breakpoint signal for responsive layouts.
-    #[get(type(copy))]
-    pub(crate) breakpoint: Signal<Breakpoint>,
-    /// Current logical viewport dimensions signal updated immediately on window resize.
-    #[get(type(copy))]
-    pub(crate) viewport_size: Signal<Size>,
-    /// Current OS/app theme mode signal (`Light` / `Dark`).
-    #[get(type(copy))]
-    pub(crate) theme_mode: Signal<ThemeMode>,
-    /// Reactive flag tracking whether the host OS currently prefers Dark appearance (`true` = Dark, `false` = Light).
-    #[get(type(copy))]
-    pub(crate) system_prefers_dark: Signal<bool>,
     /// Active platform kind for capability-aware adaptation.
     #[get(type(copy))]
     pub(crate) platform: PlatformKind,
-    /// Active safe-area insets signal.
-    #[get(type(copy))]
-    pub(crate) safe_area: Signal<SafeAreaInsets>,
-    /// Reactive stream of recognized cross-platform gestures (`Tap`, `DoubleTap`, `LongPress`, `Swipe*`, `Pan`, `Pinch`).
-    #[get(type(copy))]
-    pub(crate) gesture: Signal<Option<GestureEvent>>,
-    /// Live horizontal touch-swipe drag displacement in logical pixels (`0.0` when idle) for interactive page-swipe feedback.
-    #[get(type(copy))]
-    pub(crate) swipe_drag_offset: Signal<f32>,
-    /// Monotonic counter incremented on OS Back button / Escape / edge-back triggers for unified overlay & router stack dismissal.
-    #[get(type(copy))]
-    pub(crate) system_back: Signal<u64>,
     /// Shared dynamic update hub enabling ambient component-level and page-level live updates.
     pub(crate) dynamic_hub: DynamicUpdateHub,
-    /// Optional target FPS cap across all platforms (`None` = unlimited maximum FPS by default).
-    #[get(type(copy))]
-    pub(crate) fps_limit: Signal<Option<u32>>,
-    /// Smoothed live rendered frames-per-second telemetry signal.
-    #[get(type(copy))]
-    pub(crate) live_fps: Signal<f32>,
-    /// Idle-aware active presented frames-per-second signal (`0.0` while idle).
-    #[get(type(copy))]
-    pub(crate) present_fps: Signal<f32>,
-    /// Reactive flag indicating whether the frame loop is currently idle (`true` when skipping clean frames).
-    #[get(type(copy))]
-    pub(crate) is_idle: Signal<bool>,
-    /// Native hardware display refresh rate in Hertz reported by the active OS/browser host.
-    #[get(type(copy))]
-    pub(crate) display_refresh_rate: Signal<f32>,
-    /// Live snapshot of all currently active touch/pointer contacts `(pointer_id, position)` for multi-touch UIs.
-    #[get(type(copy))]
-    pub(crate) active_touches: Signal<Vec<(u64, Point)>>,
-    /// Reactive flag raised when the application requests graceful termination (e.g. double-back-to-exit at root).
-    #[get(type(copy))]
-    pub(crate) exit_requested: Signal<bool>,
-    /// Canonical cross-platform application lifecycle state signal (`Active`, `Inactive`, `Background`, `Terminated`).
-    #[get(type(copy))]
-    pub(crate) app_state: Signal<AppState>,
-    /// Live network reachability status signal (`Online`, `Offline`, `Wifi`, `Cellular`, `Unknown`).
-    #[get(type(copy))]
-    pub(crate) network_status: Signal<NetworkStatus>,
-    /// Whether the soft virtual keyboard / IME is currently presented.
-    #[get(type(copy))]
-    pub(crate) keyboard_visible: Signal<bool>,
-    /// Current soft virtual keyboard height in logical pixels (`0.0` when hidden).
-    #[get(type(copy))]
-    pub(crate) keyboard_height: Signal<f32>,
-    /// Current screen or window orientation signal.
-    #[get(type(copy))]
-    pub(crate) orientation: Signal<ScreenOrientation>,
-    /// Whether OS battery saver / low-power mode is currently enabled.
-    #[get(type(copy))]
-    pub(crate) low_power_mode: Signal<bool>,
-    /// Active OS/browser preferred BCP-47 locale string signal.
-    #[get(type(copy))]
-    pub(crate) locale: Signal<String>,
-    /// Whether the primary application window currently holds keyboard/input focus.
-    #[get(type(copy))]
-    pub(crate) window_focused: Signal<bool>,
-    /// Reactive flag indicating whether immersive fullscreen mode is active across app chrome and OS system bars.
-    #[get(type(copy))]
-    #[set(skip)]
-    pub(crate) immersive_fullscreen: Signal<bool>,
-    /// Live screen-aligned 6-DOF gravity, linear acceleration, and gyroscope sensor sample signal.
-    #[get(type(copy))]
-    pub(crate) device_motion: Signal<DeviceMotionSample>,
-    /// Shared reference-counted context lifetime owner storing clock, fullscreen depth, and owned signals disposed on final drop.
+    /// Shared reference-counted context state, clock, timers, storage, listeners, and typed extensions.
     #[debug(skip)]
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) shared: Rc<ContextShared>,
+}
+
+/// Non-owning weak handle to `ContextShared` allowing external bridges to synchronize state without reference cycles.
+#[derive(Clone, CustomDebug, Default)]
+pub struct WeakContextState {
+    /// Weak reference to shared context state.
+    #[debug(skip)]
+    pub(crate) shared: Weak<ContextShared>,
 }
 
 /// Single pending one-shot timeout entry scheduled on a `Context`.
@@ -471,9 +471,19 @@ pub(crate) struct ContextTimeoutEntry {
     pub(crate) callback: ContextTimeoutCallback,
 }
 
-/// Shared interior-mutable runtime metadata and signal ownership table disposed automatically when the last `Context` clone drops.
+/// Shared interior-mutable imperative context state, change listeners, typed extensions, timers, and storage.
 #[derive(CustomDebug)]
 pub(crate) struct ContextShared {
+    /// Plain imperative state fields updated without reactive allocations.
+    pub(crate) state: RefCell<ContextState>,
+    /// Monotonic identifier counter for `Context::on_state_change` listeners.
+    pub(crate) next_listener_id: Cell<u64>,
+    /// Registered imperative change listeners notified whenever a `ContextState` field mutates.
+    #[debug(skip)]
+    pub(crate) state_listeners: RefCell<Vec<(u64, ContextStateChangeCallback)>>,
+    /// Typed per-context extension storage allowing external layers (such as `euv-binding`) to attach lazy state.
+    #[debug(skip)]
+    pub(crate) extensions: RefCell<HashMap<TypeId, Rc<dyn Any>>>,
     /// Nested immersive fullscreen entry counter enabling balanced RAII enter/exit calls.
     pub(crate) fullscreen_depth: Cell<u32>,
     /// Monotonic runtime clock in milliseconds advanced deterministically by `App` frame steps.
@@ -486,10 +496,6 @@ pub(crate) struct ContextShared {
     /// Cross-platform persistent key-value storage handle bound by `App::with_platform` (defaults to isolated in-memory storage).
     #[debug(skip)]
     pub(crate) storage: RefCell<PlatformStorageHandle>,
-    /// Detached reactive signals created by `Context::new` and disposed on final drop to guarantee zero lifecycle leak.
-    pub(crate) owned_signals: [SignalId; 25],
-    /// Reactive runtime epoch active when `owned_signals` were allocated.
-    pub(crate) runtime_epoch: u64,
 }
 
 /// RAII scope guard restoring the previous ambient `Context` on drop.

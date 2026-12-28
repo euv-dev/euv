@@ -159,7 +159,7 @@ pub struct ThemeTokens {
 ///
 /// Components that change a container background MUST take the paired foreground from the same `SurfaceColors`
 /// so text can never become invisible against its surface.
-#[derive(Clone, Copy, Data, Debug, Eq, Hash, New, PartialEq)]
+#[derive(Clone, Copy, Data, Debug, Default, Eq, Hash, New, PartialEq)]
 pub struct SurfaceColors {
     /// Surface fill color.
     #[get(type(copy))]
@@ -170,6 +170,29 @@ pub struct SurfaceColors {
     /// Border color for the surface.
     #[get(type(copy))]
     pub(crate) border: Color,
+}
+
+/// Explicit 6-state interactive color specification for `InteractionRole::Custom` and `EuvButtonVariant::Custom`.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, Hash, New, PartialEq)]
+pub struct CustomInteractionColors {
+    /// Resting inactive surface colors.
+    #[get(type(copy))]
+    pub(crate) idle: SurfaceColors,
+    /// Hovered inactive surface colors.
+    #[get(type(copy))]
+    pub(crate) hover: SurfaceColors,
+    /// Pressed inactive surface colors.
+    #[get(type(copy))]
+    pub(crate) pressed: SurfaceColors,
+    /// Resting active / selected surface colors.
+    #[get(type(copy))]
+    pub(crate) active_idle: SurfaceColors,
+    /// Hovered active / selected surface colors.
+    #[get(type(copy))]
+    pub(crate) active_hover: SurfaceColors,
+    /// Pressed active / selected surface colors.
+    #[get(type(copy))]
+    pub(crate) active_pressed: SurfaceColors,
 }
 
 /// Versioned cross-platform persistent UI theme and workspace preference payload stored via `Context` KV storage.

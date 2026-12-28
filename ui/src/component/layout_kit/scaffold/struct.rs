@@ -38,6 +38,9 @@ pub struct EuvPageScaffold {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Titled elevated page section with stretched 4px accent bar, optional subtitle, trailing actions, and collapsible disclosure support.
@@ -71,6 +74,9 @@ pub struct EuvSection {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Standardized responsive setting/control row pairing label metadata with an interactive control node and optional divider.
@@ -97,6 +103,9 @@ pub struct EuvSettingRow {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Standardized 3D/game/canvas stage container with responsive framing, optional toolbar and telemetry bar, and Escape/portal fullscreen support.
@@ -141,4 +150,7 @@ pub struct EuvGameViewportFrame {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

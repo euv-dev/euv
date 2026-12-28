@@ -89,7 +89,8 @@ impl SceneNode {
     ///
     /// - `Option<Box<NodeExtras>>` - Detached cold metadata box if present.
     pub(crate) fn take_extras(&mut self) -> Option<Box<NodeExtras>> {
-        let extras_bits: u16 = NODE_FLAG_HAS_EXTRAS + NODE_FLAG_HAS_LIFECYCLE + NODE_FLAG_HAS_SCOPE;
+        let extras_bits: u16 =
+            NODE_FLAG_HAS_EXTRAS + NODE_FLAG_HAS_LIFECYCLE + NODE_FLAG_HAS_CLEANUP;
         let cleared: u16 = self.get_node_flags() & !extras_bits;
         let _: &mut Self = self.set_node_flags(cleared);
         let Self { extras, .. } = self;
@@ -331,7 +332,7 @@ impl SceneNode {
         self.extras_mut().get_mut_key()
     }
 
-    /// Returns the optional reactive scope owned by this node.
+    /// Returns whether this node carries attached cleanup callbacks or an owner tag in O(1).
     ///
     /// # Arguments
     ///
@@ -339,52 +340,114 @@ impl SceneNode {
     ///
     /// # Returns
     ///
-    /// - `Option<Scope>` - Attached reactive scope if present.
+    /// - `bool` - `true` when `NODE_FLAG_HAS_CLEANUP` is set.
     #[must_use]
     #[inline(always)]
-    pub fn owned_scope(&self) -> Option<Scope> {
-        let Self { extras, .. } = self;
-        extras.as_deref().and_then(|ext: &NodeExtras| ext.scope)
+    pub fn has_cleanup(&self) -> bool {
+        (self.get_node_flags() & NODE_FLAG_HAS_CLEANUP) != 0
     }
 
-    /// Sets the optional reactive ownership scope on this node.
+    /// Attaches a boxed one-shot cleanup callback invoked when this node is disposed.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable scene node.
-    /// - `Option<Scope>` - Scope handle or `None` to clear.
+    /// - `Box<dyn FnOnce()>` - Cleanup callback to execute on disposal.
+    #[inline]
+    pub fn add_boxed_cleanup(&mut self, cleanup: Box<dyn FnOnce()>) {
+        self.extras_mut().get_mut_cleanups().push(cleanup);
+        let next_flags: u16 = self.get_node_flags() | NODE_FLAG_HAS_CLEANUP;
+        let _: &mut Self = self.set_node_flags(next_flags);
+    }
+
+    /// Attaches a one-shot cleanup callback invoked when this node is disposed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene node.
+    /// - `CallbackFn` - Cleanup closure executed on disposal.
+    #[inline]
+    pub fn add_cleanup<CallbackFn>(&mut self, cleanup: CallbackFn)
+    where
+        CallbackFn: FnOnce() + 'static,
+    {
+        self.add_boxed_cleanup(Box::new(cleanup));
+    }
+
+    /// Removes and returns all attached cleanup callbacks during node disposal.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene node.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<Box<dyn FnOnce()>>` - Drained cleanup callbacks in registration order.
+    #[inline]
+    pub(crate) fn take_cleanups(&mut self) -> Vec<Box<dyn FnOnce()>> {
+        let Self { extras, .. } = self;
+        let (drained, still_has_owner): (Vec<Box<dyn FnOnce()>>, bool) = match extras.as_deref_mut()
+        {
+            Some(ext) => {
+                let items: Vec<Box<dyn FnOnce()>> = if ext.cleanups.is_empty() {
+                    Vec::new()
+                } else {
+                    take(ext.get_mut_cleanups())
+                };
+                (items, ext.owner_tag.is_some())
+            }
+            None => (Vec::new(), false),
+        };
+        if !still_has_owner {
+            let cleared: u16 = self.get_node_flags() & !NODE_FLAG_HAS_CLEANUP;
+            let _: &mut Self = self.set_node_flags(cleared);
+        }
+        drained
+    }
+
+    /// Returns the optional opaque owner tag attached to this node.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u64>` - Attached owner tag if set.
+    #[must_use]
+    #[inline(always)]
+    pub fn owner_tag(&self) -> Option<u64> {
+        let Self { extras, .. } = self;
+        extras.as_deref().and_then(|ext: &NodeExtras| ext.owner_tag)
+    }
+
+    /// Sets or clears the optional opaque owner tag on this node.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene node.
+    /// - `Option<u64>` - Opaque owner tag or `None` to clear.
     ///
     /// # Returns
     ///
     /// - `&mut Self` - Mutable scene node for chaining.
     #[inline]
-    pub fn set_scope(&mut self, value: Option<Scope>) -> &mut Self {
+    pub fn set_owner_tag(&mut self, value: Option<u64>) -> &mut Self {
         if !self.has_extras() && value.is_none() {
             return self;
         }
-        let has_scope: bool = value.is_some();
-        let _: &mut NodeExtras = self.extras_mut().set_scope(value);
-        let next_flags: u16 = if has_scope {
-            self.get_node_flags() | NODE_FLAG_HAS_SCOPE
+        let has_remaining_cleanup: bool = {
+            let ext: &mut NodeExtras = self.extras_mut();
+            let _: &mut NodeExtras = ext.set_owner_tag(value);
+            value.is_some() || !ext.cleanups.is_empty()
+        };
+        let next_flags: u16 = if has_remaining_cleanup {
+            self.get_node_flags() | NODE_FLAG_HAS_CLEANUP
         } else {
-            self.get_node_flags() & !NODE_FLAG_HAS_SCOPE
+            self.get_node_flags() & !NODE_FLAG_HAS_CLEANUP
         };
         let _: &mut Self = self.set_node_flags(next_flags);
         self
-    }
-
-    /// Returns a mutable reference to the optional reactive ownership scope slot.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable scene node.
-    ///
-    /// # Returns
-    ///
-    /// - `&mut Option<Scope>` - Mutable scope slot.
-    #[inline]
-    pub fn get_mut_scope(&mut self) -> &mut Option<Scope> {
-        self.extras_mut().get_mut_scope()
     }
 
     /// Returns a cloned handle to the custom canvas painter if present.

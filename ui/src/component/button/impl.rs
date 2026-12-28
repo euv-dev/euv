@@ -271,6 +271,7 @@ impl EuvButton {
             EuvButtonVariant::Outline => InteractionRole::OutlineSurface,
             EuvButtonVariant::Ghost => InteractionRole::GhostSurface,
             EuvButtonVariant::Link => InteractionRole::LinkSurface,
+            EuvButtonVariant::Custom(colors) => InteractionRole::Custom(colors),
         };
         let surface: SurfaceColors = palette.interaction_colors(role, false, hovered, pressed);
         let bg_opt: Option<Color> = if surface.get_bg().get_alpha() == 0 {
@@ -280,6 +281,9 @@ impl EuvButton {
         };
         let border_opt: Option<Color> = match variant {
             EuvButtonVariant::Outline => Some(surface.get_border()),
+            EuvButtonVariant::Custom(_) if surface.get_border().get_alpha() > 0 => {
+                Some(surface.get_border())
+            }
             _ => None,
         };
         (bg_opt, surface.get_fg(), border_opt)
@@ -379,26 +383,36 @@ impl EuvButton {
         let loading: bool = self.get_loading();
         let inactive: bool = disabled || loading;
         let variant: EuvButtonVariant = self.get_variant();
-        let (height, pad_x, font_sz, radius): (f32, f32, f32, f32) = match size {
+        let (height, min_w, pad_x, font_sz, radius): (f32, f32, f32, f32, f32) = match size {
             EuvButtonSize::Small => (
                 geometry.get_control_sm(),
+                0.0,
                 SPACE_SM,
                 12.0,
                 geometry.get_radius_md(),
             ),
             EuvButtonSize::Default => (
                 geometry.get_control_md(),
+                0.0,
                 SPACE_MD,
                 13.0,
                 geometry.get_radius_md(),
             ),
             EuvButtonSize::Large => (
                 geometry.get_control_lg(),
+                0.0,
                 SPACE_XL,
                 14.0,
                 geometry.get_radius_md(),
             ),
-            EuvButtonSize::Icon => (geometry.get_control_md(), 0.0, 13.0, RADIUS_PILL),
+            EuvButtonSize::Icon => (geometry.get_control_md(), 0.0, 0.0, 13.0, RADIUS_PILL),
+            EuvButtonSize::Custom(metrics) => (
+                metrics.get_height().max(1.0),
+                metrics.get_min_width().max(0.0),
+                metrics.get_padding_x().max(0.0),
+                metrics.get_font_size().max(6.0),
+                metrics.get_radius().max(0.0),
+            ),
         };
         let mut style: Style = Style::default();
         let layout: &mut LayoutStyle = style.get_mut_layout();
@@ -417,17 +431,23 @@ impl EuvButton {
                 .set_flex_grow(1.0)
                 .set_flex_shrink(1.0)
                 .set_flex_basis(Length::Number(0.0))
-                .set_min_width(Length::Number(72.0))
+                .set_min_width(Length::Number(min_w.max(72.0)))
                 .set_min_height(Length::Number(height));
         } else if variant == EuvButtonVariant::Link {
             let _: &mut LayoutStyle = layout
                 .set_width(Length::FitContent)
                 .set_max_width(Length::Percent(100.0))
                 .set_flex_shrink(1.0);
+            if min_w > 0.0 {
+                let _: &mut LayoutStyle = layout.set_min_width(Length::Number(min_w));
+            }
         } else {
             let _: &mut LayoutStyle = layout
                 .set_max_width(Length::Percent(100.0))
                 .set_flex_shrink(1.0);
+            if min_w > 0.0 {
+                let _: &mut LayoutStyle = layout.set_min_width(Length::Number(min_w));
+            }
         }
         let paint: &mut PaintStyle = style.get_mut_paint();
         let _: &mut PaintStyle = paint
@@ -446,7 +466,7 @@ impl EuvButton {
             .set_font_size(font_sz)
             .set_weight(FontWeight::Medium)
             .set_color(text_col);
-        style.with_overrides(self.get_style())
+        self.get_parts().apply_root(style, self.get_style())
     }
 
     /// Resolves the deterministic compiled `Style` for this button.
@@ -485,7 +505,20 @@ impl EuvButton {
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let variant: EuvButtonVariant = self.get_variant();
-        let overrides: Style = self.get_style().unwrap_or_default();
+        let parts: &EuvPartStyles = self.get_parts();
+        let root_ov_opt: Option<Style> = parts.root_override(self.get_style());
+        let label_ov_opt: Option<Style> = EuvPartStyles::combine_optional(
+            root_ov_opt.map(|st: Style| {
+                let mut only_txt: Style = Style::default();
+                let _: &mut Style = only_txt.set_text(st.get_text());
+                only_txt
+            }),
+            EuvPartStyles::combine_optional(
+                parts.get(EuvUiPart::Text),
+                parts.get(EuvUiPart::Label),
+            ),
+        );
+        let overrides: Style = root_ov_opt.unwrap_or_default();
         let mut style: Style = self.resolved_style_with_tokens(init_tok);
         let text_color: Color = style.get_text().get_color();
         let font_sz: f32 = style.get_text().get_font_size();
@@ -554,7 +587,8 @@ impl EuvButton {
             Text::Weight(font_wt)
             Text::Align(TextAlign::Center)
             Text::Overflow(TextOverflow::Ellipsis)
-        };
+        }
+        .with_overrides(label_ov_opt);
         let mut label_style: Style = text_style;
         if loading {
             let _: &mut PaintStyle = label_style.get_mut_paint().set_opacity(0.0);
@@ -569,8 +603,13 @@ impl EuvButton {
             Space::Gap(Length::Number(BUTTON_LOADING_GAP))
             Interact::PointerEvents(PointerEvents::None)
         };
-        let spinner_node: NodeId =
-            EuvSpinner::new(BUTTON_LOADING_SPINNER_SIZE, base_tokens).mount();
+        let spinner_size: f32 = match self.get_size() {
+            EuvButtonSize::Custom(metrics) if metrics.get_icon_size() > 0.0 => {
+                metrics.get_icon_size()
+            }
+            _ => BUTTON_LOADING_SPINNER_SIZE,
+        };
+        let spinner_node: NodeId = EuvSpinner::new(spinner_size, base_tokens).mount();
         let (btn_node, txt_node, loading_node, loading_text_node): (
             NodeId,
             NodeId,
@@ -772,6 +811,10 @@ impl EuvButton {
                         if let Some(txt) = tree.get_node_mut(txt_node) {
                             let _: &mut TextStyle =
                                 txt.get_mut_style().get_mut_text().set_color(fg_color);
+                            EuvPartStyles::reapply_text_overrides(
+                                txt.get_mut_style().get_mut_text(),
+                                label_ov_opt,
+                            );
                             let _: &mut PaintStyle = txt
                                 .get_mut_style()
                                 .get_mut_paint()
@@ -795,6 +838,10 @@ impl EuvButton {
                                 .get_mut_style()
                                 .get_mut_text()
                                 .set_color(fg_color);
+                            EuvPartStyles::reapply_text_overrides(
+                                loading_text.get_mut_style().get_mut_text(),
+                                label_ov_opt,
+                            );
                             tree.mark_dirty(loading_text_node, DIRTY_PAINT);
                         }
                     },

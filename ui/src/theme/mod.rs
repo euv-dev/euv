@@ -1,7 +1,8 @@
 mod i18n;
+mod part;
 mod scheme;
 mod token;
 
-pub use {i18n::*, scheme::*, token::*};
+pub use {i18n::*, part::*, scheme::*, token::*};
 
 use super::*;

@@ -314,21 +314,21 @@ jobs:
           cargo build --profile cli-fast -p euv-cli
           ./target/cli-fast/euv check \
             --target "${{ matrix.cli_targets }}" \
-            -p euv-core -p euv -p euv-ui \
+            -p euv-core -p euv-reactive -p euv-binding -p euv -p euv-ui \
             --deny-warnings
       - name: check extra android abis with warnings denied
         if: matrix.extra_android == 'true'
         run: |
           set -euo pipefail
           for target in armv7-linux-androideabi x86_64-linux-android; do
-            RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv -p euv-ui --lib --target "$target"
+            RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv-reactive -p euv-binding -p euv -p euv-ui --lib --target "$target"
           done
       - name: check desktop test targets with warnings denied
         if: matrix.desktop_tests == 'true'
         run: |
           set -euo pipefail
           for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
-            RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv-ui --all-features --lib --tests --target "$target"
+            RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv-reactive -p euv-binding -p euv-ui --all-features --lib --tests --target "$target"
           done
 
   smoke:
@@ -1158,6 +1158,8 @@ jobs:
           UPLOAD_PATHS+=("release-assets/${CHECKSUMS_ASSET}")
           PACKAGES=(
             "euv-core"
+            "euv-reactive"
+            "euv-binding"
             "euv-macros"
             "euv"
             "euv-ui"

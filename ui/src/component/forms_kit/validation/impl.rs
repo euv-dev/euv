@@ -505,6 +505,7 @@ impl EuvFormField {
             validation_state,
             children,
             style,
+            parts,
             ..
         } = self;
         let label_owned: String = label.clone();
@@ -512,6 +513,10 @@ impl EuvFormField {
         let error_sig_opt: Option<Signal<Option<String>>> = *error;
         let state_sig_opt: Option<Signal<EuvValidationState>> = *validation_state;
         let child_nodes: Vec<NodeId> = children.clone();
+        let label_ov: Option<Style> = parts.get(EuvUiPart::Label);
+        let req_ov: Option<Style> = parts.get(EuvUiPart::Indicator);
+        let helper_ov: Option<Style> = parts.get(EuvUiPart::Helper);
+        let error_ov: Option<Style> = parts.get(EuvUiPart::Error);
         let (label_fg, required_fg, hint_fg, error_fg, warning_fg): (
             Color,
             Color,
@@ -525,26 +530,38 @@ impl EuvFormField {
             if disabled { Paint::Opacity(Opacity::Number(FORM_FIELD_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
         };
-        let root_style: Style = root_base_style.with_overrides(*style);
-        let label_row_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(SPACE_XS))
-        };
-        let label_text_style: Style = style! {
-            Text::Size(Length::Number(FORM_FIELD_LABEL_FONT_SIZE))
-            Text::Weight(FontWeight::Medium)
-            Text::Color(label_fg)
-        };
-        let req_text_style: Style = style! {
-            Text::Size(Length::Number(FORM_FIELD_LABEL_FONT_SIZE))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(required_fg)
-        };
-        let body_col_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Space::Gap(Length::Number(SPACE_XS))
-        };
+        let root_style: Style = parts.apply_root(root_base_style, *style);
+        let label_row_style: Style = parts.apply(
+            EuvUiPart::Header,
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+            },
+        );
+        let label_text_style: Style = parts.apply(
+            EuvUiPart::Label,
+            style! {
+                Text::Size(Length::Number(FORM_FIELD_LABEL_FONT_SIZE))
+                Text::Weight(FontWeight::Medium)
+                Text::Color(label_fg)
+            },
+        );
+        let req_text_style: Style = parts.apply(
+            EuvUiPart::Indicator,
+            style! {
+                Text::Size(Length::Number(FORM_FIELD_LABEL_FONT_SIZE))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(required_fg)
+            },
+        );
+        let body_col_style: Style = parts.apply(
+            EuvUiPart::Body,
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_XS))
+            },
+        );
         let init_caption_state: (String, Color, bool) = {
             let active_err: Option<String> = error_sig_opt
                 .and_then(|sig: Signal<Option<String>>| sig.get_untracked())
@@ -568,12 +585,18 @@ impl EuvFormField {
             }
         };
         let init_caption_visible: bool = !init_caption_state.0.trim().is_empty();
+        let init_cap_ov: Option<Style> = if init_caption_state.2 {
+            EuvPartStyles::combine_optional(helper_ov, error_ov)
+        } else {
+            helper_ov
+        };
         let caption_style: Style = style! {
             Layout::Display(if init_caption_visible { Display::Flex } else { Display::None })
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(FORM_FIELD_CAPTION_FONT_SIZE))
             Text::Color(init_caption_state.1)
-        };
+        }
+        .with_overrides(init_cap_ov);
         let a11y_group_label: String = if label_owned.trim().is_empty() {
             FORM_FIELD_A11Y_FALLBACK.to_string()
         } else {
@@ -654,6 +677,11 @@ impl EuvFormField {
                         (hint_for_fx.clone(), h_fg, false)
                     };
                 let visible: bool = !next_text.trim().is_empty();
+                let cap_ov: Option<Style> = if is_alert {
+                    EuvPartStyles::combine_optional(helper_ov, error_ov)
+                } else {
+                    helper_ov
+                };
                 handle.with_write(
                     |tree: &mut SceneTree| {
                         if label_node != NodeId::default()
@@ -661,6 +689,10 @@ impl EuvFormField {
                         {
                             let _: &mut TextStyle =
                                 lbl.get_mut_style().get_mut_text().set_color(l_fg);
+                            EuvPartStyles::reapply_text_overrides(
+                                lbl.get_mut_style().get_mut_text(),
+                                label_ov,
+                            );
                             tree.mark_dirty(label_node, DIRTY_PAINT);
                         }
                         if req_node != NodeId::default()
@@ -668,6 +700,10 @@ impl EuvFormField {
                         {
                             let _: &mut TextStyle =
                                 req_n.get_mut_style().get_mut_text().set_color(r_fg);
+                            EuvPartStyles::reapply_text_overrides(
+                                req_n.get_mut_style().get_mut_text(),
+                                req_ov,
+                            );
                             tree.mark_dirty(req_node, DIRTY_PAINT);
                         }
                         if let Some(cap) = tree.get_node_mut(caption_node) {
@@ -678,6 +714,7 @@ impl EuvFormField {
                                 Display::None
                             });
                             let _: &mut TextStyle = st.get_mut_text().set_color(next_color);
+                            EuvPartStyles::reapply_visual_overrides(st, cap_ov);
                             if let NodeKind::Text(ref mut txt) = *cap.get_mut_kind() {
                                 *txt = next_text.clone();
                             }

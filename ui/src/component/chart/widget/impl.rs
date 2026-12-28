@@ -109,6 +109,7 @@ impl Default for EuvEChart {
             on_point_click: None,
             on_legend_change: None,
             on_zoom_change: None,
+            parts: EuvPartStyles::default(),
         }
     }
 }
@@ -320,7 +321,17 @@ impl EuvEChart {
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
-        let user_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let user_style: Option<Style> = parts.root_override(self.get_style());
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let subtitle_ov: Option<Style> = parts.get(EuvUiPart::Subtitle);
+        let toolbar_ov: Option<Style> = parts.get(EuvUiPart::Toolbar);
+        let content_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Body),
+            parts.get(EuvUiPart::Content),
+        );
+        let overlay_ov: Option<Style> = parts.get(EuvUiPart::Overlay);
         let width: Length = user_style
             .map(|computed_style: Style| computed_style.get_layout().get_width())
             .filter(|width_val: &Length| *width_val != Length::Auto)
@@ -1322,7 +1333,8 @@ impl EuvEChart {
             Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(inline_header_surface.get_bg())
             Layout::Overflow(Overflow::Hidden)
-        };
+        }
+        .with_overrides(header_ov);
         let column_style: Style = style! {
             Layout::Display(if init_has_title { Display::Flex } else { Display::None })
             Flex::Grow(FlexFactor::One)
@@ -1342,7 +1354,8 @@ impl EuvEChart {
             Text::Align(init_title_align)
             Layout::Overflow(Overflow::Hidden)
             Text::Overflow(TextOverflow::Ellipsis)
-        };
+        }
+        .with_overrides(title_ov);
         let text_secondary_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Layout::Display(init_subtext_vis)
@@ -1351,13 +1364,15 @@ impl EuvEChart {
             Text::Align(init_title_align)
             Layout::Overflow(Overflow::Hidden)
             Text::Overflow(TextOverflow::Ellipsis)
-        };
+        }
+        .with_overrides(subtitle_ov);
         let row_secondary_style: Style = style! {
             Layout::Display(if show_toolbox { Display::Flex } else { Display::None })
             Flex::Shrink(FlexFactor::None)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
-        };
+        }
+        .with_overrides(toolbar_ov);
         let scroll_style: Style = style! {
             inline_scroll_st
             Width::Size(Length::Percent(100.0))
@@ -1365,7 +1380,8 @@ impl EuvEChart {
             Width::Max(Length::Percent(100.0))
             Height::Size(height)
             Layout::Overflow(Overflow::Scroll)
-        };
+        }
+        .with_overrides(content_ov);
         let effective_canvas_min_h: f32 = match height {
             Length::Number(explicit_h) if min_content_sz.get_height() <= 240.0 => {
                 min_content_sz.get_height().min(explicit_h.max(120.0))
@@ -1402,7 +1418,8 @@ impl EuvEChart {
             Interact::StopScroll(Toggle::On)
             Interact::StopEvent(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
-        };
+        }
+        .with_overrides(overlay_ov);
         let root: NodeId = view! {
             column {
                 style: outer_style
@@ -1600,6 +1617,10 @@ impl EuvEChart {
                                 .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(next_header_surface.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(
+                                header_node.get_mut_style().get_mut_paint(),
+                                header_ov,
+                            );
                             tree.mark_dirty(header_row, DIRTY_PAINT);
                         }
                         if let Some(item_count_primary) = tree.get_node_mut(title_txt_node) {
@@ -1607,6 +1628,10 @@ impl EuvEChart {
                                 .get_mut_style()
                                 .get_mut_text()
                                 .set_color(next_header_surface.get_fg());
+                            EuvPartStyles::reapply_text_overrides(
+                                item_count_primary.get_mut_style().get_mut_text(),
+                                title_ov,
+                            );
                             tree.mark_dirty(title_txt_node, DIRTY_PAINT);
                         }
                         if let Some(item_count_secondary) = tree.get_node_mut(subtext_txt_node) {
@@ -1614,6 +1639,10 @@ impl EuvEChart {
                                 .get_mut_style()
                                 .get_mut_text()
                                 .set_color(live_p.get_muted_foreground());
+                            EuvPartStyles::reapply_text_overrides(
+                                item_count_secondary.get_mut_style().get_mut_text(),
+                                subtitle_ov,
+                            );
                             tree.mark_dirty(subtext_txt_node, DIRTY_PAINT);
                         }
                         tree.mark_dirty(chart_canvas, DIRTY_PAINT);
@@ -1819,6 +1848,10 @@ impl EuvEChart {
                                         .get_mut_paint()
                                         .set_background(Some(live_bg))
                                         .set_pointer_events(PointerEvents::Auto);
+                                    EuvPartStyles::reapply_paint_overrides(
+                                        computed_style_next.get_mut_paint(),
+                                        overlay_ov,
+                                    );
                                 }
                                 animate_fullscreen_portal_enter(tree, fs_portal);
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;

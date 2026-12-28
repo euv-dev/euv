@@ -141,9 +141,6 @@ pub struct App {
     pub(crate) frame_clock: FrameClock,
     /// Platform-native services hub (permissions, protocol registration, Dynamic Island, haptics, tray, A11y).
     pub(crate) services: PlatformServiceHub,
-    /// Reactive signal carrying the most recently received custom-scheme or universal deep link.
-    #[get(type(copy))]
-    pub(crate) deep_link: Signal<Option<DeepLinkEvent>>,
     /// Shared dynamic update hub for live component-level and page-level OTA updates.
     pub(crate) dynamic_hub: DynamicUpdateHub,
     /// Last scene revision that was rasterized and presented, enabling zero-cost idle frame skipping.
@@ -384,11 +381,17 @@ pub struct App {
     #[get(type(copy))]
     #[set(skip)]
     pub(crate) partial_layout_damage: bool,
-    /// Root reactive scope created by `App::mount` so root effects freeze cleanly in background.
+    /// Optional opaque owner tag for the root mount scope created by `App::mount`.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) mount_scope: Option<Scope>,
+    pub(crate) mount_owner_tag: Option<u64>,
+    /// Optional disposal cleanup for the root mount scope created by `App::mount`.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) mount_cleanup: Option<Box<dyn FnOnce()>>,
     /// True while the application is frozen in background (zero CPU ticks, zero layout/paint/GPU work).
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
@@ -397,11 +400,11 @@ pub struct App {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) resume_zero_dt_pending: bool,
-    /// Reactive scope handles frozen exclusively by background entry (leaving pre-frozen router pages untouched).
+    /// Opaque owner tags frozen exclusively by background entry (leaving pre-frozen router pages untouched).
     #[get(pub(crate))]
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
-    pub(crate) background_frozen_scopes: Vec<ScopeId>,
+    pub(crate) background_frozen_tags: Vec<u64>,
     /// Deterministic gesture arbitration arena enforcing priority tiers and touch-slop disambiguation.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]

@@ -589,6 +589,7 @@ impl EuvViewport3D {
             on_live_link_reload: None,
             tokens,
             style: None,
+            parts: EuvPartStyles::default(),
         }
     }
 
@@ -905,8 +906,15 @@ impl EuvViewport3D {
             on_live_link_toggle,
             on_live_link_reload,
             style,
+            parts,
             ..
         } = self;
+        let toolbar_ov: Option<Style> = parts.get(EuvUiPart::Toolbar);
+        let content_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Body),
+            parts.get(EuvUiPart::Content),
+        );
+        let overlay_ov: Option<Style> = parts.get(EuvUiPart::Overlay);
         let title_label: String = if title.trim().is_empty() {
             VIEWPORT3D_DEFAULT_TITLE.to_string()
         } else {
@@ -949,7 +957,8 @@ impl EuvViewport3D {
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
             Layout::ZIndex(ZIndex::Layer(10))
-        };
+        }
+        .with_overrides(toolbar_ov);
         let base_container_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Width::Size(Length::Percent(100.0))
@@ -958,7 +967,7 @@ impl EuvViewport3D {
             Flex::AlignItems(AlignItems::Stretch)
             Layout::Overflow(Overflow::Hidden)
         };
-        let root_style: Style = base_container_style.with_overrides(*style);
+        let root_style: Style = parts.apply_root(base_container_style, *style);
         let stage_style: Style = style! {
             Flex::Direction(FlexDirection::Column)
             Layout::Position(Position::Relative)
@@ -970,7 +979,8 @@ impl EuvViewport3D {
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
             Paint::Radius(Length::Number(geometry.get_radius_md()))
             Layout::Overflow(Overflow::Hidden)
-        };
+        }
+        .with_overrides(content_ov);
         let inspector_rail_opt: Option<NodeId> = if inspector_enabled {
             Some(mount_viewport3d_inspector_rail(Viewport3DInspectorSpec {
                 inspector_open,
@@ -1027,7 +1037,8 @@ impl EuvViewport3D {
             Interact::StopScroll(Toggle::On)
             Interact::StopEvent(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
-        };
+        }
+        .with_overrides(overlay_ov);
         let mut fs_portal: NodeId = NodeId::default();
         let root: NodeId = view! {
             row {
@@ -1218,6 +1229,10 @@ impl EuvViewport3D {
                                         .get_mut_paint()
                                         .set_background(Some(live_p.get_media_surface()))
                                         .set_pointer_events(PointerEvents::Auto);
+                                    EuvPartStyles::reapply_paint_overrides(
+                                        st.get_mut_paint(),
+                                        overlay_ov,
+                                    );
                                 }
                                 if let Some(node) = tree.get_node_mut(inline_canvas) {
                                     let _: &mut LayoutStyle = node

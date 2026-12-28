@@ -547,6 +547,7 @@ where
 /// - `ThemeKey` - Theme key already painted during initial mount.
 /// - `SceneHandle` - Retained scene tree handle.
 /// - `(Option<NodeId>, NodeId, Option<NodeId>, Option<NodeId>)` - Tuple of `(scrim, card, title, grabber_pill)`.
+/// - `(Option<Style>, Option<Style>, Option<Style>, Option<Style>)` - Tuple of optional style overrides for `(scrim, card, title, grabber_pill)`.
 /// - `bool` - `true` to apply `shadow_lg`; `false` to apply `shadow_md`.
 ///
 /// # Returns
@@ -558,6 +559,7 @@ pub(crate) fn bind_overlay_card_theme_effect(
     initial_key: ThemeKey,
     handle: SceneHandle,
     nodes: (Option<NodeId>, NodeId, Option<NodeId>, Option<NodeId>),
+    overrides: (Option<Style>, Option<Style>, Option<Style>, Option<Style>),
     large_shadow: bool,
 ) -> Effect {
     let (scrim_opt, card, title_opt, pill_opt): (
@@ -566,6 +568,12 @@ pub(crate) fn bind_overlay_card_theme_effect(
         Option<NodeId>,
         Option<NodeId>,
     ) = nodes;
+    let (scrim_ov, card_ov, title_ov, pill_ov): (
+        Option<Style>,
+        Option<Style>,
+        Option<Style>,
+        Option<Style>,
+    ) = overrides;
     bind_live_theme_effect(
         base_tokens,
         initial_key,
@@ -578,39 +586,38 @@ pub(crate) fn bind_overlay_card_theme_effect(
             if let Some(scrim_id) = scrim_opt
                 && let Some(scrim_node) = tree.get_node_mut(scrim_id)
             {
-                let _: &mut PaintStyle = scrim_node
-                    .get_mut_style()
-                    .get_mut_paint()
-                    .set_background(Some(live_p.get_overlay()));
+                let paint: &mut PaintStyle = scrim_node.get_mut_style().get_mut_paint();
+                let _: &mut PaintStyle = paint.set_background(Some(live_p.get_overlay()));
+                EuvPartStyles::reapply_paint_overrides(paint, scrim_ov);
                 tree.mark_dirty(scrim_id, DIRTY_PAINT);
             }
             if let Some(card_node) = tree.get_node_mut(card) {
-                let _: &mut PaintStyle = card_node
-                    .get_mut_style()
-                    .get_mut_paint()
-                    .set_background(Some(live_card.get_bg()))
-                    .set_border(Border::new(
-                        live_g.get_border_width(),
-                        live_card.get_border(),
-                    ));
+                let paint: &mut PaintStyle = card_node.get_mut_style().get_mut_paint();
+                let _: &mut PaintStyle =
+                    paint
+                        .set_background(Some(live_card.get_bg()))
+                        .set_border(Border::new(
+                            live_g.get_border_width(),
+                            live_card.get_border(),
+                        ));
+                EuvPartStyles::reapply_paint_overrides(paint, card_ov);
                 tree.mark_dirty(card, DIRTY_PAINT);
             }
             if let Some(pill_id) = pill_opt
                 && let Some(pill_node) = tree.get_node_mut(pill_id)
             {
-                let _: &mut PaintStyle = pill_node
-                    .get_mut_style()
-                    .get_mut_paint()
-                    .set_background(Some(live_p.get_muted_foreground().with_alpha(128)));
+                let paint: &mut PaintStyle = pill_node.get_mut_style().get_mut_paint();
+                let _: &mut PaintStyle =
+                    paint.set_background(Some(live_p.get_muted_foreground().with_alpha(128)));
+                EuvPartStyles::reapply_paint_overrides(paint, pill_ov);
                 tree.mark_dirty(pill_id, DIRTY_PAINT);
             }
             if let Some(title_id) = title_opt
                 && let Some(title_node) = tree.get_node_mut(title_id)
             {
-                let _: &mut TextStyle = title_node
-                    .get_mut_style()
-                    .get_mut_text()
-                    .set_color(live_card.get_fg());
+                let text: &mut TextStyle = title_node.get_mut_style().get_mut_text();
+                let _: &mut TextStyle = text.set_color(live_card.get_fg());
+                EuvPartStyles::reapply_text_overrides(text, title_ov);
                 tree.mark_dirty(title_id, DIRTY_PAINT);
             }
         },
@@ -1052,6 +1059,8 @@ fn attach_sliding_overlay_handlers(
 /// - `NodeId` - Mounted body child node handle.
 /// - `ThemeTokens` - Active base theme tokens.
 /// - `SlidingOverlaySpec` - Drawer or sheet axis, stack name, and sizing descriptor.
+/// - `Option<Style>` - Optional top-level root style override.
+/// - `&EuvPartStyles` - Sub-part style overrides for backdrop, panel, handle, body, and title.
 ///
 /// # Returns
 ///
@@ -1063,12 +1072,27 @@ pub(crate) fn render_sliding_overlay(
     body: NodeId,
     base_tokens: ThemeTokens,
     spec: SlidingOverlaySpec,
+    root_style: Option<Style>,
+    parts: &EuvPartStyles,
 ) -> NodeId {
     let mut ctx: Context = Context::current();
     let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
     let theme_palette: ThemePalette = init_tok.get_palette();
     let geometry: ThemeGeometry = init_tok.get_geometry();
     let card_s: SurfaceColors = theme_palette.surface(SurfaceRole::Card);
+    let scrim_ov: Option<Style> = EuvPartStyles::combine_optional(
+        EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Overlay),
+            parts.get(EuvUiPart::Backdrop),
+        ),
+        parts.root_override(root_style),
+    );
+    let panel_ov: Option<Style> =
+        EuvPartStyles::combine_optional(parts.get(EuvUiPart::Panel), parts.get(EuvUiPart::Dialog));
+    let handle_ov: Option<Style> = parts.get(EuvUiPart::Handle);
+    let body_ov: Option<Style> =
+        EuvPartStyles::combine_optional(parts.get(EuvUiPart::Body), parts.get(EuvUiPart::Content));
+    let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let app_state_sig: Signal<AppState> = ctx.get_app_state();
@@ -1100,7 +1124,8 @@ pub(crate) fn render_sliding_overlay(
         Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
         Interact::StopScroll(Toggle::On)
         Layout::ZIndex(ZIndex::Layer(Z_INDEX_DRAWER))
-    };
+    }
+    .with_overrides(scrim_ov);
     let mut panel_style: Style = style! {
         Flex::Direction(axis_dir)
         Paint::Background(card_s.get_bg())
@@ -1125,6 +1150,7 @@ pub(crate) fn render_sliding_overlay(
             .get_mut_paint()
             .set_radius(CornerRadius::new(sheet_r, sheet_r, 0.0, 0.0));
     }
+    panel_style = panel_style.with_overrides(panel_ov);
     let grabber_style: Style = style! {
         Width::Size(if spec.is_horizontal { Length::Number(22.0) } else { Length::Percent(100.0) })
         Height::Size(if spec.is_horizontal { Length::Percent(100.0) } else { Length::Number(28.0) })
@@ -1140,7 +1166,8 @@ pub(crate) fn render_sliding_overlay(
         Height::Size(Length::Number(if spec.is_horizontal { 46.0 } else { 5.0 }))
         Paint::Radius(Length::Number(RADIUS_PILL))
         Paint::Background(theme_palette.get_muted_foreground().with_alpha(128))
-    };
+    }
+    .with_overrides(handle_ov);
     let mut scroll_style: Style = style! {
         Flex::Direction(FlexDirection::Column)
         Flex::Grow(FlexFactor::One)
@@ -1160,12 +1187,14 @@ pub(crate) fn render_sliding_overlay(
             .get_mut_layout()
             .set_width(Length::Percent(100.0));
     }
+    scroll_style = scroll_style.with_overrides(body_ov);
     let title_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Text::Size(Length::Number(geometry.get_font_heading()))
         Text::Weight(FontWeight::Bold)
         Text::Color(card_s.get_fg())
-    };
+    }
+    .with_overrides(title_ov);
     let scrim: NodeId = view! {
         portal {
             style: portal_style
@@ -1225,6 +1254,7 @@ pub(crate) fn render_sliding_overlay(
             init_tok.key(),
             handle_theme,
             (Some(scrim), panel, Some(title_node), Some(grabber_pill)),
+            (scrim_ov, panel_ov, title_ov, handle_ov),
             true,
         );
         let _: Effect = Effect::new(move || {

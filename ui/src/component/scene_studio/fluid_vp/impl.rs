@@ -596,7 +596,8 @@ impl EuvFluidViewport {
     pub fn render(&self) -> NodeId {
         let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
         let initial_solver: EuvFluidSolverKind = self.get_solver();
         let raw_aspect: f32 = self.get_aspect_ratio();
         let aspect_val: f32 = if raw_aspect.is_finite() && raw_aspect > 0.1 {
@@ -637,12 +638,15 @@ impl EuvFluidViewport {
         let init_telemetry: String = runtime_init.get_telemetry_line().clone();
         let _: bool = active_status.set_if_changed(init_telemetry);
         let runtime: Rc<RefCell<FluidViewportRuntime>> = Rc::new(RefCell::new(runtime_init));
-        let canvas_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Interact::Cursor(CursorIcon::Crosshair)
-            Interact::StopScroll(Toggle::On)
-        };
+        let canvas_style: Style = parts.apply(
+            EuvUiPart::Content,
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Interact::Cursor(CursorIcon::Crosshair)
+                Interact::StopScroll(Toggle::On)
+            },
+        );
         let rt_paint: Rc<RefCell<FluidViewportRuntime>> = Rc::clone(&runtime);
         let paint_fluid = move |bounds: Rect, display_list: &mut DisplayList| {
             let live_scale: f32 = display_list.get_scale_factor().clamp(0.5, 4.0);
@@ -821,6 +825,7 @@ impl EuvFluidViewport {
             .fullscreen_sig(active_fs)
             .title(stage_title)
             .style(opt_style)
+            .parts(parts.clone())
             .mount();
         let rt_sync: Rc<RefCell<FluidViewportRuntime>> = Rc::clone(&runtime);
         let scene_sync: SceneHandle = ctx.get_scene().clone();

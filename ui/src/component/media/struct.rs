@@ -17,6 +17,8 @@ pub struct EuvImage {
     /// Optional style overrides controlling viewport height (`height: Length::Number(...)`) and container appearance.
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Native vector SVG viewer displaying a parsed and rasterized `SvgDocument`.
@@ -33,6 +35,8 @@ pub struct EuvSvgView {
     /// Optional style overrides controlling viewport height (`height: Length::Number(...)`) and container appearance.
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Interactive multi-frame animated GIF player with Play/Pause and single-frame stepping.
@@ -48,6 +52,8 @@ pub struct EuvGifPlayer {
     /// Optional style overrides controlling viewport height (`height: Length::Number(...)`) and container appearance.
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Interactive Apple/Android-style LIVE Photo viewer supporting press-and-hold and button-triggered motion bursts.
@@ -63,6 +69,8 @@ pub struct EuvLivePhoto {
     /// Optional style overrides controlling viewport height (`height: Length::Number(...)`) and container appearance.
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Cross-platform interactive video player with timeline scrubbing, speed, mute, captions, and transport controls.
@@ -78,6 +86,8 @@ pub struct EuvVideoPlayer {
     /// Optional style overrides controlling viewport height (`height: Length::Number(...)`) and container appearance.
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Studio audio player with a 48-bar reactive waveform visualizer, scrub slider, mute, and timecode readout.
@@ -90,6 +100,11 @@ pub struct EuvAudioPlayer {
     /// Resolved theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Multi-page native PDF document viewer with page navigation and zoom controls.
@@ -102,6 +117,11 @@ pub struct EuvPdfViewer {
     /// Resolved theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Sanitized native HTML5 renderer compiling parsed `HtmlDocument` blocks directly into `euv` scene nodes.
@@ -118,6 +138,11 @@ pub struct EuvHtmlView {
     /// Resolved theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Cached live-DPR SVG vector display-list entry keyed by logical bounds, DPI scale bits, and physical pixel dimensions.

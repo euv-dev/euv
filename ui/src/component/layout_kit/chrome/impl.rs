@@ -111,7 +111,11 @@ impl EuvToolbar {
     /// - `NodeId` - Mounted toolbar root node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Toolbar),
+            parts.root_override(self.get_style()),
+        );
         let sticky_on: bool = self.get_sticky();
         let Self {
             left,
@@ -160,29 +164,38 @@ impl EuvToolbar {
             }
             st.with_overrides(opt_style)
         };
-        let slot_left_style: Style = style! {
-            Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::Wrap)
-            Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(gap_val))
-        };
-        let slot_center_style: Style = style! {
-            Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::Wrap)
-            Flex::AlignItems(AlignItems::Center)
-            Flex::JustifyContent(JustifyContent::Center)
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
-            Space::Gap(Length::Number(gap_val))
-        };
-        let slot_right_style: Style = style! {
-            Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::Wrap)
-            Flex::AlignItems(AlignItems::Center)
-            Flex::JustifyContent(JustifyContent::End)
-            Space::Gap(Length::Number(gap_val))
-        };
+        let slot_left_style: Style = parts.apply(
+            EuvUiPart::Leading,
+            style! {
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(gap_val))
+            },
+        );
+        let slot_center_style: Style = parts.apply(
+            EuvUiPart::Content,
+            style! {
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::Center)
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Space::Gap(Length::Number(gap_val))
+            },
+        );
+        let slot_right_style: Style = parts.apply(
+            EuvUiPart::Trailing,
+            style! {
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::End)
+                Space::Gap(Length::Number(gap_val))
+            },
+        );
         view! {
             row {
                 bind_style: root_style
@@ -306,7 +319,11 @@ impl EuvActionBar {
     /// - `NodeId` - Mounted action bar root node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Actions),
+            parts.root_override(self.get_style()),
+        );
         let Self {
             leading,
             trailing,
@@ -345,12 +362,24 @@ impl EuvActionBar {
             }
             st.with_overrides(opt_style)
         };
-        let group_style: Style = style! {
-            Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::Wrap)
-            Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(gap_val))
-        };
+        let leading_group_style: Style = parts.apply(
+            EuvUiPart::Leading,
+            style! {
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(gap_val))
+            },
+        );
+        let trailing_group_style: Style = parts.apply(
+            EuvUiPart::Trailing,
+            style! {
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(gap_val))
+            },
+        );
         view! {
             row {
                 bind_style: root_style
@@ -358,13 +387,13 @@ impl EuvActionBar {
                 a11y_label: ACTION_BAR_A11Y_LABEL.to_string()
                 if has_leading {
                     row {
-                        style: group_style
+                        style: leading_group_style
                         ..leading_vec
                     }
                 }
                 if has_trailing {
                     row {
-                        style: group_style
+                        style: trailing_group_style
                         ..trailing_vec
                     }
                 }
@@ -458,7 +487,13 @@ impl EuvBackToTop {
     pub fn render(&self) -> NodeId {
         let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let label_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
+        let icon_ov: Option<Style> = parts.get(EuvUiPart::Icon);
         let scroll_sig: Signal<f32> = self.get_scroll_offset();
         let Self {
             target_scroll_node,
@@ -534,10 +569,16 @@ impl EuvBackToTop {
                 Text::Weight(FontWeight::Medium)
                 Text::Color(surface.get_fg())
             }
+            .with_overrides(label_ov)
         };
         let paint_up_arrow = move |bounds: Rect, display_list: &mut DisplayList| {
             let live: ThemeTokens = live_tokens_untracked(base_tokens);
-            let fg: Color = Self::button_colors(live.get_palette(), false, false).get_fg();
+            let mut fg: Color = Self::button_colors(live.get_palette(), false, false).get_fg();
+            if let Some(ov) = icon_ov
+                && ov.get_text().get_color() != TextStyle::default().get_color()
+            {
+                fg = ov.get_text().get_color();
+            }
             let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
             let top_y: f32 = bounds.get_y() + bounds.get_height() * 0.22;
             let bot_y: f32 = bounds.get_y() + bounds.get_height() * 0.78;
@@ -566,7 +607,8 @@ impl EuvBackToTop {
             Width::Size(Length::Number(BACK_TO_TOP_ICON_SIZE))
             Height::Size(Length::Number(BACK_TO_TOP_ICON_SIZE))
             Flex::Shrink(FlexFactor::None)
-        };
+        }
+        .with_overrides(icon_ov);
         let a11y_lbl: String = display_label.clone();
         view! {
             row {
@@ -672,7 +714,17 @@ impl EuvAnchorNav {
     /// - `NodeId` - Mounted anchor navigation root node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let hover_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
+        let indicator_ov: Option<Style> = parts.get(EuvUiPart::Indicator);
+        let label_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
         let active_id: Signal<String> = self.get_active_id();
         let Self {
             items,
@@ -716,6 +768,18 @@ impl EuvAnchorNav {
                     Self::item_colors(live.get_palette(), is_active, is_hov);
                 let row_radius: f32 =
                     concentric_radius(live.get_geometry().get_radius_lg(), CONTROL_INSET);
+                let cur_ov: Option<Style> = {
+                    let base_ov: Option<Style> = if is_active {
+                        EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                    } else {
+                        item_ov
+                    };
+                    if is_hov {
+                        EuvPartStyles::combine_optional(base_ov, hover_ov)
+                    } else {
+                        base_ov
+                    }
+                };
                 style! {
                     Flex::Direction(FlexDirection::Row)
                     Width::Size(Length::Percent(100.0))
@@ -727,6 +791,7 @@ impl EuvAnchorNav {
                     Interact::Cursor(CursorIcon::Pointer)
                     Layout::Overflow(Overflow::Hidden)
                 }
+                .with_overrides(cur_ov)
             };
             let id_rail: String = item_id.clone();
             let rail_style = move || -> Style {
@@ -742,6 +807,7 @@ impl EuvAnchorNav {
                     Paint::Radius(Length::Number(RADIUS_PILL))
                     Paint::Background(rail_col)
                 }
+                .with_overrides(indicator_ov)
             };
             let id_txt: String = item_id;
             let lbl_style = move || -> Style {
@@ -758,6 +824,7 @@ impl EuvAnchorNav {
                     Text::Color(fg)
                     Text::Overflow(TextOverflow::Ellipsis)
                 }
+                .with_overrides(label_ov)
             };
             let a11y_item: String = item_label.clone();
             let row_node: NodeId = view! {
@@ -804,6 +871,7 @@ impl EuvAnchorNav {
                 Text::Weight(FontWeight::SemiBold)
                 Text::Color(live.get_palette().get_muted_foreground())
             }
+            .with_overrides(title_ov)
         };
         let a11y_nav: String = heading.clone();
         view! {
@@ -906,7 +974,7 @@ impl EuvAffix {
     pub fn render(&self) -> NodeId {
         let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let opt_style: Option<Style> = self.get_parts().root_override(self.get_style());
         let offset_top: f32 = self.get_offset_top().max(0.0);
         let child_node: NodeId = self.get_child();
         let Self {
@@ -1084,7 +1152,12 @@ impl EuvWatermark {
     /// - `NodeId` - Mounted non-interactive watermark canvas overlay node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Overlay),
+            parts.root_override(self.get_style()),
+        );
+        let text_ov: Option<Style> = parts.get(EuvUiPart::Text);
         let Self {
             text,
             angle_deg,
@@ -1154,6 +1227,7 @@ impl EuvWatermark {
                 .set_weight(FontWeight::SemiBold)
                 .set_color(ink)
                 .set_overflow(TextOverflow::Clip);
+            EuvPartStyles::reapply_text_overrides(&mut text_st, text_ov);
             display_list.push(DrawCommand::PushClip(bounds));
             let cols: usize = ((bounds.get_width() / step_x).ceil() as usize).min(32) + 1;
             let rows: usize = ((bounds.get_height() / step_y).ceil() as usize).min(32) + 1;

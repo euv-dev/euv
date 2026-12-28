@@ -1120,10 +1120,21 @@ impl EuvFileExplorer {
             show_filter,
             show_toolbar,
             max_height,
-            style: user_style,
+            style: raw_user_style,
+            parts,
             on_select,
             on_toggle_dir,
         } = self.clone();
+        let user_style: Option<Style> = parts.root_override(raw_user_style);
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let helper_ov: Option<Style> = parts.get(EuvUiPart::Helper);
+        let actions_ov: Option<Style> = parts.get(EuvUiPart::Actions);
+        let divider_ov: Option<Style> = parts.get(EuvUiPart::Divider);
+        let input_ov: Option<Style> = parts.get(EuvUiPart::Input);
+        let list_ov: Option<Style> =
+            EuvPartStyles::combine_optional(parts.get(EuvUiPart::Body), parts.get(EuvUiPart::List));
+        let empty_ov: Option<Style> = parts.get(EuvUiPart::Empty);
         let base_tokens: ThemeTokens = tokens;
         let expanded_sig: Signal<BTreeSet<String>> =
             expanded_dirs.unwrap_or_else(|| Signal::new(collect_top_level_dir_paths(&nodes)));
@@ -1178,6 +1189,7 @@ impl EuvFileExplorer {
                     Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
                     Paint::Background(live_pal.get_muted())
                 }
+                .with_overrides(header_ov)
             };
             let title_group_style: Style = style! {
                 Flex::Direction(FlexDirection::Row)
@@ -1194,6 +1206,7 @@ impl EuvFileExplorer {
                     Text::Color(live_pal.get_foreground())
                     Text::SelectMode(TextSelectMode::None)
                 }
+                .with_overrides(title_ov)
             };
             let count_text_style = move || -> Style {
                 let live_pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
@@ -1203,6 +1216,7 @@ impl EuvFileExplorer {
                     Text::Color(live_pal.get_muted_foreground())
                     Text::SelectMode(TextSelectMode::None)
                 }
+                .with_overrides(helper_ov)
             };
             let header_node: NodeId = if show_toolbar {
                 let dirs_for_expand: BTreeSet<String> = all_dir_paths.clone();
@@ -1217,7 +1231,8 @@ impl EuvFileExplorer {
                     Flex::Wrap(FlexWrap::Wrap)
                     Flex::AlignItems(AlignItems::Center)
                     Space::Gap(Length::Number(SPACE_XS))
-                };
+                }
+                .with_overrides(actions_ov);
                 view! {
                     row {
                         bind_style: hdr_style
@@ -1277,6 +1292,7 @@ impl EuvFileExplorer {
                     Paint::Background(live_pal.get_border())
                     Flex::Shrink(FlexFactor::None)
                 }
+                .with_overrides(divider_ov)
             };
             let divider_node: NodeId = view! {
                 view {
@@ -1296,14 +1312,14 @@ impl EuvFileExplorer {
                     Paint::Background(live_pal.get_card())
                 }
             };
+            let mut filter_input_desc: EuvInput =
+                EuvInput::new(filter_sig, resolved_placeholder, base_tokens);
+            let _: &mut EuvInput = filter_input_desc.set_style(input_ov);
+            let filter_input_node: NodeId = filter_input_desc.mount();
             let filter_node: NodeId = view! {
                 column {
                     bind_style: filter_wrap_style
-                    EuvInput {
-                        value: filter_sig
-                        placeholder: resolved_placeholder
-                        tokens: base_tokens
-                    }
+                    { filter_input_node }
                 }
             };
             let filter_div_style = move || -> Style {
@@ -1314,6 +1330,7 @@ impl EuvFileExplorer {
                     Paint::Background(live_pal.get_border())
                     Flex::Shrink(FlexFactor::None)
                 }
+                .with_overrides(divider_ov)
             };
             let filter_div: NodeId = view! {
                 view {
@@ -1335,6 +1352,7 @@ impl EuvFileExplorer {
                 Paint::Background(live_pal.get_card())
                 Layout::Overflow(Overflow::Scroll)
             }
+            .with_overrides(list_ov)
         };
         let nodes_for_tree: Vec<EuvFileTreeNode> = nodes;
         let on_select_cb: Option<EuvFileExplorerCallback> = on_select;
@@ -1353,7 +1371,8 @@ impl EuvFileExplorer {
                     Space::Padding(Edges::symmetric(SPACE_LG, SPACE_MD))
                     Flex::AlignItems(AlignItems::Center)
                     Flex::JustifyContent(JustifyContent::Center)
-                };
+                }
+                .with_overrides(empty_ov);
                 let empty_text_style: Style = style! {
                     Text::Size(Length::Number(VSCODE_EXPLORER_FONT_SIZE))
                     Text::Color(live_pal.get_muted_foreground())

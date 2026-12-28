@@ -214,9 +214,13 @@ impl Context {
                 handler_rc(typed_event);
             }
         });
-        let hub_for_cleanup: DynamicUpdateHub = hub.clone();
-        ReactiveRuntime::on_cleanup(move || {
-            let _: bool = hub_for_cleanup.off_action(listener_id);
+        let unsubscribed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let hub_for_owner_cleanup: DynamicUpdateHub = hub.clone();
+        let unsub_for_owner: Rc<Cell<bool>> = Rc::clone(&unsubscribed);
+        core_register_current_owner_cleanup(move || {
+            if !unsub_for_owner.replace(true) {
+                let _: bool = hub_for_owner_cleanup.off_action(listener_id);
+            }
         });
         let props_for_fallback: CodeValue::Props = props;
         let hub_for_fallback: DynamicUpdateHub = hub.clone();
@@ -228,7 +232,15 @@ impl Context {
                 mount_dynamic_spec(&spec, &slot_for_fallback, &hub_for_fallback)
             }),
         );
-        slot.set_hub(Some(hub));
-        slot.mount()
+        slot.set_hub(Some(hub.clone()));
+        let host: NodeId = slot.mount();
+        let hub_for_node_cleanup: DynamicUpdateHub = hub;
+        let unsub_for_node: Rc<Cell<bool>> = unsubscribed;
+        self.get_scene().attach_cleanup(host, move || {
+            if !unsub_for_node.replace(true) {
+                let _: bool = hub_for_node_cleanup.off_action(listener_id);
+            }
+        });
+        host
     }
 }

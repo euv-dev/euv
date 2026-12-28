@@ -261,11 +261,11 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
     run_gate("ci clippy", ["cargo", "clippy", "--manifest-path", "performance/Cargo.toml", "--all-targets", "--no-default-features", "--", "-D", "warnings"], snapshot, env)
 
     print("pre-commit (euv): [ci build] checking platform targets ...", flush=True)
-    run_gate("ci build", [str(cli), "check", "--target", "macos,ios,ios-sim,android,web,windows,linux", "-p", "euv-core", "-p", "euv", "-p", "euv-ui", "--deny-warnings"], snapshot, env)
+    run_gate("ci build", [str(cli), "check", "--target", "macos,ios,ios-sim,android,web,windows,linux", "-p", "euv-core", "-p", "euv-reactive", "-p", "euv-binding", "-p", "euv", "-p", "euv-ui", "--deny-warnings"], snapshot, env)
     for target in EXTRA_ANDROID_TARGETS:
         android_env = dict(env)
         android_env["RUSTFLAGS"] = "-D warnings"
-        run_gate("ci android", ["cargo", "check", "-p", "euv-core", "-p", "euv", "-p", "euv-ui", "--lib", "--target", target], snapshot, android_env)
+        run_gate("ci android", ["cargo", "check", "-p", "euv-core", "-p", "euv-reactive", "-p", "euv-binding", "-p", "euv", "-p", "euv-ui", "--lib", "--target", target], snapshot, android_env)
     desktop_test_targets = (
         ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc")
         if sys.platform.startswith("linux")
@@ -274,9 +274,9 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
     for target in desktop_test_targets:
         test_target_env = dict(env)
         test_target_env["RUSTFLAGS"] = "-D warnings"
-        run_gate("ci test targets", ["cargo", "check", "-p", "euv-core", "-p", "euv-ui", "--all-features", "--lib", "--tests", "--target", target], snapshot, test_target_env)
+        run_gate("ci test targets", ["cargo", "check", "-p", "euv-core", "-p", "euv-reactive", "-p", "euv-binding", "-p", "euv-ui", "--all-features", "--lib", "--tests", "--target", target], snapshot, test_target_env)
     if not sys.platform.startswith("linux"):
-        run_gate("ci linux clippy", ["cargo", "clippy", "--target", "x86_64-unknown-linux-gnu", "-p", "euv-core", "-p", "euv-ui", "--all-features", "--lib", "--tests", "--", "-D", "warnings"], snapshot, env)
+        run_gate("ci linux clippy", ["cargo", "clippy", "--target", "x86_64-unknown-linux-gnu", "-p", "euv-core", "-p", "euv-reactive", "-p", "euv-binding", "-p", "euv-ui", "--all-features", "--lib", "--tests", "--", "-D", "warnings"], snapshot, env)
 
     print("pre-commit (euv): [ci build] running headless smoke, cli checks, and stress benchmarks ...", flush=True)
     run_gate("ci smoke", ["cargo", "run", "--profile", "cli-fast", "-p", "euv-example", "--", "--headless", "--software"], snapshot, env)

@@ -57,8 +57,8 @@ pub const NODE_FLAG_IS_SCROLL_CONTAINER: u16 = 1 << 4;
 /// Per-node structural flag indicating one or more attached `Lifecycle` observers.
 pub const NODE_FLAG_HAS_LIFECYCLE: u16 = 1 << 5;
 
-/// Per-node structural flag indicating an attached reactive ownership `Scope`.
-pub const NODE_FLAG_HAS_SCOPE: u16 = 1 << 6;
+/// Per-node structural flag indicating one or more attached cleanup callbacks or an opaque owner tag.
+pub const NODE_FLAG_HAS_CLEANUP: u16 = 1 << 6;
 
 /// Per-node structural flag indicating the node is currently enqueued in `SceneTree::dirty_paint_nodes`.
 pub(crate) const NODE_FLAG_IN_DIRTY_PAINT_QUEUE: u16 = 1 << 7;

@@ -439,15 +439,18 @@ pub(crate) fn repair_trailing_commas(input: &str) -> String {
     while idx < len {
         let byte: u8 = bytes[idx];
         if in_string {
-            out.push(byte as char);
+            let Some(ch) = input[idx..].chars().next() else {
+                break;
+            };
+            out.push(ch);
             if escaped {
                 escaped = false;
-            } else if byte == b'\\' {
+            } else if ch == '\\' {
                 escaped = true;
-            } else if byte == b'"' {
+            } else if ch == '"' {
                 in_string = false;
             }
-            idx += 1;
+            idx += ch.len_utf8();
             continue;
         }
         if byte == b'"' {

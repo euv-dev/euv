@@ -60,14 +60,14 @@ pub(crate) fn dispatch_lifecycle_update(observers: &[(NodeId, Rc<dyn Lifecycle>)
     }
 }
 
-/// Executes `on_unmount`, disposes reactive `scopes`, and finishes with `on_destroy` outside any scene borrow.
+/// Executes `on_unmount`, runs attached disposal `cleanups`, and finishes with `on_destroy` outside any scene borrow.
 ///
 /// # Arguments
 ///
-/// - `Vec<Scope>` - Scopes collected from a disposed subtree.
+/// - `Vec<Box<dyn FnOnce()>>` - Cleanup callbacks collected from a disposed subtree.
 /// - `Vec<(NodeId, Rc<dyn Lifecycle>)>` - Lifecycle observers collected from a disposed subtree.
 pub(crate) fn finalize_disposed_subtree(
-    scopes: Vec<Scope>,
+    cleanups: Vec<Box<dyn FnOnce()>>,
     observers: Vec<(NodeId, Rc<dyn Lifecycle>)>,
 ) {
     for (node_id, hook) in observers.iter() {
@@ -77,8 +77,10 @@ pub(crate) fn finalize_disposed_subtree(
             let _: bool = report_active_error_boundary_fault(FaultOrigin::UserCallback, err_msg);
         }
     }
-    for scope in scopes.into_iter() {
-        scope.dispose();
+    for cleanup in cleanups.into_iter() {
+        if let Err(err_msg) = run_isolated(cleanup) {
+            let _: bool = report_active_error_boundary_fault(FaultOrigin::UserCallback, err_msg);
+        }
     }
     for (_, hook) in observers.into_iter() {
         if let Err(err_msg) = run_isolated(|| {

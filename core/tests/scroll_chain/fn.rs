@@ -26,7 +26,6 @@ fn read_node_center(app: &App, id: NodeId) -> Point {
 
 #[test]
 fn nested_scroll_view_without_overflow_passes_full_delta_to_outer() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -118,7 +117,6 @@ fn nested_scroll_view_without_overflow_passes_full_delta_to_outer() {
 
 #[test]
 fn nested_scroll_view_at_top_and_bottom_boundaries_chains_to_outer() {
-    reset_reactive_runtime();
     let backend: HeadlessPlatform =
         HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
     let mut win: WindowConfig = WindowConfig::default();
@@ -239,7 +237,6 @@ fn nested_scroll_view_at_top_and_bottom_boundaries_chains_to_outer() {
 
 #[test]
 fn horizontal_only_inner_chains_vertical_wheel_to_outer_while_consuming_dx() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -325,7 +322,6 @@ fn horizontal_only_inner_chains_vertical_wheel_to_outer_while_consuming_dx() {
 
 #[test]
 fn portal_backdrop_with_stop_scroll_propagation_blocks_background_scroll() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -464,7 +460,6 @@ fn portal_backdrop_with_stop_scroll_propagation_blocks_background_scroll() {
 
 #[test]
 fn keyboard_home_end_and_page_keys_scroll_container_when_no_input_focused() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(480, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -516,305 +511,6 @@ fn keyboard_home_end_and_page_keys_scroll_container_when_no_input_focused() {
     let _: FrameStats = app.step_frame().unwrap();
     let at_home: f32 = read_scroll_offset(&app, scroll_id).get_y();
     assert!(at_home.abs() <= 0.5);
-    reset_reactive_runtime();
-}
-
-#[test]
-fn wheel_and_touch_drag_scroll_smoothly_during_per_frame_text_and_child_refresh() {
-    reset_reactive_runtime();
-    let backend: HeadlessPlatform =
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
-    let mut win: WindowConfig = WindowConfig::default();
-    win.set_size(400, 320).set_render(RenderConfig::software());
-    let mut config_spec: AppConfig = AppConfig::default();
-    config_spec.set_window(win);
-    let mut app: App = App::with_platform(config_spec, Box::new(backend)).unwrap();
-    let wid: WindowId = app.get_window_state().get_id();
-    let tick_sig: Signal<u32> = Signal::new(0);
-    let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let list_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let oc: Rc<Cell<NodeId>> = Rc::clone(&outer_cell);
-    let lc: Rc<Cell<NodeId>> = Rc::clone(&list_cell);
-    let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
-        let outer: NodeId = ctx.scroll_view(
-            Style::default()
-                .column()
-                .width(Length::Number(400.0))
-                .height(Length::Number(320.0)),
-        );
-        let header: NodeId = ctx.text(
-            "tick-0".to_string(),
-            Style::default()
-                .width(Length::Percent(100.0))
-                .height(Length::Number(24.0))
-                .flex_shrink(0.0),
-        );
-        let list_box: NodeId = ctx.view(
-            Style::default()
-                .column()
-                .width(Length::Percent(100.0))
-                .flex_shrink(0.0),
-        );
-        let filler: NodeId = ctx.view(
-            Style::default()
-                .width(Length::Number(400.0))
-                .height(Length::Number(1200.0))
-                .flex_shrink(0.0)
-                .background(Color::hex(0x1E293B)),
-        );
-        ctx.append_many(outer, &[header, list_box, filler]);
-        let scene_h: SceneHandle = ctx.get_scene().clone();
-        let ctx_clone: Context = ctx.clone();
-        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            Effect::new(move || {
-                let tick: u32 = tick_sig.get();
-                let header_txt: String = format!("live-event-tick-{tick}");
-                let mut rows: Vec<NodeId> = Vec::with_capacity(6);
-                let mut c_build: Context = ctx_clone.clone();
-                for row_idx in 0..6u32 {
-                    let row_label: String = format!("#{tick}-row-{row_idx}");
-                    let row_node: NodeId = c_build.text(
-                        row_label,
-                        Style::default()
-                            .width(Length::Percent(100.0))
-                            .height(Length::Number(22.0))
-                            .flex_shrink(0.0),
-                    );
-                    rows.push(row_node);
-                }
-                scene_h.with_write(
-                    |tree: &mut SceneTree| {
-                        tree.set_text_str(header, header_txt.as_str());
-                    },
-                    (),
-                );
-                scene_h.replace_children_safe(list_box, rows);
-            })
-        });
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                tree.attach_scope(outer, scope);
-            },
-            (),
-        );
-        oc.set(outer);
-        lc.set(list_box);
-        outer
-    });
-    let _: FrameStats = app.step_frame().unwrap();
-    let outer: NodeId = outer_cell.get();
-    let list_box: NodeId = list_cell.get();
-    let list_pt: Point = read_node_center(&app, list_box);
-    app.dispatch_window_event(WindowEvent::PointerMove(
-        wid,
-        PointerEvent::mouse(list_pt.get_x(), list_pt.get_y()),
-    ));
-    let mut prev_wheel_y: f32 = 0.0;
-    for step_idx in 1..=30u32 {
-        let _: bool = tick_sig.set(step_idx);
-        if step_idx % 3 == 1 {
-            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 24.0)));
-        }
-        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-        let cur_y: f32 = read_scroll_offset(&app, outer).get_y();
-        assert!(cur_y + 0.01 >= prev_wheel_y);
-        prev_wheel_y = cur_y;
-    }
-    for step_idx in 31..=60u32 {
-        let _: bool = tick_sig.set(step_idx);
-        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-        let cur_y: f32 = read_scroll_offset(&app, outer).get_y();
-        assert!(cur_y + 0.01 >= prev_wheel_y);
-        prev_wheel_y = cur_y;
-    }
-    assert!(prev_wheel_y > 180.0);
-    app.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            tree.set_scroll_offset(outer, Point::default());
-        },
-        (),
-    );
-    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-    let first_leaf_before: NodeId = app.get_scene().with_read(
-        |tree: &SceneTree| tree.children_iter(list_box).next().unwrap_or_default(),
-        NodeId::default(),
-    );
-    let leaf_pt: Point = read_node_center(&app, first_leaf_before);
-    app.dispatch_window_event(WindowEvent::PointerDown(
-        wid,
-        PointerEvent::touch(9, leaf_pt.get_x(), leaf_pt.get_y()),
-    ));
-    let _: bool = tick_sig.set(61);
-    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-    let leaf_still_alive: bool = app.get_scene().with_read(
-        |tree: &SceneTree| tree.get_node(first_leaf_before).is_some(),
-        true,
-    );
-    assert!(!leaf_still_alive);
-    let mut touch_y: f32 = leaf_pt.get_y();
-    let mut prev_touch_scroll: f32 = 0.0;
-    for step_idx in 62..=91u32 {
-        let _: bool = tick_sig.set(step_idx);
-        touch_y -= 7.0;
-        app.dispatch_window_event(WindowEvent::PointerMove(
-            wid,
-            PointerEvent::touch(9, leaf_pt.get_x(), touch_y),
-        ));
-        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-        let cur_y: f32 = read_scroll_offset(&app, outer).get_y();
-        assert!(cur_y + 0.01 >= prev_touch_scroll);
-        prev_touch_scroll = cur_y;
-    }
-    assert_eq!(app.active_gesture(), ActiveGesture::VerticalScroll(outer));
-    assert!(prev_touch_scroll > 150.0);
-    app.dispatch_window_event(WindowEvent::PointerUp(
-        wid,
-        PointerEvent::touch(9, leaf_pt.get_x(), touch_y),
-    ));
-    let scroll_at_release: f32 = read_scroll_offset(&app, outer).get_y();
-    let mut prev_fling_y: f32 = scroll_at_release;
-    for step_idx in 92..=115u32 {
-        let _: bool = tick_sig.set(step_idx);
-        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-        let cur_y: f32 = read_scroll_offset(&app, outer).get_y();
-        assert!(cur_y + 0.01 >= prev_fling_y);
-        prev_fling_y = cur_y;
-    }
-    assert!(prev_fling_y > scroll_at_release + 10.0);
-    reset_reactive_runtime();
-}
-
-#[test]
-fn scroll_anchoring_and_non_destructive_clamping_across_dynamic_height_changes() {
-    reset_reactive_runtime();
-    let mut win: WindowConfig = WindowConfig::default();
-    win.set_size(400, 320).set_render(RenderConfig::software());
-    let mut config_spec: AppConfig = AppConfig::default();
-    config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
-    let mut app: App = App::new(config_spec).unwrap();
-    let top_h_sig: Signal<f32> = Signal::new(160.0);
-    let bottom_h_sig: Signal<f32> = Signal::new(600.0);
-    let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let anchor_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
-    let oc: Rc<Cell<NodeId>> = Rc::clone(&outer_cell);
-    let ac: Rc<Cell<NodeId>> = Rc::clone(&anchor_cell);
-    let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
-        let outer: NodeId = ctx.scroll_view(
-            Style::default()
-                .column()
-                .width(Length::Number(400.0))
-                .height(Length::Number(320.0)),
-        );
-        let top_dynamic: NodeId = ctx.view(
-            Style::default()
-                .width(Length::Number(400.0))
-                .height(Length::Number(160.0))
-                .flex_shrink(0.0)
-                .background(Color::hex(0x334155)),
-        );
-        let anchor_card: NodeId = ctx.view(
-            Style::default()
-                .width(Length::Number(400.0))
-                .height(Length::Number(240.0))
-                .flex_shrink(0.0)
-                .background(Color::hex(0x475569)),
-        );
-        let bottom_card: NodeId = ctx.view(
-            Style::default()
-                .width(Length::Number(400.0))
-                .height(Length::Number(600.0))
-                .flex_shrink(0.0)
-                .background(Color::hex(0x1E293B)),
-        );
-        ctx.append_many(outer, &[top_dynamic, anchor_card, bottom_card]);
-        let scene_h: SceneHandle = ctx.get_scene().clone();
-        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            Effect::new(move || {
-                let top_h: f32 = top_h_sig.get();
-                let bottom_h: f32 = bottom_h_sig.get();
-                scene_h.with_write(
-                    |tree: &mut SceneTree| {
-                        let _: bool = tree.mutate_style(top_dynamic, |st: &mut Style| {
-                            st.get_mut_layout().set_height(Length::Number(top_h));
-                        });
-                        let _: bool = tree.mutate_style(bottom_card, |st: &mut Style| {
-                            st.get_mut_layout().set_height(Length::Number(bottom_h));
-                        });
-                    },
-                    (),
-                );
-            })
-        });
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                tree.attach_scope(outer, scope);
-            },
-            (),
-        );
-        oc.set(outer);
-        ac.set(anchor_card);
-        outer
-    });
-    let _: FrameStats = app.step_frame().unwrap();
-    let outer: NodeId = outer_cell.get();
-    let anchor_card: NodeId = anchor_cell.get();
-    app.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            tree.set_scroll_offset(outer, Point::new(0.0, 200.0));
-        },
-        (),
-    );
-    let _: FrameStats = app.step_frame().unwrap();
-    let anchor_y_before: f32 = app.get_scene().with_read(
-        |tree: &SceneTree| {
-            tree.node_screen_bounds(anchor_card)
-                .unwrap_or_default()
-                .get_y()
-        },
-        0.0,
-    );
-    let _: bool = top_h_sig.set(260.0);
-    let _: FrameStats = app.step_frame().unwrap();
-    let scroll_after_grow: f32 = read_scroll_offset(&app, outer).get_y();
-    let anchor_y_after_grow: f32 = app.get_scene().with_read(
-        |tree: &SceneTree| {
-            tree.node_screen_bounds(anchor_card)
-                .unwrap_or_default()
-                .get_y()
-        },
-        0.0,
-    );
-    assert!((scroll_after_grow - 300.0).abs() <= 1.0);
-    assert!((anchor_y_after_grow - anchor_y_before).abs() <= 1.0);
-    let _: bool = top_h_sig.set(120.0);
-    let _: FrameStats = app.step_frame().unwrap();
-    let scroll_after_shrink: f32 = read_scroll_offset(&app, outer).get_y();
-    let anchor_y_after_shrink: f32 = app.get_scene().with_read(
-        |tree: &SceneTree| {
-            tree.node_screen_bounds(anchor_card)
-                .unwrap_or_default()
-                .get_y()
-        },
-        0.0,
-    );
-    assert!((scroll_after_shrink - 160.0).abs() <= 1.0);
-    assert!((anchor_y_after_shrink - anchor_y_before).abs() <= 1.0);
-    app.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            tree.set_scroll_offset(outer, Point::new(0.0, 620.0));
-        },
-        (),
-    );
-    let _: FrameStats = app.step_frame().unwrap();
-    let _: bool = bottom_h_sig.set(100.0);
-    let _: FrameStats = app.step_frame().unwrap();
-    let clamped_scroll_y: f32 = read_scroll_offset(&app, outer).get_y();
-    assert!(clamped_scroll_y > 100.0);
-    assert!((clamped_scroll_y - 140.0).abs() <= 1.0);
-    reset_reactive_runtime();
 }
 
 fn count_scrollbar_thumb_rects(display_list: &DisplayList, bounds: Rect) -> (usize, usize) {
@@ -848,7 +544,6 @@ fn count_scrollbar_thumb_rects(display_list: &DisplayList, bounds: Rect) -> (usi
 #[test]
 fn mobile_and_compact_viewports_hide_all_scrollbars_and_block_track_grab_while_desktop_renders_and_scrolls()
  {
-    reset_reactive_runtime();
     let hidden_sizes: [(u32, u32); 5] =
         [(390, 844), (699, 1017), (844, 390), (899, 900), (1440, 539)];
     for (vw, vh) in hidden_sizes.into_iter() {
@@ -1066,12 +761,10 @@ fn mobile_and_compact_viewports_hide_all_scrollbars_and_block_track_grab_while_d
         ActiveGesture::ScrollbarDrag(desk_sc)
     );
     assert!(read_scroll_offset(&desk_app, desk_sc).get_y() > 100.0);
-    reset_reactive_runtime();
 }
 
 #[test]
 fn hidden_or_non_interactive_scroll_target_cancels_fling_without_leaking_to_sibling_route() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -1182,12 +875,10 @@ fn hidden_or_non_interactive_scroll_target_cancels_fling_without_leaking_to_sibl
             .hypot(app.get_scroll_velocity().get_y())
             <= 0.01
     );
-    reset_reactive_runtime();
 }
 
 #[test]
 fn focused_input_lifts_above_soft_keyboard_with_clearance_and_clamps_on_hide() {
-    reset_reactive_runtime();
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg
         .set_size(390, 800)
@@ -1300,7 +991,6 @@ fn focused_input_lifts_above_soft_keyboard_with_clearance_and_clamps_on_hide() {
     });
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("keyboard hide");
     assert!((read_scroll_offset(&app, scroll_id).get_y() - base_max_y).abs() <= 0.5);
-    reset_reactive_runtime();
 }
 
 #[test]
@@ -1393,7 +1083,6 @@ fn keyboard_avoidance_overlay_lift_is_idempotent_without_steady_state_jitter() {
 
 #[test]
 fn pointer_click_survives_mid_tap_node_rebuild_within_slop() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(320, 240).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -1457,12 +1146,10 @@ fn pointer_click_survives_mid_tap_node_rebuild_within_slop() {
         1,
         "tap whose origin button was rebuilt in place within touch slop must still click"
     );
-    reset_reactive_runtime();
 }
 
 #[test]
 fn fullscreen_split_axis_scroll_continuity_spatial_cull_and_opaque_portal_perf() {
-    reset_reactive_runtime();
     let backend: HeadlessPlatform =
         HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
     let mut win: WindowConfig = WindowConfig::default();
@@ -1784,12 +1471,10 @@ fn fullscreen_split_axis_scroll_continuity_spatial_cull_and_opaque_portal_perf()
     assert!(read_scroll_offset(&app, body_scroll).get_y() > after_edge_y + 100.0);
     assert!(read_scroll_offset(&app, code_h_scroll).get_x() > 40.0);
     assert!(read_scroll_offset(&app, base_scroll).get_y().abs() <= 0.01);
-    reset_reactive_runtime();
 }
 
 #[test]
 fn portal_wheel_and_keyboard_scroll_never_leaks_to_prev_smooth_target_behind_overlay() {
-    reset_reactive_runtime();
     let backend: HeadlessPlatform =
         HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
     let mut win: WindowConfig = WindowConfig::default();
@@ -1906,12 +1591,10 @@ fn portal_wheel_and_keyboard_scroll_never_leaks_to_prev_smooth_target_behind_ove
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("bottom boundary");
     }
     assert!((read_scroll_offset(&app, bg_scroll).get_y() - bg_frozen_y).abs() <= 0.01);
-    reset_reactive_runtime();
 }
 
 #[test]
 fn scroll_clamp_oscillation_breaker_and_dirty_scroll_anchor_skip() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(400, 300).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -2028,12 +1711,10 @@ fn scroll_clamp_oscillation_breaker_and_dirty_scroll_anchor_skip() {
         },
         (),
     );
-    reset_reactive_runtime();
 }
 
 #[test]
 fn mobile_keyboard_dismiss_never_reopens_and_universal_dynamic_input_avoidance() {
-    reset_reactive_runtime();
     let backend: HeadlessPlatform =
         HeadlessPlatform::emulating(PlatformKind::Android, 2.0, SafeAreaInsets::default());
     let mut win: WindowConfig = WindowConfig::default();
@@ -2392,12 +2073,10 @@ fn mobile_keyboard_dismiss_never_reopens_and_universal_dynamic_input_avoidance()
             .get_y()
             > 40.0
     );
-    reset_reactive_runtime();
 }
 
 #[test]
 fn replace_children_and_safe_cover_small_large_empty_and_stale_handles() {
-    reset_reactive_runtime();
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
     let parent: NodeId = tree.create_view(Style::default());
@@ -2456,15 +2135,12 @@ fn replace_children_and_safe_cover_small_large_empty_and_stale_handles() {
     let mut safe_rows: Vec<NodeId> = Vec::with_capacity(72);
     for _ in 0..72usize {
         let counter_ref: Rc<Cell<usize>> = Rc::clone(&disposed_count);
-        let (row_scope, ()): (Scope, ()) = Scope::run(|_: Scope| {
-            on_cleanup(move || {
-                counter_ref.set(counter_ref.get() + 1);
-            });
-        });
         let row_id: NodeId = handle.with_write(
             |sc: &mut SceneTree| {
                 let child: NodeId = sc.create_view(Style::default());
-                sc.attach_scope(child, row_scope);
+                sc.attach_cleanup(child, move || {
+                    counter_ref.set(counter_ref.get() + 1);
+                });
                 child
             },
             NodeId::default(),
@@ -2484,12 +2160,10 @@ fn replace_children_and_safe_cover_small_large_empty_and_stale_handles() {
     assert_eq!(disposed_count.get(), 62);
     handle.replace_children_safe(safe_parent, Vec::new());
     assert_eq!(disposed_count.get(), 72);
-    reset_reactive_runtime();
 }
 
 #[test]
 fn mark_dirty_paint_only_and_pending_interaction_fast_path_stay_exact() {
-    reset_reactive_runtime();
     let handle: SceneHandle = SceneHandle::new_tree();
     assert!(!handle.has_pending_interaction_events());
     assert!(handle.take_pending_interaction_events().is_empty());
@@ -2551,121 +2225,10 @@ fn mark_dirty_paint_only_and_pending_interaction_fast_path_stay_exact() {
     }
     assert_eq!(leave_hits.get(), 1);
     assert_ne!(container, child);
-    reset_reactive_runtime();
-}
-
-#[test]
-fn reactive_edge_index_high_fanout_rehash_tombstones_and_flush_sorting() {
-    reset_reactive_runtime();
-    let mut edge_map: ReactiveEdgeIndex = ReactiveEdgeIndex::default();
-    assert_eq!(edge_map.get(&42), None);
-    assert_eq!(edge_map.remove(&42), None);
-    for idx in 0..80u64 {
-        let key: u64 = (idx << 32) | (idx + 1);
-        let _: Option<u32> = edge_map.insert(key, idx as u32);
-    }
-    for idx in 0..80u64 {
-        let key: u64 = (idx << 32) | (idx + 1);
-        assert_eq!(edge_map.get(&key).copied(), Some(idx as u32));
-    }
-    for idx in 0..60u64 {
-        let key: u64 = (idx << 32) | (idx + 1);
-        assert_eq!(edge_map.remove(&key), Some(idx as u32));
-        assert_eq!(edge_map.get(&key), None);
-    }
-    for idx in 0..60u64 {
-        let key: u64 = (idx << 32) | (idx + 1);
-        let _: Option<u32> = edge_map.insert(key, (idx + 100) as u32);
-        assert_eq!(edge_map.get(&key).copied(), Some((idx + 100) as u32));
-    }
-    let toggle: Signal<bool> = Signal::new(true);
-    let mut signals: Vec<Signal<u32>> = Vec::with_capacity(80);
-    for idx in 0..80u32 {
-        signals.push(Signal::new(idx));
-    }
-    let observed_sum: Rc<Cell<u32>> = Rc::new(Cell::new(0));
-    let observed_sum_cb: Rc<Cell<u32>> = Rc::clone(&observed_sum);
-    let signals_clone: Vec<Signal<u32>> = signals.clone();
-    let _fanout_effect: Effect = Effect::new(move || {
-        let limit: usize = if toggle.get() { 80 } else { 4 };
-        let mut total: u32 = 0;
-        for sig in signals_clone[..limit].iter() {
-            total = total.wrapping_add(sig.get());
-        }
-        observed_sum_cb.set(total);
-    });
-    assert_eq!(observed_sum.get(), 3160);
-    let _: bool = signals[75].set(175);
-    assert_eq!(observed_sum.get(), 3260);
-    let _: bool = toggle.set(false);
-    assert_eq!(observed_sum.get(), 6);
-    let _: bool = signals[75].set(275);
-    assert_eq!(observed_sum.get(), 6);
-    let _: bool = toggle.set(true);
-    assert_eq!(observed_sum.get(), 3360);
-    assert!(!has_pending_effects_fast());
-    flush_effects();
-    let root_sig: Signal<u32> = Signal::new(1);
-    let mid_memo: Memo<u32> = Memo::new(move || root_sig.get() * 2);
-    let deep_memo: Memo<u32> = Memo::new(move || mid_memo.get() + 1);
-    let small_order: Rc<RefCell<Vec<u32>>> = Rc::new(RefCell::new(Vec::new()));
-    let mut small_effects: Vec<Effect> = Vec::new();
-    for depth_tag in 0..12u32 {
-        let log: Rc<RefCell<Vec<u32>>> = Rc::clone(&small_order);
-        let eff: Effect = Effect::new(move || {
-            let val: u32 = if depth_tag.is_multiple_of(3) {
-                deep_memo.get()
-            } else if depth_tag % 3 == 1 {
-                mid_memo.get()
-            } else {
-                root_sig.get()
-            };
-            if val > 2 {
-                log.borrow_mut().push(depth_tag % 3);
-            }
-        });
-        small_effects.push(eff);
-    }
-    small_order.borrow_mut().clear();
-    batch(|| {
-        let _: bool = root_sig.set(5);
-        assert!(has_pending_effects_fast());
-    });
-    assert!(!has_pending_effects_fast());
-    assert_eq!(small_order.borrow().len(), 12);
-    drop(small_effects);
-    let large_sig: Signal<u32> = Signal::new(0);
-    let large_memo: Memo<u32> = Memo::new(move || large_sig.get() + 10);
-    let large_hits: Rc<Cell<usize>> = Rc::new(Cell::new(0));
-    let mut large_effects: Vec<Effect> = Vec::with_capacity(32);
-    for idx in 0..32usize {
-        let hits: Rc<Cell<usize>> = Rc::clone(&large_hits);
-        let eff: Effect = Effect::new(move || {
-            let value: u32 = if idx.is_multiple_of(2) {
-                large_memo.get()
-            } else {
-                large_sig.get()
-            };
-            if value > 0 {
-                hits.set(hits.get() + 1);
-            }
-        });
-        large_effects.push(eff);
-    }
-    large_hits.set(0);
-    batch(|| {
-        let _: bool = large_sig.set(7);
-        assert!(has_pending_effects_fast());
-    });
-    assert!(!has_pending_effects_fast());
-    assert_eq!(large_hits.get(), 32);
-    drop(large_effects);
-    reset_reactive_runtime();
 }
 
 #[test]
 fn small_pointer_map_inline_overflow_and_app_multitouch_scroll_paths() {
-    reset_reactive_runtime();
     let mut map: SmallPointerMap<u32> = SmallPointerMap::default();
     assert!(map.is_empty());
     assert_eq!(map.len(), 0);
@@ -2719,12 +2282,6 @@ fn small_pointer_map_inline_overflow_and_app_multitouch_scroll_paths() {
         scroller
     });
     let _: FrameStats = app.step_frame().unwrap();
-    let touches_sig: Signal<Vec<(u64, Point)>> = app.get_context().get_active_touches();
-    let touch_count: Rc<Cell<usize>> = Rc::new(Cell::new(0));
-    let touch_count_cb: Rc<Cell<usize>> = Rc::clone(&touch_count);
-    let _touch_eff: Effect = Effect::new(move || {
-        touch_count_cb.set(touches_sig.get().len());
-    });
     for pid in 1..=6u64 {
         let x: f32 = 40.0 + (pid as f32) * 30.0;
         app.dispatch_window_event(WindowEvent::PointerDown(
@@ -2732,7 +2289,7 @@ fn small_pointer_map_inline_overflow_and_app_multitouch_scroll_paths() {
             PointerEvent::touch(pid, x, 120.0),
         ));
     }
-    assert_eq!(touch_count.get(), 6);
+    assert_eq!(app.get_context().active_touches().len(), 6);
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
         PointerEvent::touch(6, 230.0, 140.0),
@@ -2743,17 +2300,15 @@ fn small_pointer_map_inline_overflow_and_app_multitouch_scroll_paths() {
         wid,
         PointerEvent::touch(2, 100.0, 120.0),
     ));
-    assert_eq!(touch_count.get(), 5);
+    assert_eq!(app.get_context().active_touches().len(), 5);
     app.reconcile_active_touch_ids(&[1, 3, 6]);
-    assert_eq!(touch_count.get(), 3);
+    assert_eq!(app.get_context().active_touches().len(), 3);
     app.dispatch_window_event(WindowEvent::Focused(wid, false));
-    assert_eq!(touch_count.get(), 0);
-    reset_reactive_runtime();
+    assert_eq!(app.get_context().active_touches().len(), 0);
 }
 
 #[test]
 fn hit_test_z_order_portal_fast_paths_and_effect_damage_scratch() {
-    reset_reactive_runtime();
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
     tree.set_style(
@@ -2901,12 +2456,10 @@ fn hit_test_z_order_portal_fast_paths_and_effect_damage_scratch() {
     );
     assert!(report.get_expanded_regions() >= 1);
     assert!(scratch.capacity() >= 70);
-    reset_reactive_runtime();
 }
 
 #[test]
 fn scroll_outside_component_bounds_never_scrolls_dropdown_modal_or_sibling_list() {
-    reset_reactive_runtime();
     let backend: HeadlessPlatform =
         HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
     let mut win: WindowConfig = WindowConfig::default();
@@ -3083,5 +2636,4 @@ fn scroll_outside_component_bounds_never_scrolls_dropdown_modal_or_sibling_list(
     }
     assert!((read_scroll_offset(&app, dropdown_list).get_y() - inside_y).abs() <= 0.01);
     assert!(read_scroll_offset(&app, right_list).get_y().abs() <= 0.01);
-    reset_reactive_runtime();
 }

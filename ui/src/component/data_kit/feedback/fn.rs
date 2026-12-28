@@ -19,6 +19,7 @@ pub(crate) fn draw_result_status_emblem(
         EuvResultStatus::Info => palette.surface(SurfaceRole::Primary),
         EuvResultStatus::Warning => palette.surface(SurfaceRole::Warning),
         EuvResultStatus::Error => palette.surface(SurfaceRole::Destructive),
+        EuvResultStatus::Custom(colors) => colors,
     };
     let side: f32 = bounds.get_width().min(bounds.get_height()).max(16.0);
     let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
@@ -85,6 +86,13 @@ pub(crate) fn draw_result_status_emblem(
                 to: Point::new(cx - arm, cy + arm),
                 color: fg,
                 width: stroke,
+            });
+        }
+        EuvResultStatus::Custom(_) => {
+            display_list.push(DrawCommand::Circle {
+                center: Point::new(cx, cy),
+                radius: radius * 0.36,
+                color: fg,
             });
         }
     }

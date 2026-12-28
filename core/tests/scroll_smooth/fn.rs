@@ -7,7 +7,6 @@ fn mount_scroll_app(
     box_size: (f32, f32),
     content_size: (f32, f32),
 ) -> (App, WindowId, NodeId) {
-    reset_reactive_runtime();
     let backend: HeadlessPlatform =
         HeadlessPlatform::emulating(kind, 1.0, SafeAreaInsets::default())
             .with_refresh_rate_hz(refresh_hz);
@@ -162,7 +161,6 @@ fn single_discrete_wheel_notch_with_idle_wake_dt_spike_glides_smoothly_and_settl
     let settled_180: f32 = read_smooth_scroll_offset(&app_180, sc_180).get_y();
     assert!((settled_180 - 56.0).abs() <= 0.05);
     assert!(!app_180.has_active_scroll_motion());
-    reset_reactive_runtime();
 }
 
 #[test]
@@ -221,7 +219,6 @@ fn rapid_consecutive_discrete_wheel_notches_never_bypass_smooth_scroll_or_snap_b
     let after_rev: f32 = read_smooth_scroll_offset(&app, sc).get_y();
     assert!((after_rev - (expected_total - 52.0)).abs() <= 0.1);
     assert!(!app.has_active_scroll_motion());
-    reset_reactive_runtime();
 }
 
 #[test]
@@ -346,7 +343,6 @@ fn scrollbar_thumb_grab_has_zero_jump_and_drags_one_to_one_on_both_axes() {
         wid,
         PointerEvent::mouse(h_grab_x + h_drag_delta, h_bar_y),
     ));
-    reset_reactive_runtime();
 }
 
 #[test]
@@ -446,7 +442,6 @@ fn scrollbar_track_click_outside_thumb_glides_smoothly_on_both_axes_and_virtual_
     assert!(h_steps >= 6);
     assert!((prev_x - 425.0).abs() <= 1.0);
     assert!(!app.has_active_scroll_motion());
-    reset_reactive_runtime();
     let backend: HeadlessPlatform =
         HeadlessPlatform::emulating(PlatformKind::Windows, 1.0, SafeAreaInsets::default())
             .with_refresh_rate_hz(60.0);
@@ -545,7 +540,6 @@ fn scrollbar_track_click_outside_thumb_glides_smoothly_on_both_axes_and_virtual_
     }
     assert!((vscroll_y.get() - (before_track_vy + 340.0)).abs() <= 2.0);
     assert!(!vapp.has_active_scroll_motion());
-    reset_reactive_runtime();
 }
 
 #[test]
@@ -648,5 +642,4 @@ fn precision_trackpad_keyboard_smooth_scroll_and_touch_inertia_preserve_full_par
         after_fling > before_release + 80.0,
         "mobile touch inertial fling must remain intact: before={before_release}, after={after_fling}"
     );
-    reset_reactive_runtime();
 }

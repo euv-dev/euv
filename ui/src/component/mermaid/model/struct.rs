@@ -417,6 +417,9 @@ pub struct EuvMermaid {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_copy: Option<MarkdownStrCallback>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Cached inline Mermaid display-list entry keyed by `(bounds, tokens, scale_bits)`.

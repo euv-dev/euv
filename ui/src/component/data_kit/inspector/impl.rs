@@ -351,7 +351,17 @@ impl EuvPropertyInspector {
     /// - `NodeId` - Mounted property inspector root node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
+        let group_ov: Option<Style> = parts.get(EuvUiPart::Group);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let body_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Content),
+            parts.get(EuvUiPart::Body),
+        );
+        let label_ov: Option<Style> = parts.get(EuvUiPart::Label);
+        let actions_ov: Option<Style> = parts.get(EuvUiPart::Actions);
         let Self { title, groups, .. } = self;
         let heading: String = if title.trim().is_empty() {
             INSPECTOR_DEFAULT_TITLE.to_string()
@@ -399,6 +409,7 @@ impl EuvPropertyInspector {
                     Paint::Background(surf.get_bg())
                     Interact::Cursor(CursorIcon::Pointer)
                 }
+                .with_overrides(header_ov)
             };
             let grp_mark_style = move || -> Style {
                 let live: ThemeTokens = use_live_tokens(base_tokens);
@@ -436,6 +447,7 @@ impl EuvPropertyInspector {
                     Space::Gap(Length::Number(SPACE_SM))
                     Layout::Display(if is_open { Display::Flex } else { Display::None })
                 }
+                .with_overrides(body_ov)
             };
             let mut field_nodes: Vec<NodeId> = Vec::with_capacity(group.get_fields().len());
             for field in group.get_fields().iter() {
@@ -447,6 +459,7 @@ impl EuvPropertyInspector {
                         Text::Weight(FontWeight::Medium)
                         Text::Color(live.get_palette().get_muted_foreground())
                     }
+                    .with_overrides(label_ov)
                 };
                 let field_block_style: Style = style! {
                     Flex::Direction(FlexDirection::Column)
@@ -633,6 +646,7 @@ impl EuvPropertyInspector {
                     Paint::Radius(Length::Number(geo.get_radius_md()))
                     Layout::Overflow(Overflow::Hidden)
                 }
+                .with_overrides(group_ov)
             };
             let grp_lead_style: Style = style! {
                 Flex::Direction(FlexDirection::Row)
@@ -737,12 +751,14 @@ impl EuvPropertyInspector {
                 Text::Weight(FontWeight::SemiBold)
                 Text::Color(live.get_palette().surface(SurfaceRole::Card).get_fg())
             }
+            .with_overrides(title_ov)
         };
         let actions_row_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
-        };
+        }
+        .with_overrides(actions_ov);
         let a11y_region: String = heading.clone();
         view! {
             column {

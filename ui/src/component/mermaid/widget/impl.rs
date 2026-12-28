@@ -586,25 +586,32 @@ impl EuvMermaid {
                 .get_mut_layout()
                 .set_max_height(Length::Number(max_h));
         }
-        let column_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Width::Min(Length::Number(0.0))
-            Width::Max(Length::Percent(100.0))
-            Flex::Shrink(FlexFactor::One)
-            Paint::Background(eva.get_background())
-            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(Length::Number(geometry.get_radius_lg()))
-            Layout::Overflow(Overflow::Hidden)
-        };
-        let row_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-            Flex::JustifyContent(JustifyContent::SpaceBetween)
-            Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(SPACE_SM))
-            Layout::Overflow(Overflow::Hidden)
-            Paint::Background(header_surface.get_bg())
-        };
+        let parts: &EuvPartStyles = self.get_parts();
+        let column_style: Style = parts.apply_root(
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Width::Max(Length::Percent(100.0))
+                Flex::Shrink(FlexFactor::One)
+                Paint::Background(eva.get_background())
+                Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+                Paint::Radius(Length::Number(geometry.get_radius_lg()))
+                Layout::Overflow(Overflow::Hidden)
+            },
+            *style,
+        );
+        let row_style: Style = parts.apply(
+            EuvUiPart::Header,
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_SM))
+                Layout::Overflow(Overflow::Hidden)
+                Paint::Background(header_surface.get_bg())
+            },
+        );
         let row_secondary_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
@@ -613,42 +620,63 @@ impl EuvMermaid {
             Space::Gap(Length::Number(SPACE_SM))
             Layout::Overflow(Overflow::Hidden)
         };
-        let row_tertiary_style: Style = EuvFullscreenButton::toolbar_action_badge_style(tokens);
+        let row_tertiary_style: Style = parts.apply(
+            EuvUiPart::Badge,
+            EuvFullscreenButton::toolbar_action_badge_style(tokens),
+        );
         let text_style: Style = style! {
             Text::Size(Length::Number(10.5))
             Text::Weight(FontWeight::Bold)
             Text::Color(action_surface.get_fg())
             Text::Overflow(TextOverflow::Clip)
         };
-        let text_secondary_style: Style = style! {
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
-            Layout::Overflow(Overflow::Hidden)
-            Text::Overflow(TextOverflow::Ellipsis)
-            Text::Size(Length::Number(12.0))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(header_surface.get_fg())
-        };
-        let row_quaternary_style: Style = style! {
-            Flex::Shrink(FlexFactor::None)
-            Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(SPACE_XS))
-        };
-        let view_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(1.0))
-            Paint::Background(palette.get_border())
-        };
-        let scroll_style: Style = style! {
-            inline_scroll_st
-            Width::Size(Length::Percent(100.0))
-            Width::Min(Length::Number(0.0))
-            Width::Max(Length::Percent(100.0))
-            Flex::Shrink(FlexFactor::One)
-            Flex::AlignItems(AlignItems::Start)
-            Layout::Overflow(Overflow::Scroll)
-        };
+        let text_secondary_style: Style = parts.apply(
+            EuvUiPart::Title,
+            style! {
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Layout::Overflow(Overflow::Hidden)
+                Text::Overflow(TextOverflow::Ellipsis)
+                Text::Size(Length::Number(12.0))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(header_surface.get_fg())
+            },
+        );
+        let row_quaternary_style: Style = parts.apply(
+            EuvUiPart::Toolbar,
+            parts.apply(
+                EuvUiPart::Actions,
+                style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(SPACE_XS))
+                },
+            ),
+        );
+        let view_style: Style = parts.apply(
+            EuvUiPart::Divider,
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(1.0))
+                Paint::Background(palette.get_border())
+            },
+        );
+        let scroll_style: Style = parts.apply(
+            EuvUiPart::Body,
+            parts.apply(
+                EuvUiPart::Content,
+                style! {
+                    inline_scroll_st
+                    Width::Size(Length::Percent(100.0))
+                    Width::Min(Length::Number(0.0))
+                    Width::Max(Length::Percent(100.0))
+                    Flex::Shrink(FlexFactor::One)
+                    Flex::AlignItems(AlignItems::Start)
+                    Layout::Overflow(Overflow::Scroll)
+                },
+            ),
+        );
         let canvas_secondary_style: Style = style! {
             Width::Size(Length::Number(nat_sz.get_width()))
             Height::Size(Length::Number(nat_sz.get_height()))

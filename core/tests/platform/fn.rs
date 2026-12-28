@@ -401,8 +401,8 @@ fn fifty_cycle_same_process_exit_reenter_keeps_sessions_and_ui_interactive() {
     }
     let mut total_clicks: u32 = 0;
     for cycle in 0_u32..50_u32 {
-        reset_reactive_runtime();
-        let clicked: Signal<u32> = Signal::new(0);
+        let clicked: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+        let clicked_cb: Rc<Cell<u32>> = Rc::clone(&clicked);
         let mut win: WindowConfig = WindowConfig::default();
         win.set_title("Euv Studio".to_string())
             .set_size(390, 844)
@@ -418,7 +418,7 @@ fn fifty_cycle_same_process_exit_reenter_keeps_sessions_and_ui_interactive() {
             .with_refresh_rate_hz(120.0),
         );
         let mut app: App = App::with_platform(config_spec, backend).unwrap();
-        let _: NodeId = app.mount(|| {
+        let _: NodeId = app.mount(move || {
             let mut ctx: Context = current_context();
             let root: NodeId = ctx.view(
                 Style::default()
@@ -433,7 +433,7 @@ fn fifty_cycle_same_process_exit_reenter_keeps_sessions_and_ui_interactive() {
                     .background(Color::hex(0x4F46E5)),
             );
             ctx.on_click(node_id, move |_: &Event| {
-                let _: bool = clicked.set(clicked.get_untracked() + 1);
+                clicked_cb.set(clicked_cb.get() + 1);
             });
             ctx.append(root, node_id);
             root
@@ -472,7 +472,6 @@ fn fifty_cycle_same_process_exit_reenter_keeps_sessions_and_ui_interactive() {
         drop(app);
     }
     assert_eq!(total_clicks, 50);
-    reset_reactive_runtime();
 }
 
 #[test]
@@ -534,7 +533,6 @@ fn ultra_high_refresh_240hz_360hz_480hz_pacing_and_smooth_scroll_have_zero_ceili
         }
     }
     assert_eq!(stepped_hz, Some(240.0));
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -600,12 +598,10 @@ fn ultra_high_refresh_240hz_360hz_480hz_pacing_and_smooth_scroll_have_zero_ceili
     }
     assert!(distinct_substeps >= 16);
     assert!(prev_y > 60.0);
-    reset_reactive_runtime();
 }
 
 #[test]
 fn focus_loss_cancels_active_pointers_and_modifier_copy_works() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(480, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -677,7 +673,6 @@ fn focus_loss_cancels_active_pointers_and_modifier_copy_works() {
         KeyEvent::new(KeyCode::Character('c'), ctrl_mods, false),
     ));
     assert_eq!(app.read_clipboard().as_deref(), Some("Copyable Euv Text"));
-    reset_reactive_runtime();
 }
 
 #[test]

@@ -93,7 +93,7 @@ impl EuvStack {
     /// - `NodeId` - Mounted stack root node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let opt_style: Option<Style> = self.get_parts().root_override(self.get_style());
         let align_val: AlignItems = self.get_align();
         let justify_val: JustifyContent = self.get_justify();
         let wrap_val: FlexWrap = self.get_wrap();
@@ -343,7 +343,10 @@ impl EuvResponsiveGrid {
     pub fn render(&self) -> NodeId {
         let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let row_ov: Option<Style> = parts.get(EuvUiPart::Row);
+        let cell_ov: Option<Style> = parts.get(EuvUiPart::Cell);
         let bp_sig: Signal<Breakpoint> = use_breakpoint();
         let Self {
             cols_compact,
@@ -366,7 +369,8 @@ impl EuvResponsiveGrid {
             Flex::Basis(Length::Number(0.0))
             Width::Min(Length::Number(0.0))
             Flex::AlignItems(AlignItems::Stretch)
-        };
+        }
+        .with_overrides(cell_ov);
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 for &child_id in children.iter() {
@@ -415,7 +419,8 @@ impl EuvResponsiveGrid {
                 Width::Size(Length::Percent(100.0))
                 Space::Gap(Length::Number(gap_val))
                 Layout::Display(if visible_row { Display::Flex } else { Display::None })
-            };
+            }
+            .with_overrides(row_ov);
             let row_id: NodeId = view! {
                 row {
                     style: row_style
@@ -612,7 +617,9 @@ impl EuvMasonry {
     pub fn render(&self) -> NodeId {
         let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let col_ov: Option<Style> = parts.get(EuvUiPart::Column);
         let bp_sig: Signal<Breakpoint> = use_breakpoint();
         let Self {
             cols_compact,
@@ -654,7 +661,8 @@ impl EuvMasonry {
                 Width::Min(Length::Number(0.0))
                 Space::Gap(Length::Number(gap_val))
                 Layout::Display(if visible_lane { Display::Flex } else { Display::None })
-            };
+            }
+            .with_overrides(col_ov);
             let lane_id: NodeId = view! {
                 column {
                     style: lane_style
@@ -857,7 +865,14 @@ impl EuvSplitPane {
     pub fn render(&self) -> NodeId {
         let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let panel_ov: Option<Style> = parts.get(EuvUiPart::Panel);
+        let handle_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Separator),
+            parts.get(EuvUiPart::Handle),
+        );
+        let indicator_ov: Option<Style> = parts.get(EuvUiPart::Indicator);
         let ratio_sig: Signal<f32> = self.get_ratio();
         let Self {
             min_ratio,
@@ -923,7 +938,7 @@ impl EuvSplitPane {
                     .set_width(Length::Percent(100.0))
                     .set_height(Length::Percent(pct));
             }
-            st
+            st.with_overrides(panel_ov)
         };
         let second_pane_style: Style = style! {
             Flex::Direction(FlexDirection::Column)
@@ -934,7 +949,8 @@ impl EuvSplitPane {
             Width::Min(Length::Number(0.0))
             Height::Min(Length::Number(0.0))
             Layout::Overflow(Overflow::Hidden)
-        };
+        }
+        .with_overrides(panel_ov);
         let gutter_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let (gutter_bg, _): (Color, Color) =
@@ -960,7 +976,7 @@ impl EuvSplitPane {
                     .set_height(Length::Number(SPLIT_PANE_GUTTER_SIZE));
                 let _: &mut PaintStyle = st.get_mut_paint().set_cursor(CursorIcon::NsResize);
             }
-            st
+            st.with_overrides(handle_ov)
         };
         let grip_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
@@ -977,6 +993,7 @@ impl EuvSplitPane {
                 Paint::Radius(Length::Number(RADIUS_PILL))
                 Paint::Background(grip_col)
             }
+            .with_overrides(indicator_ov)
         };
         let mut first_pane: NodeId = NodeId::default();
         let mut gutter_node: NodeId = NodeId::default();

@@ -118,12 +118,13 @@ pub(crate) fn try_plan_in_place_tail_update(
                 last_text_node,
                 prefix_inlines,
                 last_kind,
-                prev_pieces,
+                prev_span_text,
+                prev_last_piece,
             },
             StreamingMdBlockKind::Paragraph(inlines),
         ) => {
             let expected_len: usize = prefix_inlines.len() + 1;
-            if inlines.len() != expected_len || prev_pieces.is_empty() {
+            if inlines.len() != expected_len || prev_last_piece.is_empty() {
                 return None;
             }
             if inlines[..prefix_inlines.len()] != prefix_inlines[..] {
@@ -134,31 +135,44 @@ pub(crate) fn try_plan_in_place_tail_update(
             if next_kind != *last_kind || next_span_text.is_empty() {
                 return None;
             }
-            let next_pieces: Vec<String> = split_inline_wrap_pieces(next_span_text);
-            if next_pieces.len() < prev_pieces.len() {
+            let prefix_keep_len: usize = prev_span_text.len().saturating_sub(prev_last_piece.len());
+            if next_span_text.len() < prefix_keep_len
+                || !next_span_text
+                    .as_bytes()
+                    .starts_with(&prev_span_text.as_bytes()[..prefix_keep_len])
+            {
                 return None;
             }
-            let prev_last_idx: usize = prev_pieces.len() - 1;
-            if next_pieces[..prev_last_idx] != prev_pieces[..prev_last_idx] {
+            let tail_src: &str = &next_span_text[prefix_keep_len..];
+            if tail_src.is_empty() {
                 return None;
             }
-            let updated_last_piece: Option<String> =
-                if next_pieces[prev_last_idx] != prev_pieces[prev_last_idx] {
-                    Some(next_pieces[prev_last_idx].clone())
-                } else {
-                    None
-                };
-            let appended_pieces: Vec<String> = if next_pieces.len() > prev_pieces.len() {
-                next_pieces[prev_pieces.len()..].to_vec()
+            let tail_pieces: Vec<String> = split_inline_wrap_pieces(tail_src);
+            if tail_pieces.is_empty() {
+                return None;
+            }
+            let updated_last_piece: Option<String> = if tail_pieces[0] != *prev_last_piece {
+                Some(tail_pieces[0].clone())
+            } else {
+                None
+            };
+            let appended_pieces: Vec<String> = if tail_pieces.len() > 1 {
+                tail_pieces[1..].to_vec()
             } else {
                 Vec::new()
             };
+            let next_last_piece: String = tail_pieces
+                .last()
+                .cloned()
+                .unwrap_or_else(|| prev_last_piece.clone());
             Some(TailUpdatePlan::PatchFormattedParagraph {
                 row_node: *row_node,
                 last_text_node: *last_text_node,
                 updated_last_piece,
                 appended_pieces,
-                next_pieces,
+                prefix_keep_len,
+                tail_source: tail_src.to_string(),
+                next_last_piece,
             })
         }
         (

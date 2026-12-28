@@ -266,8 +266,8 @@ impl App {
         }
         let context: Context = Context::new(scene.clone(), kind);
         let dynamic_hub: DynamicUpdateHub = context.get_dynamic_hub().clone();
-        let _: bool = context.get_breakpoint().set(window_state.breakpoint());
-        let _: bool = context.get_viewport_size().set(window_state.logical_size());
+        let _: bool = context.set_breakpoint(window_state.breakpoint());
+        let _: bool = context.set_viewport_size(window_state.logical_size());
         let initial_system_dark: bool = platform.system_prefers_dark();
         let initial_system_theme: ThemeMode = if initial_system_dark {
             ThemeMode::Dark
@@ -280,8 +280,8 @@ impl App {
         let initial_clear_color: Color = config.get_clear_color();
         platform.set_window_background_color(window_state.get_id(), initial_clear_color);
         window_state.set_system_theme(initial_system_theme);
-        let _: bool = context.get_theme_mode().set(initial_system_theme);
-        let _: bool = context.get_system_prefers_dark().set(initial_system_dark);
+        let _: bool = context.set_theme_mode(initial_system_theme);
+        let _: bool = context.set_system_prefers_dark(initial_system_dark);
         context.set_storage(platform.persistent_storage());
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         if config.get_retain_data_on_uninstall() {
@@ -294,21 +294,21 @@ impl App {
                 let _: bool = ios_rehydrate_user_defaults_from_keychain();
             }
         }
-        let _: bool = context.get_safe_area().set(window_state.get_safe_area());
-        let _: bool = context.get_orientation().set(ScreenOrientation::from_size(
+        let _: bool = context.set_safe_area(window_state.get_safe_area());
+        let _: bool = context.set_orientation(ScreenOrientation::from_size(
             window_state.get_logical_width(),
             window_state.get_logical_height(),
         ));
-        let _: bool = context.get_app_state().set(AppState::Active);
+        let _: bool = context.set_app_state(AppState::Active);
         let init_fs: bool = window_state.get_fullscreen() != FullscreenMode::Windowed;
-        let _: bool = context.get_window_focused().set(window_state.get_focused());
-        let _: bool = context.get_immersive_fullscreen().set(init_fs);
-        let _: bool = context.get_display_refresh_rate().set(native_hz);
+        let _: bool = context.set_window_focused(window_state.get_focused());
+        context.set_immersive_fullscreen(init_fs);
+        let _: bool = context.set_display_refresh_rate(native_hz);
         let initial_render_cfg: RenderConfig = config.get_window().get_render();
         let initial_present_mode: PresentMode = initial_render_cfg.get_present_mode();
         let initial_fps_limit: Option<u32> = initial_render_cfg.max_fps_limit();
         platform.set_present_mode(initial_present_mode);
-        let _: bool = context.get_fps_limit().set(initial_fps_limit);
+        let _: bool = context.set_fps_limit(initial_fps_limit);
         let initial_live_fps: f32 = match initial_fps_limit {
             Some(cap) if initial_present_mode == PresentMode::VSync => {
                 (cap.max(1) as f32).min(native_hz)
@@ -316,7 +316,7 @@ impl App {
             Some(cap) => cap.max(1) as f32,
             None => native_hz,
         };
-        let _: bool = context.get_live_fps().set(initial_live_fps);
+        let _: bool = context.set_live_fps(initial_live_fps);
         let mut renderer: Renderer = Renderer::new(
             kind,
             caps,
@@ -345,7 +345,6 @@ impl App {
             input_state: InputState::new(),
             frame_clock: FrameClock::default(),
             services: PlatformServiceHub::new(kind),
-            deep_link: Signal::new(None),
             dynamic_hub,
             last_rendered_revision: 0,
             last_cursor: CursorIcon::Default,
@@ -425,10 +424,11 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             last_active_present_at: None,
             partial_layout_damage: true,
-            mount_scope: None,
+            mount_owner_tag: None,
+            mount_cleanup: None,
             background_frozen: false,
             resume_zero_dt_pending: false,
-            background_frozen_scopes: Vec::new(),
+            background_frozen_tags: Vec::new(),
             gesture_arena: GestureArena::default(),
             last_immersive_fullscreen: init_fs,
             last_pointer_device: PointerDevice::Mouse,
@@ -1102,16 +1102,13 @@ impl App {
         let clamped: f32 = (hz.max(MIN_REFRESH_RATE_HZ) * 10.0).round() * 0.1;
         self.set_display_refresh_rate_hz(clamped);
         self.get_mut_renderer().set_display_refresh_rate_hz(clamped);
-        let _: bool = self
-            .get_context()
-            .get_display_refresh_rate()
-            .set_if_changed(clamped);
+        let _: bool = self.get_context().set_display_refresh_rate(clamped);
         if self.get_fps_accum_frames() == 0 && self.get_last_rendered_revision() == 0 {
             let idle_fps: f32 = match self.fps_limit() {
                 Some(cap) => (cap as f32).min(clamped),
                 None => clamped,
             };
-            let _: bool = self.get_context().get_live_fps().set_if_changed(idle_fps);
+            let _: bool = self.get_context().set_live_fps(idle_fps);
         }
     }
 
@@ -1133,7 +1130,7 @@ impl App {
                 Some(cap) => (cap as f32).min(rounded),
                 None => rounded,
             };
-            let _: bool = self.get_context().get_live_fps().set_if_changed(effective);
+            let _: bool = self.get_context().set_live_fps(effective);
         }
     }
 
@@ -1215,7 +1212,7 @@ impl App {
         self.get_system_event_normalizer().state()
     }
 
-    /// Returns the reactive `Signal<AppState>` tracking canonical application lifecycle transitions.
+    /// Returns the most recently received custom-scheme or universal deep link event.
     ///
     /// # Arguments
     ///
@@ -1223,10 +1220,24 @@ impl App {
     ///
     /// # Returns
     ///
-    /// - `Signal<AppState>` - Reactive application state signal.
+    /// - `Option<DeepLinkEvent>` - Cloned latest deep link event if present.
     #[must_use]
-    pub fn app_state_signal(&self) -> Signal<AppState> {
-        self.get_context().app_state_signal()
+    pub fn deep_link(&self) -> Option<DeepLinkEvent> {
+        self.get_context().deep_link()
+    }
+
+    /// Updates the most recently received deep link event on this application's `Context`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    /// - `Option<DeepLinkEvent>` - Deep link event payload or `None` to clear.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the stored deep link changed.
+    pub fn set_deep_link(&self, value: Option<DeepLinkEvent>) -> bool {
+        self.get_context().set_deep_link(value)
     }
 
     /// Connects the application's `DynamicUpdateHub` to a live hot-update server so `App::step_frame()` automatically applies verified OTA releases at safe frame boundaries.
@@ -1290,34 +1301,6 @@ impl App {
         }
     }
 
-    /// Returns the reactive `Signal<SafeAreaInsets>` tracking OS status-bar, notch, and Atomic/Dynamic Island insets.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Application reference.
-    ///
-    /// # Returns
-    ///
-    /// - `Signal<SafeAreaInsets>` - Reactive safe-area signal.
-    #[must_use]
-    pub fn safe_area_signal(&self) -> Signal<SafeAreaInsets> {
-        self.get_context().safe_area_signal()
-    }
-
-    /// Returns the reactive `Signal<bool>` tracking immersive fullscreen mode across UI chrome and OS bars.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Application reference.
-    ///
-    /// # Returns
-    ///
-    /// - `Signal<bool>` - Reactive immersive fullscreen state signal.
-    #[must_use]
-    pub fn immersive_fullscreen_signal(&self) -> Signal<bool> {
-        self.get_context().immersive_fullscreen_signal()
-    }
-
     /// Returns whether immersive fullscreen mode is currently enabled.
     ///
     /// # Arguments
@@ -1329,12 +1312,10 @@ impl App {
     /// - `bool` - `true` while immersive fullscreen is active.
     #[must_use]
     pub fn is_immersive_fullscreen(&self) -> bool {
-        self.get_context()
-            .get_immersive_fullscreen()
-            .get_untracked()
+        self.get_context().is_immersive_fullscreen()
     }
 
-    /// Toggles immersive fullscreen mode, updating reactive UI chrome state and enqueuing platform fullscreen commands.
+    /// Toggles immersive fullscreen mode, updating UI chrome state and enqueuing platform fullscreen commands.
     ///
     /// # Arguments
     ///
@@ -1359,16 +1340,13 @@ impl App {
         self.get_gesture_arena().get_active()
     }
 
-    /// Synchronizes `Context::immersive_fullscreen` transitions into platform `WindowCommand`s and native fullscreen hooks.
+    /// Synchronizes `Context::is_immersive_fullscreen` transitions into platform `WindowCommand`s and native fullscreen hooks.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable application.
     fn sync_immersive_fullscreen(&mut self) {
-        let want_fs: bool = self
-            .get_context()
-            .get_immersive_fullscreen()
-            .get_untracked();
+        let want_fs: bool = self.get_context().is_immersive_fullscreen();
         if want_fs == self.get_last_immersive_fullscreen() {
             return;
         }
@@ -2159,9 +2137,9 @@ impl App {
         self.set_fps_accum_secs(0.0);
         self.set_fps_accum_frames(0);
         self.set_active_present_fps(0.0);
-        let idle_changed: bool = self.get_context().get_is_idle().set_if_changed(true);
-        let present_fps_changed: bool = self.get_context().get_present_fps().set_if_changed(0.0);
-        let live_fps_changed: bool = self.get_context().get_live_fps().set_if_changed(0.0);
+        let idle_changed: bool = self.get_context().set_is_idle(true);
+        let present_fps_changed: bool = self.get_context().set_present_fps(0.0);
+        let live_fps_changed: bool = self.get_context().set_live_fps(0.0);
         self.flush_reactive_and_scene_updates();
         let fps_changed: bool = present_fps_changed || live_fps_changed;
         let state_changed: bool = idle_changed || fps_changed;
@@ -2187,6 +2165,17 @@ impl App {
     pub fn is_platform_frame_pump_paused(&self) -> bool {
         let Self { platform, .. } = self;
         platform.is_frame_pump_paused()
+    }
+
+    /// Sets whether the underlying platform frame pump (such as macOS `CVDisplayLink` or Web `requestAnimationFrame`) is paused.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `bool` - `true` to pause frame pump ticks during idle sleep; `false` to resume.
+    pub fn set_frame_pump_paused(&mut self, paused: bool) {
+        let Self { platform, .. } = self;
+        platform.set_frame_pump_paused(paused);
     }
 
     /// Freezes active reactive scopes, suspends timers/animations/rendering, and pauses the platform frame pump.
@@ -2215,46 +2204,35 @@ impl App {
         self.set_fps_budget_accum(0.0);
         self.get_mut_frame_clock().set_delta_secs(0.0);
         self.get_mut_frame_clock().set_accumulator(0.0);
-        let mount_scope_id: Option<ScopeId> = {
-            let Self { mount_scope, .. } = self;
-            mount_scope.as_ref().map(Scope::id)
+        let mount_tag: Option<u64> = {
+            let Self {
+                mount_owner_tag, ..
+            } = self;
+            *mount_owner_tag
         };
-        let scene_scopes: Vec<ScopeId> = self.get_scene().with_read(
-            |tree: &SceneTree| tree.collect_subtree_scope_ids(tree.get_root()),
+        let mut candidate_tags: Vec<u64> = self.get_scene().with_read(
+            |tree: &SceneTree| tree.collect_subtree_owner_tags(tree.get_root()),
             Vec::new(),
         );
-        let frozen_ids: Vec<ScopeId> = with_runtime(
-            |runtime_ref: &mut ReactiveRuntime| {
-                let mut ids: Vec<ScopeId> = Vec::new();
-                if let Some(ms_id) = mount_scope_id
-                    && !runtime_ref.is_scope_effectively_frozen(ms_id)
-                {
-                    let _: bool = runtime_ref.set_scope_frozen(ms_id, true);
-                    ids.push(ms_id);
-                }
-                for sid in scene_scopes.into_iter() {
-                    if !runtime_ref.is_scope_effectively_frozen(sid) {
-                        let _: bool = runtime_ref.set_scope_frozen(sid, true);
-                        ids.push(sid);
-                    }
-                }
-                ids
-            },
-            Vec::new(),
-        );
-        for sid in frozen_ids.into_iter() {
-            if !self.get_background_frozen_scopes().contains(&sid) {
-                self.get_mut_background_frozen_scopes().push(sid);
+        if let Some(root_tag) = mount_tag
+            && !candidate_tags.contains(&root_tag)
+        {
+            candidate_tags.insert(0, root_tag);
+        }
+        let frozen_tags: Vec<u64> = core_freeze_owner_tags(&candidate_tags);
+        for tag in frozen_tags.into_iter() {
+            if !self.get_background_frozen_tags().contains(&tag) {
+                self.get_mut_background_frozen_tags().push(tag);
             }
         }
-        let _: bool = self.get_context().get_is_idle().set_if_changed(true);
-        let _: bool = self.get_context().get_present_fps().set_if_changed(0.0);
-        let _: bool = self.get_context().get_live_fps().set_if_changed(0.0);
+        let _: bool = self.get_context().set_is_idle(true);
+        let _: bool = self.get_context().set_present_fps(0.0);
+        let _: bool = self.get_context().set_live_fps(0.0);
         let Self { platform, .. } = self;
         platform.set_frame_pump_paused(true);
     }
 
-    /// Exits background-frozen state, clamps resume `dt` to `0.0`, resumes scopes frozen by background entry, and schedules a clean restore redraw.
+    /// Exits background-frozen state, clamps resume `dt` to `0.0`, resumes owner scopes frozen by background entry, and schedules a clean restore redraw.
     ///
     /// # Arguments
     ///
@@ -2271,30 +2249,20 @@ impl App {
         self.set_fps_accum_secs(0.0);
         self.set_fps_accum_frames(0);
         self.set_fps_budget_accum(0.0);
-        let mount_scope_id: Option<ScopeId> = {
-            let Self { mount_scope, .. } = self;
-            mount_scope.as_ref().map(Scope::id)
+        let mount_tag: Option<u64> = {
+            let Self {
+                mount_owner_tag, ..
+            } = self;
+            *mount_owner_tag
         };
-        let scopes_to_resume: Vec<ScopeId> = take(self.get_mut_background_frozen_scopes());
-        let should_flush: bool = with_runtime(
-            |runtime_ref: &mut ReactiveRuntime| {
-                let mut any_dirty: bool = false;
-                if let Some(ms_id) = mount_scope_id
-                    && runtime_ref.set_scope_frozen(ms_id, false)
-                {
-                    any_dirty = true;
-                }
-                for sid in scopes_to_resume.into_iter() {
-                    if runtime_ref.set_scope_frozen(sid, false) {
-                        any_dirty = true;
-                    }
-                }
-                any_dirty
-            },
-            false,
-        );
-        if should_flush {
-            flush_effects();
+        let mut tags_to_resume: Vec<u64> = take(self.get_mut_background_frozen_tags());
+        if let Some(root_tag) = mount_tag
+            && !tags_to_resume.contains(&root_tag)
+        {
+            tags_to_resume.insert(0, root_tag);
+        }
+        if core_resume_owner_tags(&tags_to_resume) {
+            core_flush_updates();
         }
         {
             let Self { platform, .. } = self;
@@ -2321,9 +2289,9 @@ impl App {
         skipped.set_draw_commands(0);
         self.set_is_idle_frame(true);
         self.set_active_present_fps(0.0);
-        let _: bool = self.get_context().get_is_idle().set_if_changed(true);
-        let _: bool = self.get_context().get_present_fps().set_if_changed(0.0);
-        let _: bool = self.get_context().get_live_fps().set_if_changed(0.0);
+        let _: bool = self.get_context().set_is_idle(true);
+        let _: bool = self.get_context().set_present_fps(0.0);
+        let _: bool = self.get_context().set_live_fps(0.0);
         let target_hz: f32 = self.target_hz();
         let native_mode_hz: f32 = self.get_display_refresh_rate_hz().max(MIN_REFRESH_RATE_HZ);
         let layout_telemetry: LayoutTelemetry = self.get_layout_engine().layout_telemetry();
@@ -2422,10 +2390,7 @@ impl App {
             if !self.get_running() {
                 self.set_running(true);
             }
-            let _: bool = self
-                .get_context()
-                .get_exit_requested()
-                .set_if_changed(false);
+            let _: bool = self.get_context().set_exit_requested(false);
             self.get_mut_command_queue()
                 .get_mut_commands()
                 .retain(|cmd: &WindowCommand| !matches!(cmd, WindowCommand::Close(_)));
@@ -2451,10 +2416,7 @@ impl App {
             ([None, None, None, None], 0)
         };
         let next_state: AppState = self.get_system_event_normalizer().state();
-        let _: bool = self
-            .get_context()
-            .get_app_state()
-            .set_if_changed(next_state);
+        let _: bool = self.get_context().set_app_state(next_state);
         for slot in primary_slots.iter_mut().take(primary_count) {
             if let Some(ui_event) = slot.take() {
                 self.dispatch_single_canonical_system_event(ui_event);
@@ -2487,10 +2449,7 @@ impl App {
         match &ui_event {
             SystemEvent::FocusChanged(focused) => {
                 self.get_mut_window_state().set_focused(*focused);
-                let _: bool = self
-                    .get_context()
-                    .get_window_focused()
-                    .set_if_changed(*focused);
+                let _: bool = self.get_context().set_window_focused(*focused);
                 if !*focused {
                     self.cancel_all_active_pointers();
                 }
@@ -2525,19 +2484,10 @@ impl App {
                 let logical_size: Size = Size::new(*width, *height);
                 let next_orientation: ScreenOrientation =
                     ScreenOrientation::from_size(*width, *height);
-                batch(|| {
-                    let _: bool = self
-                        .get_context()
-                        .get_breakpoint()
-                        .set_if_changed(breakpoint_tier);
-                    let _: bool = self
-                        .get_context()
-                        .get_viewport_size()
-                        .set_if_changed(logical_size);
-                    let _: bool = self
-                        .get_context()
-                        .get_orientation()
-                        .set_if_changed(next_orientation);
+                core_batch_updates(|| {
+                    let _: bool = self.get_context().set_breakpoint(breakpoint_tier);
+                    let _: bool = self.get_context().set_viewport_size(logical_size);
+                    let _: bool = self.get_context().set_orientation(next_orientation);
                 });
                 let differs_from_rendered: bool = self.get_last_rendered_scale() > 0.0
                     && (self.get_last_rendered_scale().to_bits() != safe_scale.to_bits()
@@ -2570,8 +2520,7 @@ impl App {
             SystemEvent::SafeAreaChanged(raw_insets) => {
                 let insets: SafeAreaInsets = Self::sanitize_safe_area(*raw_insets);
                 let previous_insets: SafeAreaInsets = self.get_window_state().get_safe_area();
-                let signal_changed: bool =
-                    self.get_context().get_safe_area().set_if_changed(insets);
+                let signal_changed: bool = self.get_context().set_safe_area(insets);
                 if insets != previous_insets || signal_changed {
                     self.get_mut_window_state().set_safe_area(insets);
                     let scene: SceneHandle = self.get_scene().clone();
@@ -2588,17 +2537,14 @@ impl App {
                 }
             }
             SystemEvent::OrientationChanged(orient) => {
-                let _: bool = self.get_context().get_orientation().set_if_changed(*orient);
+                let _: bool = self.get_context().set_orientation(*orient);
             }
             SystemEvent::ThemeChanged(mode) => {
                 let previous_theme: ThemeMode = self.get_window_state().get_system_theme();
                 let next_dark: bool = *mode == ThemeMode::Dark;
-                let theme_signal_changed: bool =
-                    self.get_context().get_theme_mode().set_if_changed(*mode);
-                let dark_signal_changed: bool = self
-                    .get_context()
-                    .get_system_prefers_dark()
-                    .set_if_changed(next_dark);
+                let theme_signal_changed: bool = self.get_context().set_theme_mode(*mode);
+                let dark_signal_changed: bool =
+                    self.get_context().set_system_prefers_dark(next_dark);
                 let signal_changed: bool = theme_signal_changed || dark_signal_changed;
                 if *mode != previous_theme || signal_changed {
                     self.get_mut_window_state().set_system_theme(*mode);
@@ -2620,10 +2566,7 @@ impl App {
                 }
             }
             SystemEvent::LocaleChanged(locale) => {
-                let _: bool = self
-                    .get_context()
-                    .get_locale()
-                    .set_if_changed(locale.clone());
+                let _: bool = self.get_context().set_locale(locale.clone());
                 let next_ctx: PrewarmContextKey = self
                     .get_route_prewarmer()
                     .get_active_context()
@@ -2637,15 +2580,9 @@ impl App {
                     0.0
                 };
                 let effective_visible: bool = *visible && safe_height > 0.0;
-                batch(|| {
-                    let _: bool = self
-                        .get_context()
-                        .get_keyboard_visible()
-                        .set_if_changed(effective_visible);
-                    let _: bool = self
-                        .get_context()
-                        .get_keyboard_height()
-                        .set_if_changed(safe_height);
+                core_batch_updates(|| {
+                    let _: bool = self.get_context().set_keyboard_visible(effective_visible);
+                    let _: bool = self.get_context().set_keyboard_height(safe_height);
                 });
                 if !effective_visible {
                     self.set_last_ime_active(false);
@@ -2666,35 +2603,18 @@ impl App {
                 }
             }
             SystemEvent::LowPowerModeChanged(enabled) => {
-                let _: bool = self
-                    .get_context()
-                    .get_low_power_mode()
-                    .set_if_changed(*enabled);
+                let _: bool = self.get_context().set_low_power_mode(*enabled);
             }
             SystemEvent::NetworkStatusChanged(status) => {
-                let _: bool = self
-                    .get_context()
-                    .get_network_status()
-                    .set_if_changed(*status);
+                let _: bool = self.get_context().set_network_status(*status);
             }
             SystemEvent::BackPressed => {
                 if self.is_guest_hot_swap_active() {
                     return;
                 }
-                let _: bool = {
-                    if let Some(mut updated_value) =
-                        (self.get_context().get_system_back()).try_get_untracked()
-                    {
-                        {
-                            let item_val: &mut u64 = &mut updated_value;
-                            *item_val = item_val.wrapping_add(1);
-                        }
-                        (self.get_context().get_system_back()).set(updated_value)
-                    } else {
-                        false
-                    }
-                };
-                if self.get_context().get_exit_requested().get_untracked() && self.get_running() {
+                let next_back: u64 = self.get_context().system_back().wrapping_add(1);
+                let _: bool = self.get_context().set_system_back(next_back);
+                if self.get_context().exit_requested() && self.get_running() {
                     let wid: WindowId = self.get_window_state().get_id();
                     self.queue_window_command(WindowCommand::Close(wid));
                     self.set_running(false);
@@ -2702,7 +2622,7 @@ impl App {
             }
             SystemEvent::DeepLink(uri) => {
                 if let Ok(parsed) = DeepLinkEvent::parse(uri.as_str()) {
-                    let _: bool = self.get_deep_link().set(Some(parsed));
+                    let _: bool = self.set_deep_link(Some(parsed));
                 }
             }
             SystemEvent::Inactive | SystemEvent::Disappear => {
@@ -2761,10 +2681,7 @@ impl App {
             SystemEvent::ClipboardChanged => {}
             SystemEvent::DeviceMotion(sample) => {
                 record_latest_device_motion(*sample);
-                let _: bool = self
-                    .get_context()
-                    .get_device_motion()
-                    .set_if_changed(*sample);
+                let _: bool = self.get_context().set_device_motion(*sample);
             }
             SystemEvent::A11yPreferencesChanged(prefs) => {
                 let clean: A11yPreferences = prefs.sanitized();
@@ -3287,8 +3204,8 @@ impl App {
         self.set_last_ime_active(true);
         self.set_last_ime_node(active_node);
         let mut resolved_rect: Rect = input_rect;
-        if self.get_context().get_keyboard_visible().get_untracked() {
-            let kb_h: f32 = self.get_context().get_keyboard_height().get_untracked();
+        if self.get_context().keyboard_visible() {
+            let kb_h: f32 = self.get_context().keyboard_height();
             let vp_h: f32 = self.get_window_state().get_logical_height();
             let safe_top: f32 = self.get_window_state().get_safe_area().get_top();
             let scene: SceneHandle = self.get_scene().clone();
@@ -3339,10 +3256,7 @@ impl App {
     /// - `Option<u32>` - Optional explicit positive FPS cap, or `None` for uncapped maximum FPS.
     pub fn set_fps_limit(&mut self, limit: Option<u32>) {
         let normalized: Option<u32> = limit.filter(|item_val: &u32| *item_val > 0);
-        let _: bool = self
-            .get_context()
-            .get_fps_limit()
-            .set_if_changed(normalized);
+        let _: bool = self.get_context().set_fps_limit(normalized);
         self.set_fps_budget_accum(0.0);
     }
 
@@ -3357,7 +3271,7 @@ impl App {
     /// - `Option<u32>` - Active frame rate cap, or `None` when uncapped.
     #[must_use]
     pub fn fps_limit(&self) -> Option<u32> {
-        self.get_context().get_fps_limit().get_untracked()
+        self.get_context().fps_limit()
     }
 
     /// Registers a `GameEngineHost` so all incoming OS/Web `WindowEvent`s are automatically forwarded to its `InputState`.
@@ -3434,23 +3348,34 @@ impl App {
         CallbackFn: FnOnce() -> CodeValue,
         CodeValue: Component,
     {
-        let prev_scope: Option<Scope> = {
-            let Self { mount_scope, .. } = self;
-            mount_scope.take()
+        let prev_cleanup: Option<Box<dyn FnOnce()>> = {
+            let Self {
+                mount_owner_tag,
+                mount_cleanup,
+                ..
+            } = self;
+            *mount_owner_tag = None;
+            mount_cleanup.take()
         };
-        if let Some(old) = prev_scope {
-            old.dispose();
+        if let Some(old) = prev_cleanup {
+            old();
         }
         let ctx: Context = self.get_context().clone();
-        let (new_scope, root_child): (Scope, NodeId) = Scope::run(|_reactive_scope: Scope| {
-            with_context(ctx, || {
-                let component: CodeValue = builder();
-                component.mount()
-            })
-        });
+        let (owner_tag, cleanup_opt, root_child): CoreScopedMountOutput<NodeId> =
+            core_run_in_mount_scope(|| {
+                with_context(ctx, || {
+                    let component: CodeValue = builder();
+                    component.mount()
+                })
+            });
         {
-            let Self { mount_scope, .. } = self;
-            *mount_scope = Some(new_scope);
+            let Self {
+                mount_owner_tag,
+                mount_cleanup,
+                ..
+            } = self;
+            *mount_owner_tag = owner_tag;
+            *mount_cleanup = cleanup_opt;
         }
         let scene: SceneHandle = self.get_scene().clone();
         let root: NodeId = scene.with_read(SceneTree::get_root, NodeId::default());
@@ -4235,19 +4160,10 @@ impl App {
         let breakpoint_tier: Breakpoint = self.get_window_state().breakpoint();
         let next_size: Size = self.get_window_state().logical_size();
         let next_orientation: ScreenOrientation = ScreenOrientation::from_size(lw, lh);
-        batch(|| {
-            let _: bool = self
-                .get_context()
-                .get_breakpoint()
-                .set_if_changed(breakpoint_tier);
-            let _: bool = self
-                .get_context()
-                .get_viewport_size()
-                .set_if_changed(next_size);
-            let _: bool = self
-                .get_context()
-                .get_orientation()
-                .set_if_changed(next_orientation);
+        core_batch_updates(|| {
+            let _: bool = self.get_context().set_breakpoint(breakpoint_tier);
+            let _: bool = self.get_context().set_viewport_size(next_size);
+            let _: bool = self.get_context().set_orientation(next_orientation);
         });
         self.flush_reactive_and_scene_updates();
         let scene: SceneHandle = self.get_scene().clone();
@@ -4402,13 +4318,13 @@ impl App {
                 WindowEvent::SafeAreaChanged(_, raw_insets) => {
                     let sanitized_insets: SafeAreaInsets = Self::sanitize_safe_area(*raw_insets);
                     sanitized_insets != self.get_window_state().get_safe_area()
-                        || sanitized_insets != self.get_context().get_safe_area().get_untracked()
+                        || sanitized_insets != self.get_context().safe_area()
                 }
                 WindowEvent::ThemeChanged(_, next_mode) => {
                     let next_dark: bool = *next_mode == ThemeMode::Dark;
                     *next_mode != self.get_window_state().get_system_theme()
-                        || *next_mode != self.get_context().get_theme_mode().get_untracked()
-                        || next_dark != self.get_context().get_system_prefers_dark().get_untracked()
+                        || *next_mode != self.get_context().theme_mode()
+                        || next_dark != self.get_context().system_prefers_dark()
                 }
                 WindowEvent::PointerDown(..)
                 | WindowEvent::PointerUp(..)
@@ -4435,15 +4351,13 @@ impl App {
                         let sanitized_insets: SafeAreaInsets =
                             Self::sanitize_safe_area(*raw_insets);
                         sanitized_insets != self.get_window_state().get_safe_area()
-                            || sanitized_insets
-                                != self.get_context().get_safe_area().get_untracked()
+                            || sanitized_insets != self.get_context().safe_area()
                     }
                     SystemEvent::ThemeChanged(next_mode) => {
                         let next_dark: bool = *next_mode == ThemeMode::Dark;
                         *next_mode != self.get_window_state().get_system_theme()
-                            || *next_mode != self.get_context().get_theme_mode().get_untracked()
-                            || next_dark
-                                != self.get_context().get_system_prefers_dark().get_untracked()
+                            || *next_mode != self.get_context().theme_mode()
+                            || next_dark != self.get_context().system_prefers_dark()
                     }
                     SystemEvent::KeyboardVisibilityChanged { visible, height } => {
                         let safe_height: f32 = if *visible && height.is_finite() && *height > 0.0 {
@@ -4452,16 +4366,11 @@ impl App {
                             0.0
                         };
                         let effective_visible: bool = *visible && safe_height > 0.0;
-                        effective_visible
-                            != self.get_context().get_keyboard_visible().get_untracked()
-                            || (safe_height
-                                - self.get_context().get_keyboard_height().get_untracked())
-                            .abs()
-                                > 0.25
+                        effective_visible != self.get_context().keyboard_visible()
+                            || (safe_height - self.get_context().keyboard_height()).abs() > 0.25
                     }
                     SystemEvent::LocaleChanged(next_locale) => {
-                        next_locale.as_str()
-                            != self.get_context().get_locale().get_untracked().as_str()
+                        next_locale.as_str() != self.get_context().locale().as_str()
                     }
                     _ => true,
                 },
@@ -4537,19 +4446,10 @@ impl App {
                         let next_size: Size = self.get_window_state().logical_size();
                         let next_orientation: ScreenOrientation =
                             ScreenOrientation::from_size(next_logical_width, next_logical_height);
-                        batch(|| {
-                            let _: bool = self
-                                .get_context()
-                                .get_breakpoint()
-                                .set_if_changed(breakpoint_tier);
-                            let _: bool = self
-                                .get_context()
-                                .get_viewport_size()
-                                .set_if_changed(next_size);
-                            let _: bool = self
-                                .get_context()
-                                .get_orientation()
-                                .set_if_changed(next_orientation);
+                        core_batch_updates(|| {
+                            let _: bool = self.get_context().set_breakpoint(breakpoint_tier);
+                            let _: bool = self.get_context().set_viewport_size(next_size);
+                            let _: bool = self.get_context().set_orientation(next_orientation);
                         });
                         self.flush_reactive_and_scene_updates();
                         let scene: SceneHandle = self.get_scene().clone();
@@ -4655,8 +4555,7 @@ impl App {
             WindowEvent::SafeAreaChanged(_, insets) => {
                 let sanitized_insets: SafeAreaInsets = Self::sanitize_safe_area(insets);
                 let current_insets: SafeAreaInsets = self.get_window_state().get_safe_area();
-                let signal_insets: SafeAreaInsets =
-                    self.get_context().get_safe_area().get_untracked();
+                let signal_insets: SafeAreaInsets = self.get_context().safe_area();
                 if sanitized_insets != current_insets || sanitized_insets != signal_insets {
                     self.dispatch_system_event(SystemEvent::SafeAreaChanged(sanitized_insets));
                     self.flush_reactive_and_scene_updates();
@@ -4773,7 +4672,7 @@ impl App {
             }
             WindowEvent::DeepLink(link) => {
                 let uri: String = link.get_raw_url().clone();
-                let _: bool = self.get_deep_link().set(Some(link));
+                let _: bool = self.get_context().set_deep_link(Some(link));
                 self.dispatch_system_event(SystemEvent::DeepLink(uri));
             }
             WindowEvent::System(sys_event) => {
@@ -4797,17 +4696,17 @@ impl App {
         }
     }
 
-    /// Flushes pending reactive effects and any re-entrant deferred scene writes atomically.
+    /// Flushes pending runtime effects and any re-entrant deferred scene writes atomically.
     fn flush_reactive_and_scene_updates(&self) {
         let scene: &SceneHandle = self.get_scene();
-        if !has_pending_effects_fast()
+        if !core_has_pending_updates()
             && !scene.has_deferred_writes()
             && !scene.has_pending_interaction_events()
         {
             return;
         }
         for _ in 0..MAX_FLUSH_ITERATIONS {
-            flush_effects();
+            core_flush_updates();
             let drained: usize = scene.flush_deferred_writes();
             let pending_events: Vec<(EventHandler, Event)> =
                 scene.take_pending_interaction_events();
@@ -4817,7 +4716,7 @@ impl App {
             }
             if drained == 0
                 && !had_events
-                && !has_pending_effects_fast()
+                && !core_has_pending_updates()
                 && !scene.has_deferred_writes()
                 && !scene.has_pending_interaction_events()
             {
@@ -5350,7 +5249,7 @@ impl App {
         self.get_context()
             .advance_clock_ms(((step_dt.max(0.0)) * 1000.0).round() as u64);
         let _: usize = self.get_context().drain_due_timeouts();
-        if self.get_context().get_exit_requested().get_untracked() && self.get_running() {
+        if self.get_context().exit_requested() && self.get_running() {
             let wid: WindowId = self.get_window_state().get_id();
             self.queue_window_command(WindowCommand::Close(wid));
             self.set_running(false);
@@ -5966,16 +5865,16 @@ impl App {
                 (self.get_idle_secs_since_present() + anim_dt).max(wall_elapsed_secs);
             self.set_idle_secs_since_present(idle_secs);
             self.set_is_idle_frame(true);
-            let idle_changed: bool = self.get_context().get_is_idle().set_if_changed(true);
+            let idle_changed: bool = self.get_context().set_is_idle(true);
             let mut fps_changed: bool = false;
             if idle_secs >= IDLE_SETTLE_SECS || self.get_fps_accum_frames() == 0 {
                 self.set_fps_accum_secs(0.0);
                 self.set_fps_accum_frames(0);
                 self.set_active_present_fps(0.0);
-                fps_changed = self.get_context().get_present_fps().set_if_changed(0.0);
-                fps_changed |= self.get_context().get_live_fps().set_if_changed(0.0);
+                fps_changed = self.get_context().set_present_fps(0.0);
+                fps_changed |= self.get_context().set_live_fps(0.0);
             } else if idle_changed {
-                fps_changed |= self.get_context().get_live_fps().set_if_changed(0.0);
+                fps_changed |= self.get_context().set_live_fps(0.0);
             }
             if idle_changed || fps_changed {
                 self.flush_reactive_and_scene_updates();
@@ -6158,7 +6057,7 @@ impl App {
         if has_pending_paint_faults() {
             let paint_faults: usize = drain_pending_paint_faults();
             if paint_faults > 0 {
-                flush_effects();
+                core_flush_updates();
                 let _: usize = self.get_scene().flush_deferred_writes();
                 damage = DamageRegion::full();
                 full_reason = FullRedrawReason::Forced;
@@ -6396,23 +6295,23 @@ impl App {
         if was_idle_badge_paint {
             self.set_is_idle_frame(true);
             self.set_active_present_fps(0.0);
-            let _: bool = self.get_context().get_is_idle().set_if_changed(true);
-            let _: bool = self.get_context().get_present_fps().set_if_changed(0.0);
-            let _: bool = self.get_context().get_live_fps().set_if_changed(0.0);
+            let _: bool = self.get_context().set_is_idle(true);
+            let _: bool = self.get_context().set_present_fps(0.0);
+            let _: bool = self.get_context().set_live_fps(0.0);
         } else {
             self.set_idle_secs_since_present(0.0);
             #[cfg(not(target_arch = "wasm32"))]
             self.set_last_active_present_at(Some(Instant::now()));
             self.set_is_idle_frame(false);
-            let _: bool = self.get_context().get_is_idle().set_if_changed(false);
+            let _: bool = self.get_context().set_is_idle(false);
             let next_fps_secs: f32 = self.get_fps_accum_secs() + raw_wall_dt;
             let next_fps_frames: u32 = self.get_fps_accum_frames().saturating_add(1);
             if next_fps_secs >= 0.35 {
                 let measured: f32 = ((next_fps_frames as f32) / next_fps_secs).max(0.1);
                 let rounded: f32 = (measured * 2.0).round() * 0.5;
                 self.set_active_present_fps(rounded);
-                let _: bool = self.get_context().get_present_fps().set_if_changed(rounded);
-                let _: bool = self.get_context().get_live_fps().set_if_changed(rounded);
+                let _: bool = self.get_context().set_present_fps(rounded);
+                let _: bool = self.get_context().set_live_fps(rounded);
                 self.set_fps_accum_secs(0.0);
                 self.set_fps_accum_frames(0);
             } else {
@@ -6425,14 +6324,8 @@ impl App {
                         target_hz
                     };
                     self.set_active_present_fps(instant_fps);
-                    let _: bool = self
-                        .get_context()
-                        .get_present_fps()
-                        .set_if_changed(instant_fps);
-                    let _: bool = self
-                        .get_context()
-                        .get_live_fps()
-                        .set_if_changed(instant_fps);
+                    let _: bool = self.get_context().set_present_fps(instant_fps);
+                    let _: bool = self.get_context().set_live_fps(instant_fps);
                 }
             }
         }
@@ -6599,6 +6492,47 @@ impl App {
     ///
     /// - `Result<FrameStats, PlatformError>` - Telemetry from the final rendered frame.
     pub fn run_frames(&mut self, max_frames: Option<u64>) -> Result<FrameStats, PlatformError> {
+        self.run_loop_internal(max_frames, true, |_: &mut Context, _: f32| true)
+    }
+
+    /// Runs the interactive frame loop while invoking `on_tick` before each rendered frame until the callback returns `false` or the window closes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    /// - `F` - Per-frame callback receiving `(&mut Context, f32)` frame delta seconds and returning `true` to continue or `false` to stop.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, PlatformError>` - Telemetry from the final rendered frame.
+    pub fn run_with_tick<F>(&mut self, on_tick: F) -> Result<FrameStats, PlatformError>
+    where
+        F: FnMut(&mut Context, f32) -> bool,
+    {
+        self.run_loop_internal(None, false, on_tick)
+    }
+
+    /// Runs the core frame loop with optional idle-parking and a per-frame imperative tick hook.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    /// - `Option<u64>` - Optional frame limit (`None` loops until `on_tick` returns `false` or window closure).
+    /// - `bool` - Whether foreground static scenes may park on kernel idle waits.
+    /// - `F` - Per-frame callback invoked immediately before `step_frame`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, PlatformError>` - Telemetry from the final rendered frame.
+    fn run_loop_internal<F>(
+        &mut self,
+        max_frames: Option<u64>,
+        allow_idle_park: bool,
+        mut on_tick: F,
+    ) -> Result<FrameStats, PlatformError>
+    where
+        F: FnMut(&mut Context, f32) -> bool,
+    {
         let mut idle_pump_paused: bool = false;
         let mut last_stats: FrameStats = FrameStats::default();
         let mut rendered: u64 = 0;
@@ -6629,7 +6563,8 @@ impl App {
                 continue;
             }
             #[cfg(not(target_arch = "wasm32"))]
-            if max_frames.is_none()
+            if allow_idle_park
+                && max_frames.is_none()
                 && rendered > 0
                 && self.platform_kind() != PlatformKind::Headless
                 && !self.has_pending_work()
@@ -6708,6 +6643,12 @@ impl App {
                     prev_instant = frame_start;
                     let _: u32 = self.get_mut_frame_clock().tick(real_dt);
                 }
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _: bool = allow_idle_park;
+            let tick_dt: f32 = self.get_frame_clock().get_delta_secs();
+            if !on_tick(self.get_mut_context(), tick_dt) {
+                break;
             }
             self.set_in_step_frame(true);
             let step_res: Result<FrameStats, PlatformError> = self.step_frame();
@@ -6801,10 +6742,7 @@ impl App {
         if had_pointers {
             self.publish_active_touches();
         }
-        let _: bool = self
-            .get_context()
-            .get_swipe_drag_offset()
-            .set_if_changed(0.0);
+        let _: bool = self.get_context().set_swipe_drag_offset(0.0);
         self.get_mut_gesture_arena().reset_all();
         self.set_gesture_origin(None);
         self.set_gesture_suppressed(false);
@@ -6864,10 +6802,7 @@ impl App {
         }
         self.publish_active_touches();
         if self.get_active_pointers().is_empty() {
-            let _: bool = self
-                .get_context()
-                .get_swipe_drag_offset()
-                .set_if_changed(0.0);
+            let _: bool = self.get_context().set_swipe_drag_offset(0.0);
             self.get_mut_gesture_arena().reset_sequence();
             self.set_gesture_origin(None);
             self.set_gesture_suppressed(false);
@@ -7077,10 +7012,7 @@ impl App {
             self.publish_active_touches();
         }
         if self.get_active_pointers().is_empty() {
-            let _: bool = self
-                .get_context()
-                .get_swipe_drag_offset()
-                .set_if_changed(0.0);
+            let _: bool = self.get_context().set_swipe_drag_offset(0.0);
             self.get_mut_gesture_arena().reset_sequence();
             self.set_gesture_origin(None);
             self.set_gesture_suppressed(false);
@@ -8266,7 +8198,7 @@ impl App {
             pointer_count,
             device,
         };
-        let _: bool = self.get_context().get_gesture().set(Some(ui_event));
+        let _: bool = self.get_context().set_gesture(Some(ui_event));
     }
 
     /// Advances double-tap aging, gesture arena timers, and stationary long-press detection on every frame tick.
@@ -8823,23 +8755,20 @@ impl App {
         }
     }
 
-    /// Publishes the live multi-touch contact map into `Context::get_active_touches()`.
+    /// Publishes the live multi-touch contact map into `Context::active_touches()`.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable app.
     fn publish_active_touches(&mut self) {
-        let active_sig: Signal<Vec<(u64, Point)>> = self.get_context().get_active_touches();
-        if !active_sig.has_subscribers() {
+        if self.get_active_pointers().is_empty() && !self.get_context().has_active_touches() {
             return;
         }
-        let mut pts: Vec<(u64, Point)> = self
-            .get_active_pointers()
-            .iter()
-            .map(|(id, point_coords): (&u64, &Point)| (*id, *point_coords))
-            .collect();
-        pts.sort_by_key(|item: &(u64, Point)| item.0);
-        let _: bool = active_sig.set(pts);
+        let _: bool = self.get_context().update_active_touches_from_iter(
+            self.get_active_pointers()
+                .iter()
+                .map(|(id, point_coords): (&u64, &Point)| (*id, *point_coords)),
+        );
     }
 
     /// Computes deterministic distance between the first two active touch pointers for pinch-to-zoom gestures.
@@ -8916,10 +8845,7 @@ impl App {
                 self.get_mut_gesture_arena().remove_pointer(pid);
                 self.publish_active_touches();
                 if self.get_active_pointers().is_empty() {
-                    let _: bool = self
-                        .get_context()
-                        .get_swipe_drag_offset()
-                        .set_if_changed(0.0);
+                    let _: bool = self.get_context().set_swipe_drag_offset(0.0);
                     self.get_mut_gesture_arena().reset_sequence();
                     self.set_scrollbar_dragging(false);
                     self.set_scrollbar_drag_axis(SCROLLBAR_AXIS_NONE);
@@ -9078,10 +9004,7 @@ impl App {
                             ));
                     let dispatch_dy: f32 = if allow_free_2d { raw_dy } else { 0.0 };
                     let step_dist: f32 = raw_dx.hypot(dispatch_dy);
-                    let _: bool = self
-                        .get_context()
-                        .get_swipe_drag_offset()
-                        .set_if_changed(0.0);
+                    let _: bool = self.get_context().set_swipe_drag_offset(0.0);
                     if step_dist >= 0.05 {
                         let preferred_target: NodeId = if raw_dx.abs() > SCROLL_DELTA_EPS {
                             self.get_scene().with_read(
@@ -9130,10 +9053,7 @@ impl App {
                 ActiveGesture::RouteSwipe => {
                     let origin: Point = self.get_gesture_arena().get_origin();
                     let total_dx: f32 = pos.get_x() - origin.get_x();
-                    let _: bool = self
-                        .get_context()
-                        .get_swipe_drag_offset()
-                        .set_if_changed(total_dx);
+                    let _: bool = self.get_context().set_swipe_drag_offset(total_dx);
                     self.get_mut_gesture_arena().set_last_pos(pos);
                     self.set_touch_drag_last(Some(pos));
                     return;
@@ -9184,10 +9104,7 @@ impl App {
                                     ActiveGesture::VerticalScroll(scroll_node) => {
                                         self.set_touch_scroll_axis(1);
                                         self.set_touch_scroll_target(Some(scroll_node));
-                                        let _: bool = self
-                                            .get_context()
-                                            .get_swipe_drag_offset()
-                                            .set_if_changed(0.0);
+                                        let _: bool = self.get_context().set_swipe_drag_offset(0.0);
                                         let overlay_barrier: Option<NodeId> =
                                             self.get_gesture_arena().overlay_barrier_node();
                                         let free_2d: bool = overlay_barrier.is_some()
@@ -9249,10 +9166,7 @@ impl App {
                                     ActiveGesture::HorizontalScroll(scroll_node) => {
                                         self.set_touch_scroll_axis(2);
                                         self.set_touch_scroll_target(Some(scroll_node));
-                                        let _: bool = self
-                                            .get_context()
-                                            .get_swipe_drag_offset()
-                                            .set_if_changed(0.0);
+                                        let _: bool = self.get_context().set_swipe_drag_offset(0.0);
                                         let overlay_barrier: Option<NodeId> =
                                             self.get_gesture_arena().overlay_barrier_node();
                                         let free_2d: bool = overlay_barrier.is_some()
@@ -9296,10 +9210,8 @@ impl App {
                                     ActiveGesture::RouteSwipe => {
                                         self.set_touch_scroll_axis(2);
                                         self.set_touch_scroll_target(None);
-                                        let _: bool = self
-                                            .get_context()
-                                            .get_swipe_drag_offset()
-                                            .set_if_changed(total_dx);
+                                        let _: bool =
+                                            self.get_context().set_swipe_drag_offset(total_dx);
                                     }
                                     _ => {}
                                 }
@@ -9997,10 +9909,7 @@ impl App {
             self.clear_touch_vel_samples();
             self.set_touch_vel_idle_secs(0.0);
             self.set_touch_scroll_target(None);
-            let _: bool = self
-                .get_context()
-                .get_swipe_drag_offset()
-                .set_if_changed(0.0);
+            let _: bool = self.get_context().set_swipe_drag_offset(0.0);
             return;
         }
         if self.try_handle_touch_selection_down(pid, ptr.get_device(), pos) {
@@ -10731,10 +10640,7 @@ impl App {
         self.set_gesture_hold_secs(0.0);
         let long_fired: bool = self.get_long_press_fired();
         self.set_long_press_fired(false);
-        let _: bool = self
-            .get_context()
-            .get_swipe_drag_offset()
-            .set_if_changed(0.0);
+        let _: bool = self.get_context().set_swipe_drag_offset(0.0);
         let dx: f32 = pos.get_x() - arena_origin.get_x();
         let dy: f32 = pos.get_y() - arena_origin.get_y();
         let dist: f32 = dx.hypot(dy);
@@ -11150,10 +11056,7 @@ impl App {
         if has_active_touch && has_pressed && !self.get_scrollbar_dragging() {
             self.cancel_pressed_node_with_event();
         }
-        let _: bool = self
-            .get_context()
-            .get_swipe_drag_offset()
-            .set_if_changed(0.0);
+        let _: bool = self.get_context().set_swipe_drag_offset(0.0);
         if self.platform_kind() == PlatformKind::Headless {
             self.set_scroll_velocity(Point::default());
             self.set_touch_scroll_target(None);
@@ -12845,9 +12748,9 @@ impl App {
     /// - `GuestHostInit` - Populated host initialization descriptor.
     pub fn build_guest_host_init(&self, app_version: &str) -> GuestHostInit {
         let ws: WindowState = self.get_window_state();
-        let safe: SafeAreaInsets = self.get_context().get_safe_area().get_untracked();
-        let dark: bool = self.get_context().get_theme_mode().get_untracked() == ThemeMode::Dark;
-        let ctx_locale: String = self.get_context().get_locale().get_untracked();
+        let safe: SafeAreaInsets = self.get_context().safe_area();
+        let dark: bool = self.get_context().theme_mode() == ThemeMode::Dark;
+        let ctx_locale: String = self.get_context().locale();
         let resolved_locale: String = Self::resolve_guest_host_locale(&ctx_locale);
         let plat_name: &str = match self.platform_kind() {
             PlatformKind::MacOs => GUEST_PLAT_MACOS,
@@ -13783,7 +13686,7 @@ impl App {
         self.get_context()
             .advance_clock_ms((step_dt.max(0.0) * 1000.0).round() as u64);
         let _: usize = self.get_context().drain_due_timeouts();
-        if self.get_context().get_exit_requested().get_untracked() && self.get_running() {
+        if self.get_context().exit_requested() && self.get_running() {
             let wid: WindowId = self.get_window_state().get_id();
             self.queue_window_command(WindowCommand::Close(wid));
             self.set_running(false);
@@ -15231,14 +15134,16 @@ impl Drop for App {
             platform,
             scene,
             context,
-            mount_scope,
+            mount_owner_tag,
+            mount_cleanup,
             frame_arena,
             ..
         } = self;
         platform.set_frame_pump_paused(true);
         let _: Result<(), PlatformError> = platform.apply_command(WindowCommand::Close(wid));
-        if let Some(scope) = mount_scope.take() {
-            scope.dispose();
+        *mount_owner_tag = None;
+        if let Some(cleanup) = mount_cleanup.take() {
+            cleanup();
         }
         frame_arena.callbacks.clear();
         context.clear_pending_timers();

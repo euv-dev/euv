@@ -10,17 +10,19 @@ Mandatory architectural, verification, coverage, panic-forensics, and governance
 
 - **Root-Cause Redesign Over Patchwork**: Fix architectural, layout, interaction, performance, and rendering flaws at their source rather than layering workarounds across themes, components, or platforms.
 
-| Crate             | Path           | Architectural Responsibility                                                                             |
-| :---------------- | :------------- | :------------------------------------------------------------------------------------------------------- |
-| `euv`             | `src/`         | Umbrella facade crate re-exporting `euv-core` and `euv-macros` (never `euv-ui`).                         |
-| `euv-core`        | `core/`        | Reactivity, layout, scene tree, fonts, GPU/software/terminal renderers, media, OTA, and panic forensics. |
-| `euv-macros`      | `macros/`      | Zero-cost declarative UI, keyless style, reactive, lifecycle, event, and `Props` procedural macros.      |
-| `euv-ui`          | `ui/`          | Standalone adaptive component library, theme system, responsive shell/chrome policy, and router.         |
-| `euv-cli`         | `cli/`         | Multi-target build/dev CLI, layered `euv fmt` formatter, `euv verify` protocol runner, and OTA server.   |
-| `euv-docs`        | `docs/`        | Zero-JS static and multi-locale WASM documentation site generator and viewer.                            |
-| `euv-automation`  | `automation/`  | Headless automation, anomaly auditing, E2E replay, verification protocol engine, and `devtools` bridges. |
-| `euv-performance` | `performance/` | Reproducible CPU/GPU/allocation/TTFF benchmarks, stress matrix, baselines, and protocol validators.      |
-| `euv-example`     | `example/`     | Modular cross-platform reference showcase exercising `euv`, `euv-ui`, media, and rendering engines.      |
+| Crate             | Path           | Architectural Responsibility                                                                                     |
+| :---------------- | :------------- | :--------------------------------------------------------------------------------------------------------------- |
+| `euv`             | `src/`         | Umbrella facade crate re-exporting `euv-core`, `euv-reactive`, `euv-binding`, and `euv-macros` (never `euv-ui`). |
+| `euv-core`        | `core/`        | Pure imperative scene tree, layout, fonts, GPU/software/terminal renderers, media, OTA, and panic forensics.     |
+| `euv-reactive`    | `reactive/`    | Standalone GUI-free fine-grained reactive runtime (signals, memos, effects, scopes, resources, host hooks).      |
+| `euv-binding`     | `binding/`     | Strict one-directional bridge connecting `euv-reactive` and `euv-core` via extension traits and runtime hooks.   |
+| `euv-macros`      | `macros/`      | Zero-cost declarative UI, keyless style, reactive, lifecycle, event, and `Props` procedural macros.              |
+| `euv-ui`          | `ui/`          | Standalone adaptive component library, theme system, responsive shell/chrome policy, and router.                 |
+| `euv-cli`         | `cli/`         | Multi-target build/dev CLI, layered `euv fmt` formatter, `euv verify` protocol runner, and OTA server.           |
+| `euv-docs`        | `docs/`        | Zero-JS static and multi-locale WASM documentation site generator and viewer.                                    |
+| `euv-automation`  | `automation/`  | Headless automation, anomaly auditing, E2E replay, verification protocol engine, and `devtools` bridges.         |
+| `euv-performance` | `performance/` | Reproducible CPU/GPU/allocation/TTFF benchmarks, stress matrix, baselines, and protocol validators.              |
+| `euv-example`     | `example/`     | Modular cross-platform reference showcase exercising `euv`, `euv-ui`, media, and rendering engines.              |
 
 ---
 

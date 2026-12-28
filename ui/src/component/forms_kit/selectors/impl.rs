@@ -114,8 +114,27 @@ impl EuvMultiSelect {
             query,
             placeholder,
             style,
+            parts,
             ..
         } = self;
+        let trigger_ov: Option<Style> = parts.get(EuvUiPart::Trigger);
+        let popover_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Menu),
+            parts.get(EuvUiPart::Popover),
+        );
+        let toolbar_ov: Option<Style> = parts.get(EuvUiPart::Toolbar);
+        let list_ov: Option<Style> = parts.get(EuvUiPart::List);
+        let tag_ov: Option<Style> = parts.get(EuvUiPart::Tag);
+        let placeholder_ov: Option<Style> = parts.get(EuvUiPart::Placeholder);
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let hover_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
+        let label_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
+        let empty_ov: Option<Style> = parts.get(EuvUiPart::Empty);
+        let helper_ov: Option<Style> = parts.get(EuvUiPart::Helper);
         let query_sig: Signal<String> = query.unwrap_or_else(|| Signal::new(String::new()));
         let resolved_placeholder: String = if placeholder.trim().is_empty() {
             MULTI_SELECT_DEFAULT_PLACEHOLDER.to_string()
@@ -134,7 +153,7 @@ impl EuvMultiSelect {
             if disabled { Paint::Opacity(Opacity::Number(SELECTOR_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
-        let root_style: Style = root_base_style.with_overrides(*style);
+        let root_style: Style = parts.apply_root(root_base_style, *style);
         let trigger_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Min(Length::Number(init_geometry.get_control_md()))
@@ -146,7 +165,8 @@ impl EuvMultiSelect {
             Paint::Border(Border::new(init_geometry.get_border_width(), trigger_idle.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_md()))
             Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
-        };
+        }
+        .with_overrides(trigger_ov);
         let chips_wrap_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
@@ -176,13 +196,15 @@ impl EuvMultiSelect {
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_FLOATING))
-        };
+        }
+        .with_overrides(popover_ov);
         let toolbar_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
-        };
+        }
+        .with_overrides(toolbar_ov);
         let toolbar_actions_style: Style = style! {
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
@@ -193,7 +215,8 @@ impl EuvMultiSelect {
                 init_palette.get_muted_foreground(),
                 card_surface.get_bg(),
             ))
-        };
+        }
+        .with_overrides(helper_ov);
         let list_col_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Min(Length::Number(0.0))
@@ -201,7 +224,8 @@ impl EuvMultiSelect {
             Space::Gap(Length::Number(CONTROL_INSET))
             Layout::Overflow(Overflow::Scroll)
             Interact::StopScroll(Toggle::On)
-        };
+        }
+        .with_overrides(list_ov);
         let opts_for_chips: Rc<[String]> = Rc::clone(&options_rc);
         let ph_for_chips: String = resolved_placeholder;
         let build_chips = move || -> Vec<NodeId> {
@@ -220,7 +244,8 @@ impl EuvMultiSelect {
                 let ph_style: Style = style! {
                     Text::Size(Length::Number(13.0))
                     Text::Color(muted_fg)
-                };
+                }
+                .with_overrides(placeholder_ov);
                 let ph_node: NodeId = view! {
                     text {
                         style: ph_style
@@ -242,12 +267,14 @@ impl EuvMultiSelect {
                     Paint::Background(chip_surface.get_bg())
                     Paint::Border(Border::new(live_g.get_border_width(), chip_surface.get_border()))
                     Paint::Radius(Length::Number(live_g.get_radius_sm()))
-                };
+                }
+                .with_overrides(tag_ov);
                 let chip_txt_style: Style = style! {
                     Text::Size(Length::Number(12.0))
                     Text::Weight(FontWeight::Medium)
                     Text::Color(chip_surface.get_fg())
-                };
+                }
+                .with_overrides(tag_ov);
                 let remove_style: Style = style! {
                     Width::Size(Length::Number(16.0))
                     Height::Size(Length::Number(16.0))
@@ -323,6 +350,13 @@ impl EuvMultiSelect {
                 let is_foc: bool = foc == Some(idx);
                 let row_colors: SurfaceColors = Self::option_colors(live_p, is_sel, is_foc);
                 let row_hover_colors: SurfaceColors = Self::option_colors(live_p, is_sel, true);
+                let cur_item_ov: Option<Style> = if is_sel {
+                    EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                } else {
+                    item_ov
+                };
+                let cur_hover_ov: Option<Style> =
+                    EuvPartStyles::combine_optional(cur_item_ov, hover_ov);
                 let row_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
                     Height::Size(Length::Number(live_g.get_control_sm()))
@@ -333,7 +367,8 @@ impl EuvMultiSelect {
                     Paint::Background(row_colors.get_bg())
                     Paint::Radius(Length::Number(item_radius))
                     Interact::Cursor(CursorIcon::Pointer)
-                };
+                }
+                .with_overrides(cur_item_ov);
                 let label_style: Style = style! {
                     Flex::Grow(FlexFactor::One)
                     Flex::Shrink(FlexFactor::One)
@@ -342,7 +377,8 @@ impl EuvMultiSelect {
                     Text::Weight(if is_sel { FontWeight::Medium } else { FontWeight::Normal })
                     Text::Color(row_colors.get_fg())
                     Text::Overflow(TextOverflow::Ellipsis)
-                };
+                }
+                .with_overrides(label_ov);
                 let mark_style: Style = style! {
                     Text::Size(Length::Number(12.0))
                     Text::Weight(FontWeight::SemiBold)
@@ -380,6 +416,7 @@ impl EuvMultiSelect {
                             let mut h_paint: PaintStyle = rn.style_ref().get_paint();
                             let _: &mut PaintStyle =
                                 h_paint.set_background(Some(row_hover_colors.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(&mut h_paint, cur_hover_ov);
                             let _: &mut SceneNode = rn.set_hover_style(Some(h_paint));
                         }
                     },
@@ -395,7 +432,8 @@ impl EuvMultiSelect {
                     Space::Padding(Edges::all(SPACE_SM))
                     Text::Size(Length::Number(12.0))
                     Text::Color(empty_fg)
-                };
+                }
+                .with_overrides(empty_ov);
                 let empty_node: NodeId = view! {
                     text {
                         style: empty_style
@@ -582,8 +620,13 @@ impl EuvMultiSelect {
                                     live_g.get_border_width(),
                                     t_idle.get_border(),
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                tn.get_mut_style().get_mut_paint(),
+                                trigger_ov,
+                            );
                             let mut h_paint: PaintStyle = tn.style_ref().get_paint();
                             let _: &mut PaintStyle = h_paint.set_background(Some(t_hov.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(&mut h_paint, trigger_ov);
                             let _: &mut SceneNode = tn.set_hover_style(Some(h_paint));
                             tree.mark_dirty(trigger_node, DIRTY_PAINT);
                         }
@@ -596,11 +639,19 @@ impl EuvMultiSelect {
                                     live_g.get_border_width(),
                                     c_surf.get_border(),
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                pn.get_mut_style().get_mut_paint(),
+                                popover_ov,
+                            );
                             tree.mark_dirty(popover_node, DIRTY_PAINT);
                         }
                         if let Some(cn) = tree.get_node_mut(count_node) {
                             let _: &mut TextStyle =
                                 cn.get_mut_style().get_mut_text().set_color(m_fg);
+                            EuvPartStyles::reapply_text_overrides(
+                                cn.get_mut_style().get_mut_text(),
+                                helper_ov,
+                            );
                             tree.mark_dirty(count_node, DIRTY_PAINT);
                         }
                     },
@@ -785,8 +836,24 @@ impl EuvRichSelect {
             trigger_a11y_label,
             on_change,
             style,
+            parts,
             ..
         } = self;
+        let trigger_ov: Option<Style> = parts.get(EuvUiPart::Trigger);
+        let popover_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Menu),
+            parts.get(EuvUiPart::Popover),
+        );
+        let list_ov: Option<Style> = parts.get(EuvUiPart::List);
+        let placeholder_ov: Option<Style> = parts.get(EuvUiPart::Placeholder);
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let hover_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
+        let label_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
+        let desc_ov: Option<Style> = parts.get(EuvUiPart::Description);
         let resolved_placeholder: String = if placeholder.trim().is_empty() {
             RICH_SELECT_DEFAULT_PLACEHOLDER.to_string()
         } else {
@@ -809,7 +876,7 @@ impl EuvRichSelect {
             if disabled { Paint::Opacity(Opacity::Number(SELECTOR_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
-        let root_style: Style = root_base_style.with_overrides(*style);
+        let root_style: Style = parts.apply_root(root_base_style, *style);
         let trigger_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Min(Length::Number(init_geometry.get_control_md()))
@@ -822,7 +889,8 @@ impl EuvRichSelect {
             Paint::Radius(Length::Number(init_geometry.get_radius_md()))
             Layout::Overflow(Overflow::Hidden)
             Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
-        };
+        }
+        .with_overrides(trigger_ov);
         let trigger_inner_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
@@ -851,7 +919,8 @@ impl EuvRichSelect {
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_FLOATING))
-        };
+        }
+        .with_overrides(popover_ov);
         let opts_for_trig: Rc<[EuvRichSelectOption]> = Rc::clone(&options_rc);
         let ph_for_trig: String = resolved_placeholder;
         let build_trigger_content = move || -> Vec<NodeId> {
@@ -869,7 +938,8 @@ impl EuvRichSelect {
                     Text::Size(Length::Number(13.0))
                     Text::Color(ph_fg)
                     Text::Overflow(TextOverflow::Ellipsis)
-                };
+                }
+                .with_overrides(placeholder_ov);
                 let ph_node: NodeId = view! {
                     text {
                         style: ph_style
@@ -891,7 +961,8 @@ impl EuvRichSelect {
                 Text::Weight(FontWeight::Medium)
                 Text::Color(trig_colors.get_fg())
                 Text::Overflow(TextOverflow::Ellipsis)
-            };
+            }
+            .with_overrides(label_ov);
             let lbl_node: NodeId = view! {
                 text {
                     style: lbl_style
@@ -919,6 +990,13 @@ impl EuvRichSelect {
                 let is_foc: bool = foc == Some(idx);
                 let row_colors: SurfaceColors = Self::option_colors(live_p, is_active, is_foc);
                 let row_hover: SurfaceColors = Self::option_colors(live_p, is_active, true);
+                let cur_item_ov: Option<Style> = if is_active {
+                    EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                } else {
+                    item_ov
+                };
+                let cur_hover_ov: Option<Style> =
+                    EuvPartStyles::combine_optional(cur_item_ov, hover_ov);
                 let eff_bg: Color = blend_over(row_colors.get_bg(), live_p.get_card());
                 let desc_fg: Color = if is_active {
                     row_colors.get_fg()
@@ -935,7 +1013,8 @@ impl EuvRichSelect {
                     Paint::Background(row_colors.get_bg())
                     Paint::Radius(Length::Number(item_radius))
                     Interact::Cursor(CursorIcon::Pointer)
-                };
+                }
+                .with_overrides(cur_item_ov);
                 let left_style: Style = style! {
                     Flex::Grow(FlexFactor::One)
                     Flex::Shrink(FlexFactor::One)
@@ -954,12 +1033,14 @@ impl EuvRichSelect {
                     Text::Weight(if is_active { FontWeight::SemiBold } else { FontWeight::Normal })
                     Text::Color(row_colors.get_fg())
                     Text::Overflow(TextOverflow::Ellipsis)
-                };
+                }
+                .with_overrides(label_ov);
                 let desc_style: Style = style! {
                     Text::Size(Length::Number(11.0))
                     Text::Color(desc_fg)
                     Text::Overflow(TextOverflow::Ellipsis)
-                };
+                }
+                .with_overrides(desc_ov);
                 let opt_val: String = opt.get_value().clone();
                 let opt_lbl: String = opt.get_label().clone();
                 let opt_desc: String = opt.get_description().clone();
@@ -1037,6 +1118,7 @@ impl EuvRichSelect {
                             let mut h_paint: PaintStyle = rn.style_ref().get_paint();
                             let _: &mut PaintStyle =
                                 h_paint.set_background(Some(row_hover.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(&mut h_paint, cur_hover_ov);
                             let _: &mut SceneNode = rn.set_hover_style(Some(h_paint));
                         }
                     },
@@ -1064,7 +1146,8 @@ impl EuvRichSelect {
             Height::Size(Length::Number(max_menu_h.max(120.0)))
             Height::Max(Length::Number(max_menu_h.max(120.0)))
             Space::Gap(Length::Number(CONTROL_INSET))
-        };
+        }
+        .with_overrides(list_ov);
         let root: NodeId = if max_menu_h > 0.0 {
             view! {
                 column {
@@ -1229,8 +1312,13 @@ impl EuvRichSelect {
                                     live_g.get_border_width(),
                                     t_idle.get_border(),
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                tn.get_mut_style().get_mut_paint(),
+                                trigger_ov,
+                            );
                             let mut h_paint: PaintStyle = tn.style_ref().get_paint();
                             let _: &mut PaintStyle = h_paint.set_background(Some(t_hov.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(&mut h_paint, trigger_ov);
                             let _: &mut SceneNode = tn.set_hover_style(Some(h_paint));
                             tree.mark_dirty(trigger_node, DIRTY_PAINT);
                         }
@@ -1243,6 +1331,10 @@ impl EuvRichSelect {
                                     live_g.get_border_width(),
                                     c_surf.get_border(),
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                pn.get_mut_style().get_mut_paint(),
+                                popover_ov,
+                            );
                             tree.mark_dirty(popover_node, DIRTY_PAINT);
                         }
                     },
@@ -1400,8 +1492,23 @@ impl EuvCascader {
             options,
             placeholder,
             style,
+            parts,
             ..
         } = self;
+        let trigger_ov: Option<Style> = parts.get(EuvUiPart::Trigger);
+        let popover_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Menu),
+            parts.get(EuvUiPart::Popover),
+        );
+        let close_ov: Option<Style> = parts.get(EuvUiPart::CloseButton);
+        let col_ov: Option<Style> = parts.get(EuvUiPart::Column);
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let hover_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
+        let label_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
         let resolved_placeholder: String = if placeholder.trim().is_empty() {
             CASCADER_DEFAULT_PLACEHOLDER.to_string()
         } else {
@@ -1422,7 +1529,7 @@ impl EuvCascader {
             if disabled { Paint::Opacity(Opacity::Number(SELECTOR_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
-        let root_style: Style = root_base_style.with_overrides(*style);
+        let root_style: Style = parts.apply_root(root_base_style, *style);
         let trigger_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Number(init_geometry.get_control_md()))
@@ -1435,7 +1542,8 @@ impl EuvCascader {
             Paint::Radius(Length::Number(init_geometry.get_radius_md()))
             Layout::Overflow(Overflow::Hidden)
             Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
-        };
+        }
+        .with_overrides(trigger_ov);
         let trigger_text_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
@@ -1443,7 +1551,8 @@ impl EuvCascader {
             Text::Size(Length::Number(13.0))
             Text::Color(trigger_idle.get_fg())
             Text::Overflow(TextOverflow::Ellipsis)
-        };
+        }
+        .with_overrides(label_ov);
         let clear_style: Style = style! {
             Layout::Display(if init_empty { Display::None } else { Display::Flex })
             Width::Size(Length::Number(22.0))
@@ -1454,12 +1563,14 @@ impl EuvCascader {
             Paint::Radius(Length::Number(RADIUS_PILL))
             Interact::Cursor(CursorIcon::Pointer)
             Interact::StopEvent(Toggle::On)
-        };
+        }
+        .with_overrides(close_ov);
         let clear_txt_style: Style = style! {
             Text::Size(Length::Number(12.0))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(clear_idle.get_fg())
-        };
+        }
+        .with_overrides(close_ov);
         let chevron_style: Style = style! {
             Width::Size(Length::Number(12.0))
             Height::Size(Length::Number(12.0))
@@ -1481,7 +1592,8 @@ impl EuvCascader {
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_FLOATING))
-        };
+        }
+        .with_overrides(popover_ov);
         let cols_row_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(SPACE_XS))
@@ -1534,6 +1646,13 @@ impl EuvCascader {
                     let has_children: bool = !item.get_children().is_empty();
                     let row_colors: SurfaceColors = Self::option_colors(live_p, is_active, false);
                     let row_hover: SurfaceColors = Self::option_colors(live_p, is_active, true);
+                    let cur_item_ov: Option<Style> = if is_active {
+                        EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                    } else {
+                        item_ov
+                    };
+                    let cur_hover_ov: Option<Style> =
+                        EuvPartStyles::combine_optional(cur_item_ov, hover_ov);
                     let row_style: Style = style! {
                         Width::Size(Length::Percent(100.0))
                         Height::Size(Length::Number(live_g.get_control_sm()))
@@ -1544,7 +1663,8 @@ impl EuvCascader {
                         Paint::Background(row_colors.get_bg())
                         Paint::Radius(Length::Number(item_radius))
                         Interact::Cursor(CursorIcon::Pointer)
-                    };
+                    }
+                    .with_overrides(cur_item_ov);
                     let lbl_style: Style = style! {
                         Flex::Grow(FlexFactor::One)
                         Flex::Shrink(FlexFactor::One)
@@ -1553,7 +1673,8 @@ impl EuvCascader {
                         Text::Weight(if is_active { FontWeight::SemiBold } else { FontWeight::Normal })
                         Text::Color(row_colors.get_fg())
                         Text::Overflow(TextOverflow::Ellipsis)
-                    };
+                    }
+                    .with_overrides(label_ov);
                     let branch_style: Style = style! {
                         Text::Size(Length::Number(12.0))
                         Text::Color(row_colors.get_fg())
@@ -1603,6 +1724,7 @@ impl EuvCascader {
                                 let mut h_paint: PaintStyle = rn.style_ref().get_paint();
                                 let _: &mut PaintStyle =
                                     h_paint.set_background(Some(row_hover.get_bg()));
+                                EuvPartStyles::reapply_paint_overrides(&mut h_paint, cur_hover_ov);
                                 let _: &mut SceneNode = rn.set_hover_style(Some(h_paint));
                             }
                         },
@@ -1621,7 +1743,8 @@ impl EuvCascader {
                     Space::Padding(Edges::all(CONTROL_INSET))
                     Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
                     Paint::Radius(Length::Number(live_g.get_radius_md()))
-                };
+                }
+                .with_overrides(col_ov);
                 let col_node: NodeId = view! {
                     column {
                         style: col_style
@@ -1739,14 +1862,23 @@ impl EuvCascader {
                                     live_g.get_border_width(),
                                     t_idle.get_border(),
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                tn.get_mut_style().get_mut_paint(),
+                                trigger_ov,
+                            );
                             let mut h_paint: PaintStyle = tn.style_ref().get_paint();
                             let _: &mut PaintStyle = h_paint.set_background(Some(t_hov.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(&mut h_paint, trigger_ov);
                             let _: &mut SceneNode = tn.set_hover_style(Some(h_paint));
                             tree.mark_dirty(trigger_node, DIRTY_PAINT);
                         }
                         if let Some(tt) = tree.get_node_mut(trigger_txt_node) {
                             let _: &mut TextStyle =
                                 tt.get_mut_style().get_mut_text().set_color(t_idle.get_fg());
+                            EuvPartStyles::reapply_text_overrides(
+                                tt.get_mut_style().get_mut_text(),
+                                label_ov,
+                            );
                             tree.mark_dirty(trigger_txt_node, DIRTY_PAINT);
                         }
                         if let Some(cn) = tree.get_node_mut(clear_node) {
@@ -1762,14 +1894,23 @@ impl EuvCascader {
                                 .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(g_idle.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(
+                                cn.get_mut_style().get_mut_paint(),
+                                close_ov,
+                            );
                             let mut h_paint: PaintStyle = cn.style_ref().get_paint();
                             let _: &mut PaintStyle = h_paint.set_background(Some(g_hov.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(&mut h_paint, close_ov);
                             let _: &mut SceneNode = cn.set_hover_style(Some(h_paint));
                             tree.mark_dirty(clear_node, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
                         if let Some(ct) = tree.get_node_mut(clear_txt_node) {
                             let _: &mut TextStyle =
                                 ct.get_mut_style().get_mut_text().set_color(g_idle.get_fg());
+                            EuvPartStyles::reapply_text_overrides(
+                                ct.get_mut_style().get_mut_text(),
+                                close_ov,
+                            );
                             tree.mark_dirty(clear_txt_node, DIRTY_PAINT);
                         }
                         if let Some(pn) = tree.get_node_mut(popover_node) {
@@ -1781,6 +1922,10 @@ impl EuvCascader {
                                     live_g.get_border_width(),
                                     c_surf.get_border(),
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                pn.get_mut_style().get_mut_paint(),
+                                popover_ov,
+                            );
                             tree.mark_dirty(popover_node, DIRTY_PAINT);
                         }
                     },
@@ -1966,8 +2111,23 @@ impl EuvTransfer {
             source_title,
             target_title,
             style,
+            parts,
             ..
         } = self;
+        let panel_ov: Option<Style> = parts.get(EuvUiPart::Panel);
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let helper_ov: Option<Style> = parts.get(EuvUiPart::Helper);
+        let list_ov: Option<Style> = parts.get(EuvUiPart::List);
+        let actions_ov: Option<Style> = parts.get(EuvUiPart::Actions);
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let hover_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
+        let label_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
+        let empty_ov: Option<Style> = parts.get(EuvUiPart::Empty);
         let src_heading: String = if source_title.trim().is_empty() {
             TRANSFER_DEFAULT_SOURCE_TITLE.to_string()
         } else {
@@ -1991,7 +2151,7 @@ impl EuvTransfer {
             Flex::AlignItems(AlignItems::Stretch)
             Space::Gap(Length::Number(SPACE_SM))
         };
-        let root_style: Style = root_base_style.with_overrides(*style);
+        let root_style: Style = parts.apply_root(root_base_style, *style);
         let pane_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Basis(Length::Number(0.0))
@@ -2001,13 +2161,15 @@ impl EuvTransfer {
             Paint::Background(card_surface.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), card_surface.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_lg()))
-        };
+        }
+        .with_overrides(panel_ov);
         let header_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
-        };
+        }
+        .with_overrides(header_ov);
         let header_left_style: Style = style! {
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
@@ -2033,21 +2195,25 @@ impl EuvTransfer {
             Text::Size(Length::Number(13.0))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(card_surface.get_fg())
-        };
+        }
+        .with_overrides(title_ov);
         let counter_style: Style = style! {
             Text::Size(Length::Number(11.0))
             Text::Color(muted_fg)
-        };
+        }
+        .with_overrides(helper_ov);
         let list_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(CONTROL_INSET))
-        };
+        }
+        .with_overrides(list_ov);
         let center_col_style: Style = style! {
             Flex::JustifyContent(JustifyContent::Center)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
             Flex::Shrink(FlexFactor::None)
-        };
+        }
+        .with_overrides(actions_ov);
         let items_src_all: Rc<[EuvTransferItem]> = Rc::clone(&items_rc);
         let on_toggle_all_source = move |_: &Event| {
             let targets: Vec<String> = target_keys_sig.get_untracked();
@@ -2138,6 +2304,13 @@ impl EuvTransfer {
                 let is_dis: bool = item.get_disabled();
                 let rc: SurfaceColors = Self::row_colors(live_p, is_chk, false);
                 let rh: SurfaceColors = Self::row_colors(live_p, is_chk, true);
+                let cur_item_ov: Option<Style> = if is_chk {
+                    EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                } else {
+                    item_ov
+                };
+                let cur_hover_ov: Option<Style> =
+                    EuvPartStyles::combine_optional(cur_item_ov, hover_ov);
                 let r_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
                     Height::Min(Length::Number(live_g.get_control_sm()))
@@ -2149,7 +2322,8 @@ impl EuvTransfer {
                     Paint::Radius(Length::Number(live_g.get_radius_sm()))
                     if is_dis { Paint::Opacity(Opacity::Number(SELECTOR_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
                     Interact::Cursor(if is_dis { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
-                };
+                }
+                .with_overrides(cur_item_ov);
                 let l_style: Style = style! {
                     Flex::Grow(FlexFactor::One)
                     Flex::Shrink(FlexFactor::One)
@@ -2158,7 +2332,8 @@ impl EuvTransfer {
                     Text::Weight(if is_chk { FontWeight::Medium } else { FontWeight::Normal })
                     Text::Color(rc.get_fg())
                     Text::Overflow(TextOverflow::Ellipsis)
-                };
+                }
+                .with_overrides(label_ov);
                 let m_style: Style = style! {
                     Text::Size(Length::Number(12.0))
                     Text::Weight(FontWeight::SemiBold)
@@ -2206,6 +2381,7 @@ impl EuvTransfer {
                             if let Some(rn) = tree.get_node_mut(row_node) {
                                 let mut h_paint: PaintStyle = rn.style_ref().get_paint();
                                 let _: &mut PaintStyle = h_paint.set_background(Some(rh.get_bg()));
+                                EuvPartStyles::reapply_paint_overrides(&mut h_paint, cur_hover_ov);
                                 let _: &mut SceneNode = rn.set_hover_style(Some(h_paint));
                             }
                         },
@@ -2221,7 +2397,8 @@ impl EuvTransfer {
                     Space::Padding(Edges::all(SPACE_SM))
                     Text::Size(Length::Number(12.0))
                     Text::Color(e_fg)
-                };
+                }
+                .with_overrides(empty_ov);
                 rows.push(view! {
                     text {
                         style: e_style
@@ -2250,6 +2427,13 @@ impl EuvTransfer {
                 let is_dis: bool = item.get_disabled();
                 let rc: SurfaceColors = Self::row_colors(live_p, is_chk, false);
                 let rh: SurfaceColors = Self::row_colors(live_p, is_chk, true);
+                let cur_item_ov: Option<Style> = if is_chk {
+                    EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                } else {
+                    item_ov
+                };
+                let cur_hover_ov: Option<Style> =
+                    EuvPartStyles::combine_optional(cur_item_ov, hover_ov);
                 let r_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
                     Height::Min(Length::Number(live_g.get_control_sm()))
@@ -2261,7 +2445,8 @@ impl EuvTransfer {
                     Paint::Radius(Length::Number(live_g.get_radius_sm()))
                     if is_dis { Paint::Opacity(Opacity::Number(SELECTOR_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
                     Interact::Cursor(if is_dis { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
-                };
+                }
+                .with_overrides(cur_item_ov);
                 let l_style: Style = style! {
                     Flex::Grow(FlexFactor::One)
                     Flex::Shrink(FlexFactor::One)
@@ -2270,7 +2455,8 @@ impl EuvTransfer {
                     Text::Weight(if is_chk { FontWeight::Medium } else { FontWeight::Normal })
                     Text::Color(rc.get_fg())
                     Text::Overflow(TextOverflow::Ellipsis)
-                };
+                }
+                .with_overrides(label_ov);
                 let m_style: Style = style! {
                     Text::Size(Length::Number(12.0))
                     Text::Weight(FontWeight::SemiBold)
@@ -2318,6 +2504,7 @@ impl EuvTransfer {
                             if let Some(rn) = tree.get_node_mut(row_node) {
                                 let mut h_paint: PaintStyle = rn.style_ref().get_paint();
                                 let _: &mut PaintStyle = h_paint.set_background(Some(rh.get_bg()));
+                                EuvPartStyles::reapply_paint_overrides(&mut h_paint, cur_hover_ov);
                                 let _: &mut SceneNode = rn.set_hover_style(Some(h_paint));
                             }
                         },
@@ -2333,7 +2520,8 @@ impl EuvTransfer {
                     Space::Padding(Edges::all(SPACE_SM))
                     Text::Size(Length::Number(12.0))
                     Text::Color(e_fg)
-                };
+                }
+                .with_overrides(empty_ov);
                 rows.push(view! {
                     text {
                         style: e_style
@@ -2494,6 +2682,10 @@ impl EuvTransfer {
                                         live_g.get_border_width(),
                                         c_surf.get_border(),
                                     ));
+                                EuvPartStyles::reapply_paint_overrides(
+                                    pn.get_mut_style().get_mut_paint(),
+                                    panel_ov,
+                                );
                                 tree.mark_dirty(pane_id, DIRTY_PAINT);
                             }
                         }
@@ -2501,6 +2693,10 @@ impl EuvTransfer {
                             if let Some(tn) = tree.get_node_mut(title_id) {
                                 let _: &mut TextStyle =
                                     tn.get_mut_style().get_mut_text().set_color(c_surf.get_fg());
+                                EuvPartStyles::reapply_text_overrides(
+                                    tn.get_mut_style().get_mut_text(),
+                                    title_ov,
+                                );
                                 tree.mark_dirty(title_id, DIRTY_PAINT);
                             }
                         }
@@ -2508,6 +2704,10 @@ impl EuvTransfer {
                             if let Some(cn) = tree.get_node_mut(cnt_id) {
                                 let _: &mut TextStyle =
                                     cn.get_mut_style().get_mut_text().set_color(m_fg);
+                                EuvPartStyles::reapply_text_overrides(
+                                    cn.get_mut_style().get_mut_text(),
+                                    helper_ov,
+                                );
                                 tree.mark_dirty(cnt_id, DIRTY_PAINT);
                             }
                         }

@@ -225,7 +225,7 @@ pub enum CodeLang {
 }
 
 /// Sizing policy controlling how `EuvCodeBlock` expands or constrains its inline width and height.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum EuvCodeBlockSizeMode {
     /// Automatically expands width and height to display the full code block without cramped fixed-height clipping while staying bounded inside constrained parent cards or viewports with smooth horizontal scrolling.
     #[default]
@@ -236,6 +236,8 @@ pub enum EuvCodeBlockSizeMode {
     AutoExpandWidth,
     /// Constrains both width and height (`max_height`) with full-area 2D horizontal and vertical scrolling.
     Fixed,
+    /// Caller-supplied custom maximum width and height bounds.
+    Custom(CustomCodeBlockSize),
 }
 
 /// Syntax token classification mapped directly to VS Code `Eva Light Bold` / `Eva Dark Bold` TextMate scopes.
@@ -294,6 +296,8 @@ pub enum CodeTokenKind {
     DiffDel,
     /// Unified diff hunk range or file header (`@@ ... @@`, `---`, `+++`; `#9277E6` / `#A78CFA`).
     DiffHeader,
+    /// Caller-supplied custom syntax token foreground color.
+    Custom(Color),
 }
 
 /// Semantic variant for `EuvMarkdownQuote` supporting plain blockquotes and GitHub-flavored Alerts.
@@ -312,6 +316,8 @@ pub enum EuvMarkdownAlertKind {
     Warning,
     /// Critical caution alert (`> [!CAUTION]`).
     Caution,
+    /// Caller-supplied custom `(bg, fg, border)` alert surface colors.
+    Custom(SurfaceColors),
 }
 
 /// Column alignment parsed from GFM Markdown tables.

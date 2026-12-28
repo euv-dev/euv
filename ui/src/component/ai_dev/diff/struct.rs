@@ -121,4 +121,7 @@ pub struct EuvDiffViewer {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) fill_height: bool,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

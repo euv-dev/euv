@@ -67,6 +67,36 @@ pub enum DynamicUpdateError {
     NoHistoryToRollback(String),
 }
 
+/// Change event emitted to imperative `DynamicUpdateHub::on_change` listeners.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DynamicHubChange {
+    /// A component slot revision changed.
+    Component {
+        /// Component slot identifier.
+        id: String,
+        /// Monotonic slot revision counter.
+        revision: u64,
+    },
+    /// A page route revision changed.
+    Page {
+        /// Normalized route path.
+        route: String,
+        /// Monotonic page revision counter.
+        revision: u64,
+    },
+    /// The set of registered dynamic routes changed.
+    Routes {
+        /// Monotonic route-set revision counter.
+        revision: u64,
+    },
+    /// Telemetry counters updated.
+    Telemetry(DynamicTelemetry),
+    /// Most recent dispatched action event updated.
+    LastAction(Option<DynamicActionEvent>),
+    /// Live OTA hot-update connection and release status updated.
+    HotUpdateStatus(HotUpdateLiveStatus),
+}
+
 /// Internal representation of a mounted dynamic update payload (SDUI descriptor or native Rust closure).
 #[derive(Clone, CustomDebug)]
 pub(crate) enum DynamicPayload {

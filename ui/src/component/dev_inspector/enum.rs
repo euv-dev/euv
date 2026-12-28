@@ -1,5 +1,7 @@
+use super::*;
+
 /// Viewport corner anchor preset for `EuvDevInspectorHud`.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum EuvInspectorCorner {
     /// Anchor HUD to the top-left viewport corner.
     TopLeft,
@@ -10,4 +12,6 @@ pub enum EuvInspectorCorner {
     BottomLeft,
     /// Anchor HUD to the bottom-right viewport corner.
     BottomRight,
+    /// Anchor HUD using explicit custom inset coordinates.
+    Custom(CustomInspectorAnchor),
 }

@@ -70,9 +70,6 @@ impl NetworkStatus {
     }
 }
 
-/// Marker trait enabling `SystemEvent` forwarding over `EventBus` when desired.
-impl CustomEvent for SystemEvent {}
-
 /// Manual early unregistration for `SystemEventSubscription`.
 impl SystemEventSubscription {
     /// Unregisters the associated system event listener immediately.
@@ -662,11 +659,12 @@ impl SystemEventNormalizer {
 /// Scoped listener registration, unregistration, and snapshot dispatch for `SystemEventHub`.
 impl SystemEventHub {
     /// Registers a listener callback owned by `owner_scope` and returns its unique identifier.
+    /// Registers a listener with an optional opaque owner tag and returns its unique identifier.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable system event hub.
-    /// - `Option<ScopeId>` - Enclosing reactive scope identifier, if any.
+    /// - `Option<u64>` - Enclosing opaque owner tag, if any.
     /// - `SystemEventCallback` - Type-erased callback handle.
     ///
     /// # Returns
@@ -674,7 +672,7 @@ impl SystemEventHub {
     /// - `u64` - Unique listener identifier.
     pub(crate) fn register(
         &mut self,
-        owner_scope: Option<ScopeId>,
+        owner_tag: Option<u64>,
         callback: SystemEventCallback,
     ) -> u64 {
         let Self { next_id, listeners } = self;
@@ -682,7 +680,7 @@ impl SystemEventHub {
         let assigned: u64 = *next_id;
         listeners.push(SystemEventListener {
             id: assigned,
-            owner_scope,
+            owner_tag,
             callback,
         });
         assigned
@@ -725,56 +723,46 @@ impl SystemEventHub {
         if listeners.is_empty() {
             return Vec::new();
         }
-        with_runtime(
-            |runtime_ref: &mut ReactiveRuntime| {
-                let mut out: Vec<SystemEventCallback> = Vec::with_capacity(listeners.len());
-                for entry in listeners.iter() {
-                    let is_frozen: bool = entry
-                        .owner_scope
-                        .map(|sid: ScopeId| runtime_ref.is_scope_effectively_frozen(sid))
-                        .unwrap_or(false);
-                    if !is_frozen {
-                        out.push(Rc::clone(&entry.callback));
-                    }
-                }
-                out
-            },
-            Vec::new(),
-        )
+        let mut out: Vec<SystemEventCallback> = Vec::with_capacity(listeners.len());
+        for entry in listeners.iter() {
+            let is_frozen: bool = entry
+                .owner_tag
+                .map(core_is_owner_tag_frozen)
+                .unwrap_or(false);
+            if !is_frozen {
+                out.push(Rc::clone(&entry.callback));
+            }
+        }
+        out
     }
 
-    /// Clones callbacks for listeners owned by any scope in `scopes` (or descendant scopes thereof).
+    /// Clones callbacks for listeners owned by any tag in `owner_tags` (or descendant owners thereof).
     ///
     /// # Arguments
     ///
     /// - `&Self` - System event hub reference.
-    /// - `&[ScopeId]` - Target subtree root scope identifiers.
+    /// - `&[u64]` - Target subtree root owner tags.
     ///
     /// # Returns
     ///
     /// - `Vec<SystemEventCallback>` - Matching callbacks in registration order.
     #[must_use]
-    pub(crate) fn snapshot_for_scopes(&self, scopes: &[ScopeId]) -> Vec<SystemEventCallback> {
+    pub(crate) fn snapshot_for_owner_tags(&self, owner_tags: &[u64]) -> Vec<SystemEventCallback> {
         let Self { listeners, .. } = self;
-        if listeners.is_empty() || scopes.is_empty() {
+        if listeners.is_empty() || owner_tags.is_empty() {
             return Vec::new();
         }
-        with_runtime(
-            |runtime_ref: &mut ReactiveRuntime| {
-                let mut out: Vec<SystemEventCallback> = Vec::new();
-                for entry in listeners.iter() {
-                    if let Some(owner) = entry.owner_scope
-                        && scopes.iter().any(|root_scope: &ScopeId| {
-                            runtime_ref.is_scope_in_subtree(owner, *root_scope)
-                        })
-                    {
-                        out.push(Rc::clone(&entry.callback));
-                    }
-                }
-                out
-            },
-            Vec::new(),
-        )
+        let mut out: Vec<SystemEventCallback> = Vec::new();
+        for entry in listeners.iter() {
+            if let Some(owner) = entry.owner_tag
+                && owner_tags
+                    .iter()
+                    .any(|root_tag: &u64| core_is_owner_tag_in_subtree(owner, *root_tag))
+            {
+                out.push(Rc::clone(&entry.callback));
+            }
+        }
+        out
     }
 }
 
@@ -910,64 +898,9 @@ impl SystemEventSubscription {
         on_resize(handler)
     }
 
-    /// Returns the reactive `Signal<AppState>` from the active ambient `Context`.
-    ///
-    /// # Returns
-    ///
-    /// - `Signal<AppState>` - Reactive application lifecycle state signal.
-    #[must_use]
-    pub fn use_app_state() -> Signal<AppState> {
-        use_app_state()
-    }
-
-    /// Returns the reactive `Signal<ThemeMode>` from the active ambient `Context`.
-    ///
-    /// # Returns
-    ///
-    /// - `Signal<ThemeMode>` - Reactive OS light/dark theme signal.
-    #[must_use]
-    pub fn use_system_theme() -> Signal<ThemeMode> {
-        use_system_theme()
-    }
-
-    /// Returns the reactive `Signal<NetworkStatus>` from the active ambient `Context`.
-    ///
-    /// # Returns
-    ///
-    /// - `Signal<NetworkStatus>` - Reactive network connectivity status signal.
-    #[must_use]
-    pub fn use_network_status() -> Signal<NetworkStatus> {
-        use_network_status()
-    }
-
-    /// Returns the reactive `Signal<f32>` carrying current soft keyboard height in logical pixels.
-    ///
-    /// # Returns
-    ///
-    /// - `Signal<f32>` - Reactive keyboard height signal (`0.0` when hidden).
-    #[must_use]
-    pub fn use_keyboard_height() -> Signal<f32> {
-        use_keyboard_height()
-    }
-
-    /// Returns the reactive `Signal<SafeAreaInsets>` from the active ambient `Context`.
-    ///
-    /// # Returns
-    ///
-    /// - `Signal<SafeAreaInsets>` - Reactive display safe-area insets signal.
-    #[must_use]
-    pub fn use_safe_area() -> Signal<SafeAreaInsets> {
-        use_safe_area()
-    }
-
-    /// Returns the reactive `Signal<DeviceMotionSample>` from the active ambient `Context`.
-    ///
-    /// # Returns
-    ///
-    /// - `Signal<DeviceMotionSample>` - Reactive screen-aligned 6-DOF device motion signal.
-    #[must_use]
-    pub fn use_device_motion() -> Signal<DeviceMotionSample> {
-        use_device_motion()
+    /// Clears all thread-local system event listeners and resets cached motion state.
+    pub fn reset_thread_hub() {
+        reset_system_event_hub()
     }
 
     /// Requests Web browser gyroscope/accelerometer permission (required by iOS Safari inside a user gesture) and attaches sensor listeners.

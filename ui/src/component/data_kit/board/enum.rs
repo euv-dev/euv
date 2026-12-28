@@ -1,5 +1,7 @@
+use super::*;
+
 /// Priority level tag displayed on a `EuvKanbanCard`.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum EuvKanbanPriority {
     /// Low priority backlog work.
     Low,
@@ -10,4 +12,6 @@ pub enum EuvKanbanPriority {
     High,
     /// Critical urgent escalation.
     Urgent,
+    /// Caller-supplied custom priority badge surface colors.
+    Custom(SurfaceColors),
 }

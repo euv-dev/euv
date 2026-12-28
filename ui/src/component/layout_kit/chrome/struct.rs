@@ -34,6 +34,9 @@ pub struct EuvToolbar {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Standardized horizontal action and filter bar separating leading summary/filter controls from trailing primary actions.
@@ -63,6 +66,9 @@ pub struct EuvActionBar {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Floating scroll-to-top button reacting to vertical scroll offset and jumping smoothly back to the top on activation.
@@ -92,6 +98,9 @@ pub struct EuvBackToTop {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Single navigable section entry rendered inside `EuvAnchorNav`.
@@ -132,6 +141,9 @@ pub struct EuvAnchorNav {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Offset-pinned container preserving sticky chrome elevation and pinned state reactivity without layout shift.
@@ -167,6 +179,9 @@ pub struct EuvAffix {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Non-interactive (`PointerEvents::None`) tiled diagonal canvas watermark overlay with configurable text, angle, opacity, spacing, and theme-aware alpha.
@@ -207,4 +222,7 @@ pub struct EuvWatermark {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

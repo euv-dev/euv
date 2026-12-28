@@ -11,13 +11,13 @@ pub trait NodeRefTarget {
     fn bind_node_ref(&mut self, id: NodeId);
 }
 
-/// Polymorphic text payload trait mounted by `view!` `text { { expr } }` supporting both static strings and reactive closures without emitting consumer-scope imports.
+/// Imperative text payload trait mounted into a scene node without requiring a reactive runtime.
 pub trait TextNodeContent {
-    /// Mounts this static or reactive text payload into `ctx` with `style`.
+    /// Mounts this static text payload into `ctx` with `style`.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Text value or reactive producer closure.
+    /// - `Self` - Static text value.
     /// - `&mut Context` - Active scene build context.
     /// - `Style` - Resolved text style.
     ///
@@ -26,11 +26,11 @@ pub trait TextNodeContent {
     /// - `NodeId` - Mounted text scene node handle.
     fn mount_text_content(self, ctx: &mut Context, style: Style) -> NodeId;
 
-    /// Mounts this static or reactive text payload into the ambient `Context` without cloning `Context`.
+    /// Mounts this static text payload into the ambient `Context` without cloning `Context`.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Text value or reactive producer closure.
+    /// - `Self` - Static text value.
     /// - `Style` - Resolved text style.
     ///
     /// # Returns

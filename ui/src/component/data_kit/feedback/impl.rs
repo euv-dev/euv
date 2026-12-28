@@ -107,7 +107,14 @@ impl EuvDescriptions {
     pub fn render(&self) -> NodeId {
         let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let cell_ov: Option<Style> =
+            EuvPartStyles::combine_optional(parts.get(EuvUiPart::Item), parts.get(EuvUiPart::Cell));
+        let label_ov: Option<Style> = parts.get(EuvUiPart::Label);
+        let text_ov: Option<Style> = parts.get(EuvUiPart::Text);
         let bp_sig: Signal<Breakpoint> = use_breakpoint();
         let Self {
             title,
@@ -150,7 +157,7 @@ impl EuvDescriptions {
                         .set_border(Border::new(geo.get_border_width(), card_s.get_border()))
                         .set_radius(CornerRadius::all(geo.get_radius_md()));
                 }
-                st
+                st.with_overrides(cell_ov)
             };
             let lbl_style = move || -> Style {
                 let live: ThemeTokens = use_live_tokens(base_tokens);
@@ -162,6 +169,7 @@ impl EuvDescriptions {
                     Text::Overflow(TextOverflow::Wrap)
                     Text::Color(live.get_palette().get_muted_foreground())
                 }
+                .with_overrides(label_ov)
             };
             let val_row_style: Style = style! {
                 Flex::Direction(FlexDirection::Row)
@@ -183,6 +191,7 @@ impl EuvDescriptions {
                     Text::Overflow(TextOverflow::Wrap)
                     Text::Color(card_s.get_fg())
                 }
+                .with_overrides(text_ov)
             };
             let copy_btn_opt: Option<NodeId> = if is_copyable {
                 let val_for_copy: String = val_txt.clone();
@@ -268,7 +277,8 @@ impl EuvDescriptions {
             Width::Size(Length::Percent(100.0))
             Flex::AlignItems(AlignItems::Stretch)
             Space::Gap(Length::Number(SPACE_SM))
-        };
+        }
+        .with_overrides(header_ov);
         let accent_bar_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
@@ -287,6 +297,7 @@ impl EuvDescriptions {
                 Text::Weight(FontWeight::SemiBold)
                 Text::Color(live.get_palette().surface(SurfaceRole::Card).get_fg())
             }
+            .with_overrides(title_ov)
         };
         let grid_style = move || -> Style {
             let cols: u16 = Self::resolve_columns(bp_sig.get(), req_cols);
@@ -410,6 +421,7 @@ impl EuvResult {
             EuvResultStatus::Info => palette.surface(SurfaceRole::Primary),
             EuvResultStatus::Warning => palette.surface(SurfaceRole::Warning),
             EuvResultStatus::Error => palette.surface(SurfaceRole::Destructive),
+            EuvResultStatus::Custom(colors) => colors,
         }
     }
 }
@@ -427,7 +439,15 @@ impl EuvResult {
     /// - `NodeId` - Mounted result panel root node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let icon_ov: Option<Style> = parts.get(EuvUiPart::Icon);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let subtitle_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Description),
+            parts.get(EuvUiPart::Subtitle),
+        );
+        let actions_ov: Option<Style> = parts.get(EuvUiPart::Actions);
         let status: EuvResultStatus = self.get_status();
         let Self {
             title,
@@ -469,7 +489,8 @@ impl EuvResult {
             Width::Size(Length::Number(RESULT_ICON_SIZE))
             Height::Size(Length::Number(RESULT_ICON_SIZE))
             Flex::Shrink(FlexFactor::None)
-        };
+        }
+        .with_overrides(icon_ov);
         let paint_status = move |bounds: Rect, display_list: &mut DisplayList| {
             let live: ThemeTokens = live_tokens_untracked(base_tokens);
             draw_result_status_emblem(status, bounds, display_list, live.get_palette());
@@ -483,6 +504,7 @@ impl EuvResult {
                 Text::Overflow(TextOverflow::Wrap)
                 Text::Color(live.get_palette().surface(SurfaceRole::Card).get_fg())
             }
+            .with_overrides(title_ov)
         };
         let subtitle_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
@@ -493,6 +515,7 @@ impl EuvResult {
                 Text::Overflow(TextOverflow::Wrap)
                 Text::Color(live.get_palette().get_muted_foreground())
             }
+            .with_overrides(subtitle_ov)
         };
         let actions_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
@@ -501,7 +524,8 @@ impl EuvResult {
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
-        };
+        }
+        .with_overrides(actions_ov);
         let a11y_lbl: String = title_owned.clone();
         view! {
             column {
@@ -567,7 +591,14 @@ impl EuvEmptyState {
     /// - `NodeId` - Mounted empty-state card root node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Empty),
+            parts.root_override(self.get_style()),
+        );
+        let icon_ov: Option<Style> = parts.get(EuvUiPart::Icon);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let desc_ov: Option<Style> = parts.get(EuvUiPart::Description);
         let icon_opt: Option<EuvIconName> = self.get_icon();
         let Self {
             title,
@@ -601,7 +632,8 @@ impl EuvEmptyState {
             Width::Size(Length::Number(EMPTY_STATE_ICON_SIZE))
             Height::Size(Length::Number(EMPTY_STATE_ICON_SIZE))
             Flex::Shrink(FlexFactor::None)
-        };
+        }
+        .with_overrides(icon_ov);
         let paint_illus = move |bounds: Rect, display_list: &mut DisplayList| {
             let live: ThemeTokens = live_tokens_untracked(base_tokens);
             draw_empty_state_illustration(icon_opt, bounds, display_list, live.get_palette());
@@ -615,6 +647,7 @@ impl EuvEmptyState {
                 Text::Overflow(TextOverflow::Wrap)
                 Text::Color(live.get_palette().surface(SurfaceRole::Card).get_fg())
             }
+            .with_overrides(title_ov)
         };
         let desc_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
@@ -625,6 +658,7 @@ impl EuvEmptyState {
                 Text::Overflow(TextOverflow::Wrap)
                 Text::Color(live.get_palette().get_muted_foreground())
             }
+            .with_overrides(desc_ov)
         };
         let a11y_lbl: String = title_owned.clone();
         view! {
@@ -745,7 +779,22 @@ impl EuvTour {
     pub fn render(&self) -> NodeId {
         let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let backdrop_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Backdrop),
+            parts.get(EuvUiPart::Overlay),
+        );
+        let opt_style: Option<Style> = EuvPartStyles::combine_optional(
+            EuvPartStyles::combine_optional(
+                parts.get(EuvUiPart::Panel),
+                parts.get(EuvUiPart::Dialog),
+            ),
+            parts.root_override(self.get_style()),
+        );
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let desc_ov: Option<Style> = parts.get(EuvUiPart::Description);
+        let indicator_ov: Option<Style> = parts.get(EuvUiPart::Indicator);
+        let footer_ov: Option<Style> = parts.get(EuvUiPart::Footer);
         let open_sig: Signal<bool> = self.get_open();
         let step_sig: Signal<usize> = self.get_step();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
@@ -778,6 +827,7 @@ impl EuvTour {
                 Layout::Display(if is_open { Display::Flex } else { Display::None })
                 Interact::PointerEvents(if is_open { PointerEvents::Auto } else { PointerEvents::None })
             }
+            .with_overrides(backdrop_ov)
         };
         let card_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
@@ -852,13 +902,15 @@ impl EuvTour {
                 Text::Weight(FontWeight::Bold)
                 Text::Overflow(TextOverflow::Wrap)
                 Text::Color(card_s.get_fg())
-            };
+            }
+            .with_overrides(title_ov);
             let desc_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Text::Size(Length::Number(geo.get_font_body()))
                 Text::Overflow(TextOverflow::Wrap)
                 Text::Color(pal.get_muted_foreground())
-            };
+            }
+            .with_overrides(desc_ov);
             let dots_row_style: Style = style! {
                 Flex::Direction(FlexDirection::Row)
                 Flex::AlignItems(AlignItems::Center)
@@ -872,7 +924,8 @@ impl EuvTour {
                     Height::Size(Length::Number(6.0))
                     Paint::Radius(Length::Number(RADIUS_PILL))
                     Paint::Background(if active_dot { pal.get_primary() } else { pal.get_border() })
-                };
+                }
+                .with_overrides(indicator_ov);
                 dot_nodes.push(view! {
                     view {
                         style: dot_style
@@ -904,7 +957,8 @@ impl EuvTour {
                 Flex::JustifyContent(JustifyContent::SpaceBetween)
                 Flex::AlignItems(AlignItems::Center)
                 Space::Gap(Length::Number(SPACE_SM))
-            };
+            }
+            .with_overrides(footer_ov);
             let nav_btns_style: Style = style! {
                 Flex::Direction(FlexDirection::Row)
                 Flex::AlignItems(AlignItems::Center)
@@ -1241,7 +1295,15 @@ impl EuvNotificationCenter {
     /// - `NodeId` - Mounted notification center root node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let indicator_ov: Option<Style> = parts.get(EuvUiPart::Indicator);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let desc_ov: Option<Style> = parts.get(EuvUiPart::Description);
+        let actions_ov: Option<Style> = parts.get(EuvUiPart::Actions);
         let entries_sig: Signal<Vec<EuvNotificationEntry>> = self.get_entries();
         let Self {
             unread_only,
@@ -1357,6 +1419,11 @@ impl EuvNotificationCenter {
                         Self::dismiss_entry(&entries_sig.get_untracked(), &id_dismiss);
                     let _: bool = entries_sig.set(updated);
                 };
+                let cur_item_ov: Option<Style> = if !is_read {
+                    EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                } else {
+                    item_ov
+                };
                 let item_style: Style = style! {
                     Flex::Direction(FlexDirection::Column)
                     Width::Size(Length::Percent(100.0))
@@ -1365,7 +1432,8 @@ impl EuvNotificationCenter {
                     Paint::Background(card_s.get_bg())
                     Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
                     Paint::Radius(Length::Number(geo.get_radius_md()))
-                };
+                }
+                .with_overrides(cur_item_ov);
                 let body_click_style: Style = style! {
                     Flex::Direction(FlexDirection::Column)
                     Width::Size(Length::Percent(100.0))
@@ -1393,12 +1461,14 @@ impl EuvNotificationCenter {
                     Flex::Shrink(FlexFactor::None)
                     Paint::Radius(Length::Number(RADIUS_PILL))
                     Paint::Background(pal.get_primary())
-                };
+                }
+                .with_overrides(indicator_ov);
                 let item_title_style: Style = style! {
                     Text::Size(Length::Number(13.5))
                     Text::Weight(if !is_read { FontWeight::SemiBold } else { FontWeight::Medium })
                     Text::Color(card_s.get_fg())
-                };
+                }
+                .with_overrides(title_ov);
                 let ts_style: Style = style! {
                     Text::Size(Length::Number(11.5))
                     Text::Color(pal.get_muted_foreground())
@@ -1408,13 +1478,15 @@ impl EuvNotificationCenter {
                     Text::Size(Length::Number(12.5))
                     Text::Overflow(TextOverflow::Wrap)
                     Text::Color(pal.get_muted_foreground())
-                };
+                }
+                .with_overrides(desc_ov);
                 let acts_style: Style = style! {
                     Flex::Direction(FlexDirection::Row)
                     Flex::AlignItems(AlignItems::Center)
                     Space::Gap(Length::Number(SPACE_XS))
                     Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
-                };
+                }
+                .with_overrides(actions_ov);
                 let has_ts: bool = !entry.get_timestamp().trim().is_empty();
                 let toggle_lbl: String = if is_read {
                     NOTIF_ACTION_UNREAD.to_string()
@@ -1523,7 +1595,8 @@ impl EuvNotificationCenter {
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
-        };
+        }
+        .with_overrides(header_ov);
         let title_wrap_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Stretch)

@@ -54,6 +54,8 @@ impl EuvMathCanvas {
         let init_geom: ThemeGeometry = init_tok.get_geometry();
         let init_surface: SurfaceColors = init_palette.surface(SurfaceRole::Muted);
         let a11y_label: String = format!("{MATH_A11Y_PREFIX}{expression}");
+        let parts: &EuvPartStyles = self.get_parts();
+        let root_ov: Option<Style> = parts.root_override(*style);
         let container_st: Style = if display_mode {
             style! {
                 Width::Size(Length::Percent(100.0))
@@ -66,7 +68,7 @@ impl EuvMathCanvas {
                 Paint::Radius(Length::Number(init_geom.get_radius_md()))
                 Layout::Overflow(Overflow::Scroll)
             }
-            .with_overrides(*style)
+            .with_overrides(root_ov)
         } else {
             style! {
                 Flex::Direction(FlexDirection::Row)
@@ -76,13 +78,16 @@ impl EuvMathCanvas {
                 Paint::Radius(Length::Number(init_geom.get_radius_sm()))
                 Layout::Overflow(Overflow::Hidden)
             }
-            .with_overrides(*style)
+            .with_overrides(root_ov)
         };
-        let canvas_st: Style = style! {
-            Width::Size(Length::Number(canvas_w))
-            Height::Size(Length::Number(canvas_h))
-            Flex::Shrink(FlexFactor::None)
-        };
+        let canvas_st: Style = parts.apply(
+            EuvUiPart::Content,
+            style! {
+                Width::Size(Length::Number(canvas_w))
+                Height::Size(Length::Number(canvas_h))
+                Flex::Shrink(FlexFactor::None)
+            },
+        );
         let parsed_paint: Rc<MathNode> = Rc::clone(&parsed);
         let paint_math = move |bounds: Rect, display_list: &mut DisplayList| {
             let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -139,6 +144,7 @@ impl EuvMathCanvas {
                                     surf.get_border(),
                                 ));
                             }
+                            EuvPartStyles::reapply_paint_overrides(paint, root_ov);
                             tree.mark_dirty(root_node, DIRTY_PAINT);
                         }
                         tree.mark_dirty(canvas_node, DIRTY_PAINT);

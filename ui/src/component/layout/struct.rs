@@ -135,6 +135,13 @@ pub struct EuvAppShell {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) sidebar_visible: Option<Signal<bool>>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Hysteresis tracker driving Twitter/X-style top and bottom chrome auto-hide during vertical scrolling.
@@ -272,7 +279,7 @@ pub(crate) struct ShellChromePreRevealTargets {
 
 /// Hairline horizontal or vertical structural divider.
 #[component]
-#[derive(Clone, Copy, Data, Debug, New, Props)]
+#[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvDivider {
     /// True for vertical divider; false for horizontal.
     #[get(type(copy))]
@@ -281,6 +288,13 @@ pub struct EuvDivider {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Zero-boilerplate standardized page wrapper combining `EuvHeader` and uniform vertical section spacing.
@@ -302,6 +316,9 @@ pub struct EuvPage {
     /// Ordered section children rendered beneath the page header.
     #[new(skip)]
     pub(crate) sections: Vec<NodeId>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Standardized wrapping horizontal action bar aligning buttons and controls on one center baseline.
@@ -311,6 +328,13 @@ pub struct EuvActionRow {
     /// Pre-mounted child controls inside the action row.
     #[new(skip)]
     pub(crate) children: Vec<NodeId>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Responsive 1/2/3-column KPI stat grid synchronized with the active viewport breakpoint.
@@ -320,4 +344,11 @@ pub struct EuvStatGrid {
     /// Pre-mounted stat card children.
     #[new(skip)]
     pub(crate) cards: Vec<NodeId>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

@@ -90,9 +90,13 @@ pub(crate) struct NodeExtras {
     pub(crate) key: Option<String>,
     /// Event callbacks attached to this node.
     pub(crate) handlers: EventHandlers,
-    /// Optional reactive ownership scope disposed when this node is removed.
+    /// Imperative cleanup callbacks invoked when this node is removed or disposed.
+    #[debug(skip)]
     #[get(skip)]
-    pub(crate) scope: Option<Scope>,
+    pub(crate) cleanups: Vec<Box<dyn FnOnce()>>,
+    /// Optional opaque owner tag associating this node with an external runtime domain (e.g. a reactive scope id).
+    #[get(skip)]
+    pub(crate) owner_tag: Option<u64>,
     /// Optional custom 2D canvas draw callback.
     #[debug(skip)]
     #[get(skip)]
@@ -177,7 +181,7 @@ pub struct SceneNode {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) alive: bool,
-    /// Compact structural flags (`NODE_FLAG_ALIVE`, `NODE_FLAG_HAS_EXTRAS`, `NODE_FLAG_HAS_LIFECYCLE`, `NODE_FLAG_HAS_SCOPE`).
+    /// Compact structural flags (`NODE_FLAG_ALIVE`, `NODE_FLAG_HAS_EXTRAS`, `NODE_FLAG_HAS_LIFECYCLE`, `NODE_FLAG_HAS_CLEANUP`).
     #[get(type(copy))]
     #[get_mut(pub(crate))]
     #[set(pub(crate))]

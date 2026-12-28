@@ -709,12 +709,48 @@ impl EuvRouter {
             exit_prompt: DOUBLE_BACK_EXIT_PROMPT.to_string(),
             route_order: Vec::new(),
             page_padding: None,
+            style: None,
+            parts: EuvPartStyles::default(),
         }
     }
 }
 
 /// Builder modifiers and internal helpers for `EuvRouterOutlet`.
 impl EuvRouterOutlet {
+    /// Applies an optional root `Style` override onto the mounted router outlet host container.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Router outlet builder value.
+    /// - `StyleValue` - Style or `Option<Style>` merged onto the outlet host container.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated router outlet.
+    #[must_use]
+    pub fn style<StyleValue>(mut self, style: StyleValue) -> Self
+    where
+        StyleValue: Into<Option<Style>>,
+    {
+        self.set_style(style.into());
+        self
+    }
+
+    /// Applies per-sub-part style overrides (`EuvPartStyles`) onto the router outlet.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Router outlet builder value.
+    /// - `EuvPartStyles` - Sub-part style map.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated router outlet.
+    #[must_use]
+    pub fn parts(mut self, parts: EuvPartStyles) -> Self {
+        self.set_parts(parts);
+        self
+    }
     /// Resolves the live logical width of the outlet viewport for exact 1:1 edge-to-edge slide coupling.
     ///
     /// # Arguments
@@ -1136,6 +1172,7 @@ impl EuvRouterOutlet {
             .set_height(Length::Percent(100.0))
             .set_min_height(Length::Number(0.0))
             .set_overflow(Overflow::Hidden);
+        host_style = self.get_parts().apply_root(host_style, self.get_style());
         let host: NodeId = ctx.view(host_style);
         let router: EuvRouter = self.get_router().clone();
         let route_order: Vec<String> = self.get_route_order().clone();
@@ -2824,10 +2861,19 @@ impl EuvLink {
         let on_link_click = move |_: &Event| {
             router.push(&to);
         };
-        EuvButton::new(label, tokens)
+        let mut button: EuvButton = EuvButton::new(label, tokens)
             .ghost()
             .small()
-            .on_click(on_link_click)
-            .mount()
+            .on_click(on_link_click);
+        let link_parts: &EuvPartStyles = self.get_parts();
+        let root_ov: Option<Style> = link_parts.root_override(self.get_style());
+        if let Some(ov) = root_ov {
+            button = button.style(ov);
+        }
+        let mut forwarded_parts: EuvPartStyles = link_parts.clone();
+        if let Some(link_st) = link_parts.get(EuvUiPart::Link) {
+            let _: &mut EuvPartStyles = forwarded_parts.set(EuvUiPart::Label, link_st);
+        }
+        button.parts(forwarded_parts).mount()
     }
 }

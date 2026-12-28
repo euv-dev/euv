@@ -335,3 +335,57 @@ pub(crate) fn paint_media_progress_bar(
         });
     }
 }
+
+/// Resolves the inner media viewport height from `EuvUiPart::Content`, falling back to `style`'s height and `default_px`.
+///
+/// # Arguments
+///
+/// - `Option<Style>` - Optional component root style override whose explicit pixel height sizes the media viewport.
+/// - `&EuvPartStyles` - Component sub-part overrides checked first for `EuvUiPart::Content`.
+/// - `f32` - Default media viewport height in logical pixels.
+///
+/// # Returns
+///
+/// - `f32` - Effective inner media viewport height (`>= 48.0`).
+#[must_use]
+pub(crate) fn resolve_media_viewport_height(
+    style: Option<Style>,
+    parts: &EuvPartStyles,
+    default_px: f32,
+) -> f32 {
+    if let Some(Length::Number(px)) = parts
+        .get(EuvUiPart::Content)
+        .map(|part_style: Style| part_style.get_layout().get_height())
+        && px > 0.0
+    {
+        return px.max(48.0);
+    }
+    if let Some(Length::Number(px)) =
+        style.map(|computed_style: Style| computed_style.get_layout().get_height())
+        && px > 0.0
+    {
+        return px.max(48.0);
+    }
+    default_px
+}
+
+/// Strips a viewport-consumed fixed pixel height from a media component's root `style` override so the outer card wraps header, viewport, and controls cleanly.
+///
+/// # Arguments
+///
+/// - `Option<Style>` - Optional component root style override.
+///
+/// # Returns
+///
+/// - `Option<Style>` - Root style override preserving all container properties while resetting consumed pixel height to `Length::Auto`.
+#[must_use]
+pub(crate) fn strip_media_viewport_height_for_card_root(style: Option<Style>) -> Option<Style> {
+    style.map(|mut card_style: Style| {
+        if let Length::Number(px) = card_style.get_layout().get_height()
+            && px > 0.0
+        {
+            let _: &mut LayoutStyle = card_style.get_mut_layout().set_height(Length::Auto);
+        }
+        card_style
+    })
+}

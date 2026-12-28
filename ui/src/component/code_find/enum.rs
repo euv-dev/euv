@@ -1,3 +1,5 @@
+use super::*;
+
 /// Character-matching predicate inside the bounded pure-Rust regex engine used by code-block find.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum CodeFindRegexAtom {
@@ -62,4 +64,6 @@ pub enum CodeFindMatchHighlight {
     Other,
     /// Slice overlaps the currently selected active match (`editor.findMatchBackground`).
     Current,
+    /// Caller-supplied custom highlight background color.
+    Custom(Color),
 }

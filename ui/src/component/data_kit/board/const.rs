@@ -13,6 +13,9 @@ pub(crate) const KANBAN_PRIO_HIGH: &str = "High";
 /// Priority badge label for `EuvKanbanPriority::Urgent`.
 pub(crate) const KANBAN_PRIO_URGENT: &str = "Urgent";
 
+/// Priority badge label for `EuvKanbanPriority::Custom`.
+pub(crate) const KANBAN_PRIO_CUSTOM: &str = "Custom";
+
 /// Move-left button label on a Kanban card.
 pub(crate) const KANBAN_MOVE_LEFT_LABEL: &str = "<- Prev";
 

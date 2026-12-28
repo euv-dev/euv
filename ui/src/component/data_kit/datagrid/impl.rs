@@ -454,7 +454,16 @@ impl EuvDataGrid {
     /// - `NodeId` - Mounted data grid root node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let toolbar_ov: Option<Style> = parts.get(EuvUiPart::Toolbar);
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
+        let row_ov: Option<Style> = parts.get(EuvUiPart::Row);
+        let active_row_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let hover_row_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
+        let cell_ov: Option<Style> = parts.get(EuvUiPart::Cell);
+        let footer_ov: Option<Style> = parts.get(EuvUiPart::Footer);
+        let empty_ov: Option<Style> = parts.get(EuvUiPart::Empty);
         let Self {
             columns,
             rows,
@@ -763,7 +772,8 @@ impl EuvDataGrid {
                 Paint::Background(header_surface.get_bg())
                 Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
                 Layout::ZIndex(ZIndex::Layer(Z_INDEX_CONTENT + 1))
-            };
+            }
+            .with_overrides(header_ov);
             let header_row: NodeId = view! {
                 row {
                     style: header_row_style
@@ -781,7 +791,8 @@ impl EuvDataGrid {
                     Flex::JustifyContent(JustifyContent::Center)
                     Space::Gap(Length::Number(SPACE_XS))
                     Paint::Background(pal.get_card())
-                };
+                }
+                .with_overrides(empty_ov);
                 let empty_title_style: Style = style! {
                     Text::Size(Length::Number(14.0))
                     Text::Weight(FontWeight::SemiBold)
@@ -813,6 +824,13 @@ impl EuvDataGrid {
                         Self::row_colors(pal, is_selected, false, is_zebra);
                     let hover_surf: SurfaceColors =
                         Self::row_colors(pal, is_selected, true, is_zebra);
+                    let cur_row_ov: Option<Style> = if is_selected {
+                        EuvPartStyles::combine_optional(row_ov, active_row_ov)
+                    } else {
+                        row_ov
+                    };
+                    let cur_hover_ov: Option<Style> =
+                        EuvPartStyles::combine_optional(cur_row_ov, hover_row_ov);
                     let row_idle_style: Style = style! {
                         Flex::Direction(FlexDirection::Row)
                         Width::Size(Length::Percent(100.0))
@@ -820,10 +838,12 @@ impl EuvDataGrid {
                         Flex::AlignItems(AlignItems::Center)
                         Paint::Background(idle_surf.get_bg())
                         Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-                    };
+                    }
+                    .with_overrides(cur_row_ov);
                     let mut row_hover_paint: PaintStyle = row_idle_style.get_paint();
                     let _: &mut PaintStyle =
                         row_hover_paint.set_background(Some(hover_surf.get_bg()));
+                    EuvPartStyles::reapply_paint_overrides(&mut row_hover_paint, cur_hover_ov);
                     let mut row_cells: Vec<NodeId> = Vec::with_capacity(visible_cols.len() + 1);
                     if selectable {
                         let on_toggle_row = move |_: &Event| {
@@ -897,12 +917,14 @@ impl EuvDataGrid {
                             Flex::Shrink(FlexFactor::None)
                             Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
                             Flex::AlignItems(AlignItems::Center)
-                        };
+                        }
+                        .with_overrides(cell_ov);
                         let cell_txt_style: Style = style! {
                             Text::Size(Length::Number(13.0))
                             Text::Color(idle_surf.get_fg())
                             Text::Overflow(TextOverflow::Ellipsis)
-                        };
+                        }
+                        .with_overrides(cell_ov);
                         let cell_node: NodeId = view! {
                             row {
                                 style: cell_wrap_style
@@ -1024,7 +1046,8 @@ impl EuvDataGrid {
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
-        };
+        }
+        .with_overrides(toolbar_ov);
         let search_box_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
@@ -1083,7 +1106,8 @@ impl EuvDataGrid {
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
-        };
+        }
+        .with_overrides(footer_ov);
         let multi_btn_slot_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::Wrap(FlexWrap::NoWrap)

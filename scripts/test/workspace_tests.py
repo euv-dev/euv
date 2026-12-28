@@ -18,7 +18,10 @@ import shlex
 import signal
 import subprocess
 import sys
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:
+    tomllib = None
 
 
 STRICT_TEST_FILTER = "tests::video_worker_wake::"
@@ -39,6 +42,9 @@ SHARED_GLOBAL_STATE_FILTERS = (
     "idle_settle",
     "qa_round1_static_idle",
     "idle_signal_mutation",
+    "runner_idle_has_pending_work",
+    "window_min_size_toggle_maximize",
+    "guest_display_list_ticks_caret_blink_maximize",
     "live_fetch_",
     "cli_update_push_watch",
     "hyperlane_sse_live",
@@ -107,21 +113,26 @@ FLAVORS = {
 }
 
 
+def _load_toml(path: Path) -> dict:
+    if tomllib is None:
+        raise ValueError("workspace_tests requires Python 3.11+ (missing stdlib tomllib)")
+    with path.open("rb") as file:
+        return tomllib.load(file)
+
+
 def find_workspace_root(start: Path) -> Path:
     for candidate in (start, *start.parents):
         manifest = candidate / "Cargo.toml"
         if not manifest.is_file():
             continue
-        with manifest.open("rb") as file:
-            data = tomllib.load(file)
+        data = _load_toml(manifest)
         if "workspace" in data:
             return candidate
     raise ValueError("no Cargo workspace found in the current directory or its parents")
 
 
 def detect_flavor(root: Path) -> str:
-    with (root / "Cargo.toml").open("rb") as file:
-        data = tomllib.load(file)
+    data = _load_toml(root / "Cargo.toml")
     profiles = data.get("profile", {})
     matches = [name for name in FLAVORS if name in profiles]
     if len(matches) == 1:
@@ -230,14 +241,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    toml_errors = (tomllib.TOMLDecodeError,) if tomllib is not None else ()
     try:
         root = find_workspace_root(Path.cwd())
         flavor_name = args.flavor or detect_flavor(root)
-        with (root / "Cargo.toml").open("rb") as file:
-            manifest = tomllib.load(file)
+        manifest = _load_toml(root / "Cargo.toml")
         if flavor_name not in manifest.get("profile", {}):
             raise ValueError(f"workspace does not define profile {flavor_name!r}")
-    except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
+    except (OSError, ValueError, *toml_errors) as error:
         print(f"workspace_tests: {error}", file=sys.stderr)
         return 2
 

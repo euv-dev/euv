@@ -20,7 +20,24 @@ impl EuvModal {
         let card_s: SurfaceColors = theme_palette.surface(SurfaceRole::Card);
         let open: Signal<bool> = self.get_open();
         let body: NodeId = self.get_body();
-        let Self { title, .. } = self;
+        let Self {
+            title,
+            style,
+            parts,
+            ..
+        } = self;
+        let scrim_ov: Option<Style> = EuvPartStyles::combine_optional(
+            EuvPartStyles::combine_optional(
+                parts.get(EuvUiPart::Overlay),
+                parts.get(EuvUiPart::Backdrop),
+            ),
+            parts.root_override(*style),
+        );
+        let dialog_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Panel),
+            parts.get(EuvUiPart::Dialog),
+        );
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
         let title_owned: String = title.clone();
         let init_open: bool = open.get_untracked();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
@@ -40,7 +57,8 @@ impl EuvModal {
             Interact::StopScroll(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_MODAL))
             Layout::Display(if init_open { Display::Flex } else { Display::None })
-        };
+        }
+        .with_overrides(scrim_ov);
         let column_style: Style = style! {
             Width::Size(Length::Percent(92.0))
             Width::Min(Length::Number(0.0))
@@ -53,7 +71,8 @@ impl EuvModal {
             Paint::Radius(Length::Number(geometry.get_radius_xl()))
             Layout::Overflow(Overflow::Hidden)
             Interact::StopEvent(Toggle::On)
-        };
+        }
+        .with_overrides(dialog_ov);
         let text_secondary_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Width::Min(Length::Number(0.0))
@@ -62,7 +81,8 @@ impl EuvModal {
             Text::Weight(FontWeight::Bold)
             Text::Overflow(TextOverflow::Wrap)
             Text::Color(card_s.get_fg())
-        };
+        }
+        .with_overrides(title_ov);
         let backdrop: NodeId = view! {
             portal {
                 style: portal_secondary_style
@@ -116,6 +136,7 @@ impl EuvModal {
                 init_tok.key(),
                 handle_theme,
                 (Some(backdrop), dialog, Some(title_node), None),
+                (scrim_ov, dialog_ov, title_ov, None),
                 true,
             );
             bind_modal_open_effect(handle, open, backdrop, dialog, init_open)
@@ -191,8 +212,20 @@ impl EuvToast {
         let init_surface: SurfaceColors = Self::surface_colors(theme_palette, tone);
         let visible: Signal<bool> = self.get_visible();
         let Self {
-            message, on_click, ..
+            message,
+            on_click,
+            style,
+            parts,
+            ..
         } = self;
+        let toast_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Panel),
+            parts.root_override(*style),
+        );
+        let text_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Label),
+            parts.get(EuvUiPart::Text),
+        );
         let message_owned: String = message.clone();
         let click_handler: Option<EventHandler> = on_click.clone();
         let clickable: bool = click_handler.is_some();
@@ -225,7 +258,8 @@ impl EuvToast {
             Interact::PointerEvents(portal_pe)
             Interact::Cursor(portal_cursor)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_TOAST))
-        };
+        }
+        .with_overrides(toast_ov);
         let text_style: Style = style! {
             Flex::Shrink(FlexFactor::One)
             Width::Min(Length::Number(0.0))
@@ -234,7 +268,8 @@ impl EuvToast {
             Text::Weight(FontWeight::Medium)
             Text::Overflow(TextOverflow::Wrap)
             Text::Color(init_surface.get_fg())
-        };
+        }
+        .with_overrides(text_ov);
         let toast_live: A11yLiveRegion = match tone {
             EuvTone::Destructive => A11yLiveRegion::Assertive,
             _ => A11yLiveRegion::Polite,
@@ -277,6 +312,10 @@ impl EuvToast {
                             .get_mut_paint()
                             .set_background(Some(live_surface.get_bg()))
                             .set_shadow(None);
+                        EuvPartStyles::reapply_paint_overrides(
+                            item_count.get_mut_style().get_mut_paint(),
+                            toast_ov,
+                        );
                         tree.mark_dirty(toast, DIRTY_PAINT);
                     }
                     if let Some(node_entry) = tree.get_node_mut(msg_node) {
@@ -284,6 +323,10 @@ impl EuvToast {
                             .get_mut_style()
                             .get_mut_text()
                             .set_color(live_surface.get_fg());
+                        EuvPartStyles::reapply_text_overrides(
+                            node_entry.get_mut_style().get_mut_text(),
+                            text_ov,
+                        );
                         tree.mark_dirty(msg_node, DIRTY_PAINT);
                     }
                 },

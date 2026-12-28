@@ -382,7 +382,8 @@ impl EuvRaytraceViewport {
     pub fn render(&self) -> NodeId {
         let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
         let initial_preset: EuvRaytracePreset = self.get_preset();
         let render_w: u32 = self.get_render_width();
         let render_h: u32 = self.get_render_height();
@@ -433,12 +434,15 @@ impl EuvRaytraceViewport {
         let init_stats: RaytraceStats = runtime_init.get_session().get_stats();
         let _: bool = active_stats.set_if_changed(init_stats);
         let runtime: Rc<RefCell<RaytraceViewportRuntime>> = Rc::new(RefCell::new(runtime_init));
-        let canvas_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Interact::Cursor(CursorIcon::Grab)
-            Interact::StopScroll(Toggle::On)
-        };
+        let canvas_style: Style = parts.apply(
+            EuvUiPart::Content,
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Interact::Cursor(CursorIcon::Grab)
+                Interact::StopScroll(Toggle::On)
+            },
+        );
         let rt_paint: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
         let paint_rt = move |bounds: Rect, canvas_dl: &mut DisplayList| {
             let live_scale: f32 = canvas_dl.get_scale_factor().clamp(0.5, 4.0);
@@ -633,6 +637,7 @@ impl EuvRaytraceViewport {
             .fullscreen_sig(active_fs)
             .title(stage_title)
             .style(opt_style)
+            .parts(parts.clone())
             .mount();
         let rt_sync: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
         let scene_sync: SceneHandle = ctx.get_scene().clone();

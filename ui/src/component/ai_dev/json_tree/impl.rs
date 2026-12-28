@@ -103,9 +103,22 @@ impl EuvJsonTree {
             source,
             title,
             style,
+            parts,
             on_copy,
             ..
         } = self;
+        let root_ov: Option<Style> = parts.root_override(*style);
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let badge_ov: Option<Style> = parts.get(EuvUiPart::Badge);
+        let toolbar_ov: Option<Style> = parts.get(EuvUiPart::Toolbar);
+        let divider_ov: Option<Style> = parts.get(EuvUiPart::Divider);
+        let list_ov: Option<Style> =
+            EuvPartStyles::combine_optional(parts.get(EuvUiPart::Body), parts.get(EuvUiPart::List));
+        let row_ov: Option<Style> =
+            EuvPartStyles::combine_optional(parts.get(EuvUiPart::Item), parts.get(EuvUiPart::Row));
+        let hover_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
+        let empty_ov: Option<Style> = parts.get(EuvUiPart::Empty);
         let header_title: String = if title.is_empty() {
             JSON_DEFAULT_TITLE.to_string()
         } else {
@@ -140,7 +153,7 @@ impl EuvJsonTree {
             Paint::Radius(Length::Number(outer_rad))
             Layout::Overflow(Overflow::Hidden)
         }
-        .with_overrides(*style);
+        .with_overrides(root_ov);
         let mut header_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
@@ -155,6 +168,7 @@ impl EuvJsonTree {
         let _: &mut PaintStyle = header_st
             .get_mut_paint()
             .set_radius(CornerRadius::new(inner_rad, inner_rad, 0.0, 0.0));
+        header_st = header_st.with_overrides(header_ov);
         let title_row_st: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::Grow(FlexFactor::One)
@@ -198,27 +212,32 @@ impl EuvJsonTree {
             Text::Color(init_header_surface.get_fg())
             Layout::Overflow(Overflow::Hidden)
             Text::Overflow(TextOverflow::Ellipsis)
-        };
-        let lang_pill_st: Style = EuvFullscreenButton::toolbar_action_badge_style(init_tok);
+        }
+        .with_overrides(title_ov);
+        let lang_pill_st: Style =
+            EuvFullscreenButton::toolbar_action_badge_style(init_tok).with_overrides(badge_ov);
         let lang_txt_st: Style = style! {
             Text::Size(Length::Number(10.5))
             Text::Weight(FontWeight::Bold)
             Text::Color(init_action_surface.get_fg())
             Text::Overflow(TextOverflow::Clip)
-        };
+        }
+        .with_overrides(badge_ov);
         let btn_group_st: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::Shrink(FlexFactor::None)
             Flex::AlignItems(AlignItems::Center)
             Flex::Wrap(FlexWrap::Wrap)
             Space::Gap(Length::Number(SPACE_XS))
-        };
+        }
+        .with_overrides(toolbar_ov);
         let divider_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Number(1.0))
             Flex::Shrink(FlexFactor::None)
             Paint::Background(init_pal.get_border())
-        };
+        }
+        .with_overrides(divider_ov);
         let search_strip_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Column)
@@ -231,7 +250,8 @@ impl EuvJsonTree {
             Space::Gap(Length::Number(0.0))
             Space::Padding(Edges::symmetric(SPACE_XS, 0.0))
             Layout::Overflow(Overflow::Scroll)
-        };
+        }
+        .with_overrides(list_ov);
         let parsed_expand: Rc<Result<JsonNodeValue, String>> = Rc::clone(&parsed_res);
         let expand_all_btn: NodeId = EuvButton::new(JSON_BTN_EXPAND_ALL.to_string(), base_tokens)
             .outline()
@@ -410,6 +430,10 @@ impl EuvJsonTree {
                                 .set_background(Some(eva.get_background()))
                                 .set_border(Border::new(cur_border_width, pal.get_border()))
                                 .set_radius(CornerRadius::all(cur_outer_radius));
+                            EuvPartStyles::reapply_paint_overrides(
+                                node.get_mut_style().get_mut_paint(),
+                                root_ov,
+                            );
                             tree.mark_dirty(root_node, DIRTY_PAINT);
                         }
                         if let Some(node) = tree.get_node_mut(header_node) {
@@ -423,6 +447,10 @@ impl EuvJsonTree {
                                     0.0,
                                     0.0,
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                node.get_mut_style().get_mut_paint(),
+                                header_ov,
+                            );
                             tree.mark_dirty(header_node, DIRTY_PAINT);
                         }
                         if let Some(node) = tree.get_node_mut(title_node) {
@@ -430,6 +458,10 @@ impl EuvJsonTree {
                                 .get_mut_style()
                                 .get_mut_text()
                                 .set_color(live_header_surface.get_fg());
+                            EuvPartStyles::reapply_text_overrides(
+                                node.get_mut_style().get_mut_text(),
+                                title_ov,
+                            );
                             tree.mark_dirty(title_node, DIRTY_PAINT);
                         }
                         if let Some(node) = tree.get_node_mut(lang_pill_node) {
@@ -442,6 +474,10 @@ impl EuvJsonTree {
                                     live_action_surface.get_border(),
                                 ))
                                 .set_radius(CornerRadius::all(geometry.get_radius_sm()));
+                            EuvPartStyles::reapply_paint_overrides(
+                                node.get_mut_style().get_mut_paint(),
+                                badge_ov,
+                            );
                             tree.mark_dirty(lang_pill_node, DIRTY_PAINT);
                         }
                         if let Some(node) = tree.get_node_mut(lang_txt_node) {
@@ -449,6 +485,10 @@ impl EuvJsonTree {
                                 .get_mut_style()
                                 .get_mut_text()
                                 .set_color(live_action_surface.get_fg());
+                            EuvPartStyles::reapply_text_overrides(
+                                node.get_mut_style().get_mut_text(),
+                                badge_ov,
+                            );
                             tree.mark_dirty(lang_txt_node, DIRTY_PAINT);
                         }
                         for div_id in [div_top_node, div_search_node] {
@@ -459,6 +499,10 @@ impl EuvJsonTree {
                                     .get_mut_style()
                                     .get_mut_paint()
                                     .set_background(Some(pal.get_border()));
+                                EuvPartStyles::reapply_paint_overrides(
+                                    node.get_mut_style().get_mut_paint(),
+                                    divider_ov,
+                                );
                                 tree.mark_dirty(div_id, DIRTY_PAINT);
                             }
                         }
@@ -491,7 +535,8 @@ impl EuvJsonTree {
                                     Text::Size(Length::Number(12.5))
                                     Text::Color(eva.get_line_number())
                                     Space::Padding(Edges::all(SPACE_MD))
-                                };
+                                }
+                                .with_overrides(empty_ov);
                                 return vec![view! {
                                     text {
                                         style: empty_st
@@ -573,7 +618,8 @@ impl EuvJsonTree {
                                     Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
                                     Paint::Background(eva_bg)
                                     Layout::Overflow(Overflow::Hidden)
-                                };
+                                }
+                                .with_overrides(row_ov);
                                 let left_st: Style = style! {
                                     Flex::Grow(FlexFactor::One)
                                     Flex::Shrink(FlexFactor::One)
@@ -822,6 +868,10 @@ impl EuvJsonTree {
                                 let mut row_hov: PaintStyle = row_st.get_paint();
                                 let _: &mut PaintStyle =
                                     row_hov.set_background(Some(eva.get_line_highlight()));
+                                EuvPartStyles::reapply_paint_overrides(
+                                    &mut row_hov,
+                                    EuvPartStyles::combine_optional(row_ov, hover_ov),
+                                );
                                 handle_rows.with_write(
                                     |tree: &mut SceneTree| {
                                         if let Some(node) = tree.get_node_mut(row_node) {

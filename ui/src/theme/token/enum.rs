@@ -1,3 +1,5 @@
+use super::*;
+
 /// Semantic surface role pairing a background with its guaranteed-readable foreground and border.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum SurfaceRole {
@@ -20,6 +22,8 @@ pub enum SurfaceRole {
     Success,
     /// Warning surface (`warning` / `warning_foreground`).
     Warning,
+    /// Caller-supplied custom `(bg, fg, border)` surface colors returned directly.
+    Custom(SurfaceColors),
 }
 
 /// Canonical interactive state-machine role guaranteeing identical hover/press/active color pairing logic across all 34 themes.
@@ -44,6 +48,8 @@ pub enum InteractionRole {
     NavItem,
     /// Select / dropdown / combobox / context-menu option item (`EuvSelect`, `EuvDropdown`, `EuvCombobox`, `EuvContextMenu`).
     OptionItem,
+    /// Caller-supplied explicit 6-state interaction color table.
+    Custom(CustomInteractionColors),
 }
 
 /// Persisted appearance mode preference allowing applications to follow OS Light/Dark mode or lock an explicit mode.

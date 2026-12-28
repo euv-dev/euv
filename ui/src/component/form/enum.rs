@@ -1,5 +1,7 @@
+use super::*;
+
 /// Control height, typography, and horizontal padding preset for `EuvInput`.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum EuvInputSize {
     /// Compact single-line input matching `ThemeGeometry::control_sm`.
     Sm,
@@ -8,4 +10,6 @@ pub enum EuvInputSize {
     Md,
     /// Prominent single-line input matching `ThemeGeometry::control_lg`.
     Lg,
+    /// Caller-supplied custom input geometry metrics.
+    Custom(CustomInputMetrics),
 }

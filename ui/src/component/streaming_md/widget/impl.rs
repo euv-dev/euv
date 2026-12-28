@@ -199,23 +199,28 @@ impl EuvStreamingMarkdown {
         let sticky_bottom: Signal<bool> = Signal::new(true);
         let show_jump_pill: Signal<bool> = Signal::new(false);
         let use_inner_scroll: bool = max_height > 0.0;
+        let parts: &EuvPartStyles = self.get_parts();
         let root_st: Style = if use_inner_scroll {
-            style! {
-                Width::Size(Length::Percent(100.0))
-                Flex::Direction(FlexDirection::Column)
-                Space::Gap(Length::Number(SPACE_SM))
-            }
-            .with_overrides(*style)
+            parts.apply_root(
+                style! {
+                    Width::Size(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Column)
+                    Space::Gap(Length::Number(SPACE_SM))
+                },
+                *style,
+            )
         } else {
-            style! {
-                Width::Max(Length::Percent(100.0))
-                Width::Min(Length::Number(0.0))
-                Flex::Direction(FlexDirection::Column)
-                Flex::AlignItems(AlignItems::Start)
-                Space::Gap(Length::Number(SPACE_SM))
-                Flex::Shrink(FlexFactor::None)
-            }
-            .with_overrides(*style)
+            parts.apply_root(
+                style! {
+                    Width::Max(Length::Percent(100.0))
+                    Width::Min(Length::Number(0.0))
+                    Flex::Direction(FlexDirection::Column)
+                    Flex::AlignItems(AlignItems::Start)
+                    Space::Gap(Length::Number(SPACE_SM))
+                    Flex::Shrink(FlexFactor::None)
+                },
+                *style,
+            )
         };
         let mut scroll_st: Style = if use_inner_scroll {
             style! {
@@ -243,6 +248,7 @@ impl EuvStreamingMarkdown {
         if let Some(sel_mode) = text_select {
             let _: &mut TextStyle = scroll_st.get_mut_text().set_text_select(Some(sel_mode));
         }
+        scroll_st = parts.apply(EuvUiPart::Body, parts.apply(EuvUiPart::Content, scroll_st));
         let host_col_st: Style = if use_inner_scroll {
             style! {
                 Width::Size(Length::Percent(100.0))
@@ -265,28 +271,34 @@ impl EuvStreamingMarkdown {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Number(1.0))
         };
-        let popover_host_st: Style = if use_inner_scroll {
+        let popover_host_st: Style = parts.apply(
+            EuvUiPart::Popover,
+            if use_inner_scroll {
+                style! {
+                    Width::Size(Length::Percent(100.0))
+                    Layout::Display(Display::None)
+                    Flex::Direction(FlexDirection::Column)
+                }
+            } else {
+                style! {
+                    Width::Max(Length::Percent(100.0))
+                    Layout::Display(Display::None)
+                    Flex::Direction(FlexDirection::Column)
+                    Flex::AlignItems(AlignItems::Start)
+                    Flex::Shrink(FlexFactor::None)
+                }
+            },
+        );
+        let jump_row_st: Style = parts.apply(
+            EuvUiPart::Action,
             style! {
                 Width::Size(Length::Percent(100.0))
                 Layout::Display(Display::None)
-                Flex::Direction(FlexDirection::Column)
-            }
-        } else {
-            style! {
-                Width::Max(Length::Percent(100.0))
-                Layout::Display(Display::None)
-                Flex::Direction(FlexDirection::Column)
-                Flex::AlignItems(AlignItems::Start)
-                Flex::Shrink(FlexFactor::None)
-            }
-        };
-        let jump_row_st: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Layout::Display(Display::None)
-            Flex::Direction(FlexDirection::Row)
-            Flex::JustifyContent(JustifyContent::End)
-            Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
-        };
+                Flex::Direction(FlexDirection::Row)
+                Flex::JustifyContent(JustifyContent::End)
+                Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
+            },
+        );
         let mut scroll_node: NodeId = NodeId::default();
         let mut committed_host: NodeId = NodeId::default();
         let mut tail_host: NodeId = NodeId::default();
@@ -667,7 +679,9 @@ impl EuvStreamingMarkdown {
                         last_text_node,
                         updated_last_piece,
                         appended_pieces,
-                        next_pieces,
+                        prefix_keep_len,
+                        tail_source,
+                        next_last_piece,
                     } => {
                         let patched_last_node: Option<NodeId> = handle_stream.with_write(
                             |tree: &mut SceneTree| -> Option<NodeId> {
@@ -717,12 +731,15 @@ impl EuvStreamingMarkdown {
                             if let Ok(mut slot_guard) = live_tail_slot.try_borrow_mut()
                                 && let LiveTailSlot::FormattedParagraph {
                                     last_text_node: slot_last,
-                                    prev_pieces: slot_pieces,
+                                    prev_span_text: slot_span_text,
+                                    prev_last_piece: slot_last_piece,
                                     ..
                                 } = &mut *slot_guard
                             {
                                 *slot_last = next_last_node;
-                                *slot_pieces = next_pieces;
+                                slot_span_text.truncate(prefix_keep_len);
+                                slot_span_text.push_str(tail_source.as_str());
+                                *slot_last_piece = next_last_piece;
                             }
                             tail_in_place_updated = true;
                         } else {
@@ -923,12 +940,15 @@ impl EuvStreamingMarkdown {
                                     None,
                                 );
                                 if let Some(last_text_node) = last_child_opt {
+                                    let prev_last_piece: String =
+                                        prev_pieces.last().cloned().unwrap_or_default();
                                     next_slot = LiveTailSlot::FormattedParagraph {
                                         row_node: first_tail_node,
                                         last_text_node,
                                         prefix_inlines: inlines[..inlines.len() - 1].to_vec(),
                                         last_kind,
-                                        prev_pieces,
+                                        prev_span_text: last_txt.to_string(),
+                                        prev_last_piece,
                                     };
                                 }
                             }

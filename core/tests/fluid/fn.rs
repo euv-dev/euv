@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn device_motion_sample_orientation_transforms_and_system_event_signal_pipeline() {
-    reset_reactive_runtime();
     let upright_0: DeviceMotionSample = DeviceMotionSample::from_device_axes(
         [0.0, -STANDARD_GRAVITY_MPS2, 0.0],
         [0.0, 0.0, 0.0],
@@ -69,11 +68,7 @@ fn device_motion_sample_orientation_transforms_and_system_event_signal_pipeline(
     let mut app: App = App::new(config_spec).unwrap();
     let observed_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let obs_clone: Rc<Cell<u32>> = observed_count.clone();
-    let motion_sig: Rc<RefCell<Option<Signal<DeviceMotionSample>>>> = Rc::new(RefCell::new(None));
-    let sig_clone: Rc<RefCell<Option<Signal<DeviceMotionSample>>>> = motion_sig.clone();
     let _: NodeId = app.mount(move || {
-        let sig: Signal<DeviceMotionSample> = use_device_motion();
-        *sig_clone.borrow_mut() = Some(sig);
         let _: SystemEventSubscription =
             SystemEventSubscription::on_device_motion(move |_: DeviceMotionSample| {
                 obs_clone.set(obs_clone.get() + 1);
@@ -90,7 +85,7 @@ fn device_motion_sample_orientation_transforms_and_system_event_signal_pipeline(
     );
     app.dispatch_window_event(WindowEvent::System(SystemEvent::DeviceMotion(tilt_right)));
     assert_eq!(observed_count.get(), 1);
-    let sig_val: DeviceMotionSample = motion_sig.borrow().unwrap().get_untracked();
+    let sig_val: DeviceMotionSample = app.get_context().device_motion();
     assert!((sig_val.get_gravity_x() - STANDARD_GRAVITY_MPS2).abs() < 1.0e-3);
     assert!(sig_val.get_sensor_active());
     assert!((latest_device_motion().get_gravity_x() - STANDARD_GRAVITY_MPS2).abs() < 1.0e-3);
@@ -265,7 +260,6 @@ fn fluid_archimedes_buoyancy_lifts_floating_bodies_opposite_gravity() {
 
 #[test]
 fn fluid_optical_renderer_refracts_caustics_resizes_and_supports_fullscreen_via_game_host() {
-    reset_reactive_runtime();
     let mut scene: GyroLiquidGameScene = GyroLiquidGameScene::default();
     let input: InputState = InputState::default();
     scene.apply_shake_impulse(14.0, -6.0);

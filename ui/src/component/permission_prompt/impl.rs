@@ -166,6 +166,7 @@ impl EuvPermissionPrompt {
             allow_label,
             deny_label,
             style,
+            parts,
             on_allow,
             on_deny,
             ..
@@ -196,53 +197,72 @@ impl EuvPermissionPrompt {
             .set_row_gap(10.0)
             .set_column_gap(10.0)
             .set_flex_shrink(0.0);
-        root_st = root_st.with_overrides(*style);
-        let header_st: Style = style! {
-            Flex::Direction(FlexDirection::Row)
-            Flex::AlignItems(AlignItems::Center)
-            Flex::JustifyContent(JustifyContent::SpaceBetween)
-            Width::Size(Length::Percent(100.0))
-            Width::Min(Length::Number(0.0))
-            Space::Gap(Length::Number(8.0))
-        };
-        let title_st: Style = style! {
-            Flex::Grow(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
-            Text::Size(Length::Number(geom.get_font_heading()))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(card_surface.get_fg())
-            Text::Overflow(TextOverflow::Ellipsis)
-        };
-        let rationale_st: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Width::Min(Length::Number(0.0))
-            Text::Size(Length::Number(geom.get_font_body()))
-            Text::LineHeight(LineHeight::Number(1.45))
-            Text::Color(pal.get_muted_foreground())
-            Text::Overflow(TextOverflow::Wrap)
-        };
-        let key_chip_st: Style = style! {
-            Paint::Background(muted_surface.get_bg())
-            Space::Padding(Edges::new(4.0, 8.0, 4.0, 8.0))
-            Paint::Radius(Length::Number(geom.get_radius_sm()))
-            Paint::Border(Border::new(geom.get_border_width(), pal.get_border()))
-            Flex::AlignSelf(AlignSelf::Start)
-        };
-        let key_txt_st: Style = style! {
-            Text::Family(FontFamily::Monospace)
-            Text::Size(Length::Number(caption_size))
-            Text::Color(muted_surface.get_fg())
-            Text::Overflow(TextOverflow::Ellipsis)
-        };
-        let actions_st: Style = style! {
-            Flex::Direction(FlexDirection::Row)
-            Flex::AlignItems(AlignItems::Center)
-            Flex::JustifyContent(JustifyContent::End)
-            Width::Size(Length::Percent(100.0))
-            Space::Gap(Length::Number(8.0))
-        };
-        let status_badge: NodeId =
-            EuvBadge::new(badge_label.to_string(), badge_tone, tokens).mount();
+        root_st = parts.apply_root(root_st, *style);
+        let header_st: Style = parts.apply(
+            EuvUiPart::Header,
+            style! {
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Space::Gap(Length::Number(8.0))
+            },
+        );
+        let title_st: Style = parts.apply(
+            EuvUiPart::Title,
+            style! {
+                Flex::Grow(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Text::Size(Length::Number(geom.get_font_heading()))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(card_surface.get_fg())
+                Text::Overflow(TextOverflow::Ellipsis)
+            },
+        );
+        let rationale_st: Style = parts.apply(
+            EuvUiPart::Description,
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Text::Size(Length::Number(geom.get_font_body()))
+                Text::LineHeight(LineHeight::Number(1.45))
+                Text::Color(pal.get_muted_foreground())
+                Text::Overflow(TextOverflow::Wrap)
+            },
+        );
+        let key_chip_st: Style = parts.apply(
+            EuvUiPart::Code,
+            style! {
+                Paint::Background(muted_surface.get_bg())
+                Space::Padding(Edges::new(4.0, 8.0, 4.0, 8.0))
+                Paint::Radius(Length::Number(geom.get_radius_sm()))
+                Paint::Border(Border::new(geom.get_border_width(), pal.get_border()))
+                Flex::AlignSelf(AlignSelf::Start)
+            },
+        );
+        let key_txt_st: Style = parts.apply(
+            EuvUiPart::Code,
+            style! {
+                Text::Family(FontFamily::Monospace)
+                Text::Size(Length::Number(caption_size))
+                Text::Color(muted_surface.get_fg())
+                Text::Overflow(TextOverflow::Ellipsis)
+            },
+        );
+        let actions_st: Style = parts.apply(
+            EuvUiPart::Actions,
+            style! {
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::End)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(8.0))
+            },
+        );
+        let mut badge_desc: EuvBadge = EuvBadge::new(badge_label.to_string(), badge_tone, tokens);
+        let _: &mut EuvBadge = badge_desc.set_style(parts.get(EuvUiPart::Badge));
+        let status_badge: NodeId = badge_desc.mount();
         let mut deny_btn_spec: EuvButton = EuvButton::new(deny_text, tokens)
             .variant(EuvButtonVariant::Secondary)
             .size(EuvButtonSize::Small);

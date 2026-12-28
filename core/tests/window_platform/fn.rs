@@ -20,9 +20,10 @@ fn all_seven_platforms_expose_accurate_capabilities_and_form_factors() {
 
 #[test]
 fn pointer_click_input_typing_window_commands_and_router_work_end_to_end() {
-    reset_reactive_runtime();
-    let clicked: Signal<u32> = Signal::new(0);
-    let typed: Signal<String> = Signal::new(String::new());
+    let clicked: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let typed: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let clicked_cb: Rc<Cell<u32>> = Rc::clone(&clicked);
+    let typed_cb: Rc<RefCell<String>> = Rc::clone(&typed);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_title("euv test".to_string())
         .set_size(400, 300)
@@ -31,7 +32,7 @@ fn pointer_click_input_typing_window_commands_and_router_work_end_to_end() {
     config_spec.set_window(win);
     let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
-    let _: NodeId = app.mount(|| {
+    let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
             Style::default()
@@ -47,7 +48,7 @@ fn pointer_click_input_typing_window_commands_and_router_work_end_to_end() {
                 .background(Color::hex(0x111827)),
         );
         ctx.on_click(node_id, move |_: &Event| {
-            let _: bool = clicked.set(clicked.get_untracked() + 1);
+            clicked_cb.set(clicked_cb.get() + 1);
         });
         let input: NodeId = ctx.input(
             InputNodeState::new(String::new(), "Type...".to_string(), 0, false, false, false),
@@ -57,7 +58,7 @@ fn pointer_click_input_typing_window_commands_and_router_work_end_to_end() {
         );
         ctx.on_change(input, move |ui_event: &Event| {
             if let EventKind::Change(val) = ui_event.get_kind() {
-                let _: bool = typed.set(val.clone());
+                *typed_cb.borrow_mut() = val.clone();
             }
         });
         ctx.append(root, node_id);
@@ -82,7 +83,7 @@ fn pointer_click_input_typing_window_commands_and_router_work_end_to_end() {
         wid,
         KeyEvent::new(KeyCode::Backspace, Modifiers::default(), false),
     ));
-    assert_eq!(typed.get(), "Hell");
+    assert_eq!(typed.borrow().as_str(), "Hell");
     app.queue_window_command(WindowCommand::SetSize(wid, 600, 480));
     let _: FrameStats = app.step_frame().unwrap();
     assert!((app.get_window_state().get_logical_width() - 600.0).abs() < 0.01);

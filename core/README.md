@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-core` owns the retained scene graph (`SceneHandle` and `WeakSceneHandle` with deterministic `App::drop` teardown), reactive state, layout, rendering, native Unicode/BiDi text shaping (`CoreText`, `DirectWrite`, `FreeType`/`Fontconfig`/`HarfBuzz`) with bounded `GlyphAtlas` LRU caching, cross-platform IME (`macOS`, `Windows`, `Linux`, `iOS`, `Android`, `Web`), zero-cost scene error boundaries (`Context::mount_error_boundary`), Full-App Dynamic WASM Hot-Replacement (`GuestApp`, `GuestSdkHost`, `GuestHotSwapManager`, `GuestPersistenceStore` with ABI v2 `wasmi`/WebAssembly sandboxing, state handoff, and automatic LKG rollback), non-blocking release updates (`ReleaseUpdateController`), and platform services. Use it directly to work with `App` and frame statistics. For `view!` and `style!`, use the [`euv` facade](../README.md).
+`euv-core` is a pure imperative cross-platform GUI runtime (with zero reactive dependencies) owning the retained scene graph (`SceneHandle` and `WeakSceneHandle` with deterministic `App::drop` teardown), layout, rendering, native Unicode/BiDi text shaping (`CoreText`, `DirectWrite`, `FreeType`/`Fontconfig`/`HarfBuzz`) with bounded `GlyphAtlas` LRU caching, cross-platform IME (`macOS`, `Windows`, `Linux`, `iOS`, `Android`, `Web`), zero-cost scene error boundaries (`Context::mount_error_boundary`), Full-App Dynamic WASM Hot-Replacement (`GuestApp`, `GuestSdkHost`, `GuestHotSwapManager`, `GuestPersistenceStore` with ABI v2 `wasmi`/WebAssembly sandboxing, state handoff, and automatic LKG rollback), non-blocking release updates (`ReleaseUpdateController`), extensible runtime hooks (`CoreRuntimeHooks`), and platform services. Use it directly for imperative apps or custom reactive integrations; for `view!`, `style!`, and built-in reactivity, use the [`euv` facade](../README.md).
 
 ## Installation
 
@@ -33,10 +33,12 @@ cargo add euv-core
 This program renders a single headless frame and prints the selected backend. It does not open a desktop window.
 
 ```rust
-use euv_core::{App, AppConfig, FrameStats, PlatformError};
+use euv_core::{App, AppConfig, AppMode, FrameStats, PlatformError};
 
 fn main() -> Result<(), PlatformError> {
-    let mut app: App = { let mut headless_cfg: AppConfig = App::new(AppConfig::default(); let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless); headless_cfg })?;
+    let mut config: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config.set_mode(AppMode::Headless);
+    let mut app: App = App::new(config)?;
     let frame: FrameStats = app.step_frame()?;
     println!("Backend: {:?}", frame.get_active_backend());
     Ok(())

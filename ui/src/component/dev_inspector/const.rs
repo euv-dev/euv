@@ -67,5 +67,8 @@ pub(crate) const DEV_INSPECTOR_CORNER_BOTTOM_LEFT: &str = "bottom-left";
 /// Corner token identifying bottom-right overlay anchoring.
 pub(crate) const DEV_INSPECTOR_CORNER_BOTTOM_RIGHT: &str = "bottom-right";
 
+/// Corner token identifying custom explicit offset anchoring.
+pub(crate) const DEV_INSPECTOR_CORNER_CUSTOM: &str = "custom";
+
 /// Default theme label shown when `EuvInspectorSnapshot::theme_label` is empty.
 pub(crate) const DEV_INSPECTOR_DEFAULT_THEME_LABEL: &str = "Shadcn Light";

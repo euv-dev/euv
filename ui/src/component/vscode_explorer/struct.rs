@@ -238,4 +238,7 @@ pub struct EuvFileExplorer {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_toggle_dir: Option<EuvFileExplorerToggleCallback>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

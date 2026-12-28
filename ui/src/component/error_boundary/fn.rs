@@ -29,6 +29,8 @@ pub(crate) fn fault_origin_label(origin: FaultOrigin) -> &'static str {
 /// - `ErrorBoundaryTelemetry` - Cumulative boundary fault and recovery telemetry.
 /// - `ErrorBoundaryRetryHandle` - Handle enabling retry or circuit-breaker reset.
 /// - `ThemeTokens` - Base theme tokens (resolved live against ambient theme switches).
+/// - `Option<Edges>` - Optional custom padding applied inside the fallback card body.
+/// - `&EuvPartStyles` - Per-sub-part style overrides applied to fallback regions.
 ///
 /// # Returns
 ///
@@ -39,6 +41,8 @@ pub(crate) fn render_default_error_boundary_fallback(
     telemetry: ErrorBoundaryTelemetry,
     retry: ErrorBoundaryRetryHandle,
     base_tokens: ThemeTokens,
+    fallback_padding: Option<Edges>,
+    parts: &EuvPartStyles,
 ) -> NodeId {
     let live_tokens: ThemeTokens = use_live_tokens(base_tokens);
     let palette: ThemePalette = live_tokens.get_palette();
@@ -75,67 +79,115 @@ pub(crate) fn render_default_error_boundary_fallback(
         record.get_scope()
     );
     let details_open: Signal<bool> = Signal::new(false);
-    let card_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::AlignItems(AlignItems::Stretch)
-        Paint::Background(card_surf.get_bg())
-        Paint::Border(Border::new(geometry.get_border_width(), accent_color.multiply_alpha(0.55)))
-        Paint::Radius(Length::Number(geometry.get_radius_lg()))
-        Layout::Overflow(Overflow::Hidden)
-    };
-    let accent_bar_style: Style = style! {
-        Width::Size(Length::Number(ERROR_BOUNDARY_ACCENT_BAR_WIDTH))
-        Flex::Shrink(FlexFactor::None)
-        Paint::Background(accent_color)
-    };
-    let body_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Flex::Direction(FlexDirection::Column)
-        Space::Padding(Edges::all(SPACE_MD))
-        Space::Gap(Length::Number(ERROR_BOUNDARY_CARD_GAP))
-        Width::Min(Length::Number(0.0))
-    };
-    let header_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(ERROR_BOUNDARY_HEADER_GAP))
-    };
-    let title_style: Style = style! {
-        Text::Size(Length::Number(ERROR_BOUNDARY_FONT_TITLE))
-        Text::Weight(FontWeight::SemiBold)
-        Text::Color(card_surf.get_fg())
-    };
-    let subtitle_style: Style = style! {
-        Text::Size(Length::Number(ERROR_BOUNDARY_FONT_BODY))
-        Text::Color(palette.get_muted_foreground())
-    };
-    let msg_box_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Column)
-        Space::Padding(Edges::all(ERROR_BOUNDARY_MSG_PADDING))
-        Paint::Background(muted_surf.get_bg())
-        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-        Paint::Radius(Length::Number(geometry.get_radius_md()))
-    };
-    let msg_text_style: Style = style! {
-        Text::Size(Length::Number(ERROR_BOUNDARY_FONT_MONO))
-        Text::Weight(FontWeight::Medium)
-        Text::Color(card_surf.get_fg())
-    };
+    let wrapper_style: Style = parts.apply(
+        EuvUiPart::Container,
+        style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Max(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Layout::Overflow(Overflow::Scroll)
+        },
+    );
+    let card_style: Style = parts.apply(
+        EuvUiPart::Panel,
+        style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Stretch)
+            Flex::Shrink(FlexFactor::None)
+            Paint::Background(card_surf.get_bg())
+            Paint::Border(Border::new(geometry.get_border_width(), accent_color.multiply_alpha(0.55)))
+            Paint::Radius(Length::Number(geometry.get_radius_lg()))
+            Layout::Overflow(Overflow::Hidden)
+        },
+    );
+    let accent_bar_style: Style = parts.apply(
+        EuvUiPart::Indicator,
+        style! {
+            Width::Size(Length::Number(ERROR_BOUNDARY_ACCENT_BAR_WIDTH))
+            Flex::Shrink(FlexFactor::None)
+            Paint::Background(accent_color)
+        },
+    );
+    let resolved_padding: Edges = fallback_padding.unwrap_or_else(|| Edges::all(SPACE_MD));
+    let body_style: Style = parts.apply(
+        EuvUiPart::Body,
+        style! {
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Flex::Direction(FlexDirection::Column)
+            Space::Padding(resolved_padding)
+            Space::Gap(Length::Number(ERROR_BOUNDARY_CARD_GAP))
+            Width::Min(Length::Number(0.0))
+        },
+    );
+    let header_row_style: Style = parts.apply(
+        EuvUiPart::Header,
+        style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(ERROR_BOUNDARY_HEADER_GAP))
+        },
+    );
+    let title_style: Style = parts.apply(
+        EuvUiPart::Title,
+        style! {
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(ERROR_BOUNDARY_FONT_TITLE))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(card_surf.get_fg())
+            Text::Overflow(TextOverflow::Wrap)
+        },
+    );
+    let subtitle_style: Style = parts.apply(
+        EuvUiPart::Subtitle,
+        style! {
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(ERROR_BOUNDARY_FONT_BODY))
+            Text::Color(palette.get_muted_foreground())
+            Text::Overflow(TextOverflow::Wrap)
+        },
+    );
+    let msg_box_style: Style = parts.apply(
+        EuvUiPart::Error,
+        style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Padding(Edges::all(ERROR_BOUNDARY_MSG_PADDING))
+            Paint::Background(muted_surf.get_bg())
+            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+            Paint::Radius(Length::Number(geometry.get_radius_md()))
+        },
+    );
+    let msg_text_style: Style = parts.apply(
+        EuvUiPart::Code,
+        style! {
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(ERROR_BOUNDARY_FONT_MONO))
+            Text::Weight(FontWeight::Medium)
+            Text::Color(card_surf.get_fg())
+            Text::Overflow(TextOverflow::Wrap)
+        },
+    );
     let details_host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
     };
-    let actions_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(ERROR_BOUNDARY_HEADER_GAP))
-    };
+    let actions_row_style: Style = parts.apply(
+        EuvUiPart::Actions,
+        style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(ERROR_BOUNDARY_HEADER_GAP))
+        },
+    );
     let badge_tone: EuvTone = if is_tripped {
         EuvTone::Destructive
     } else {
@@ -212,8 +264,11 @@ pub(crate) fn render_default_error_boundary_fallback(
         Paint::Radius(Length::Number(geometry.get_radius_sm()))
     };
     let details_text_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Text::Size(Length::Number(ERROR_BOUNDARY_FONT_MONO))
         Text::Color(palette.get_muted_foreground())
+        Text::Overflow(TextOverflow::Wrap)
     };
     ctx.bind_children(details_host, move || {
         if !details_open.get() {
@@ -233,42 +288,45 @@ pub(crate) fn render_default_error_boundary_fallback(
     });
     let error_msg: String = record.get_message().clone();
     view! {
-        row {
-            style: card_style
-            role: A11yRole::Alert
-            a11y_label: a11y_label
-            a11y_live_region: A11yLiveRegion::Assertive
-            column {
-                style: accent_bar_style
-                a11y_hidden: true
-            }
-            column {
-                style: body_style
-                row {
-                    style: header_row_style
-                    { origin_badge }
-                    { scope_badge }
-                }
-                text {
-                    style: title_style
-                    { title_text }
-                }
-                text {
-                    style: subtitle_style
-                    { subtitle_text }
+        column {
+            style: wrapper_style
+            row {
+                style: card_style
+                role: A11yRole::Alert
+                a11y_label: a11y_label
+                a11y_live_region: A11yLiveRegion::Assertive
+                column {
+                    style: accent_bar_style
+                    a11y_hidden: true
                 }
                 column {
-                    style: msg_box_style
-                    text {
-                        style: msg_text_style
-                        { error_msg }
+                    style: body_style
+                    row {
+                        style: header_row_style
+                        { origin_badge }
+                        { scope_badge }
                     }
-                }
-                { details_host }
-                row {
-                    style: actions_row_style
-                    { retry_btn }
-                    { details_btn_host }
+                    text {
+                        style: title_style
+                        { title_text }
+                    }
+                    text {
+                        style: subtitle_style
+                        { subtitle_text }
+                    }
+                    column {
+                        style: msg_box_style
+                        text {
+                            style: msg_text_style
+                            { error_msg }
+                        }
+                    }
+                    { details_host }
+                    row {
+                        style: actions_row_style
+                        { retry_btn }
+                        { details_btn_host }
+                    }
                 }
             }
         }

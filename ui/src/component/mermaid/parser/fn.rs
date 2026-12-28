@@ -136,6 +136,9 @@ pub(crate) fn mermaid_diagram_title(diagram: &MermaidDiagram) -> String {
 pub(crate) fn parse_mermaid_color(spec: &str) -> Option<Color> {
     let trimmed: &str = spec.trim().trim_end_matches(';');
     if let Some(hex) = trimmed.strip_prefix('#') {
+        if !hex.is_ascii() {
+            return None;
+        }
         if hex.len() == 3 {
             let red_val: u8 = u8::from_str_radix(&hex[0..1], 16).ok()?;
             let green_val: u8 = u8::from_str_radix(&hex[1..2], 16).ok()?;

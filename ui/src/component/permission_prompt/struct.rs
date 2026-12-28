@@ -45,4 +45,7 @@ pub struct EuvPermissionPrompt {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_deny: Option<EventHandler>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

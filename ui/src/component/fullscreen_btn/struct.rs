@@ -57,4 +57,6 @@ pub struct EuvFullscreenButton {
     #[get_mut(skip)]
     #[prop(custom)]
     pub(crate) on_click: Option<EventHandler>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    pub(crate) parts: EuvPartStyles,
 }
