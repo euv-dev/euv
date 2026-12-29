@@ -58,7 +58,7 @@ scripts/
     ├── ci-parity-guard.py         # Local/CI parity checks
     ├── coverage_runner.py         # Coverage prefix runner for bounded UI test batches
     ├── e2e-all.sh                 # Formatting, lint, tests, target checks, markers, observability, and performance gates
-    ├── ui_verify.py               # Quick/matrix/full Example, shared UI, automation, and Agent test runner
+    ├── ui_verify.py               # Quick/matrix/full Showcase, shared UI, automation, and Agent test runner
     ├── workspace_tests.py         # Full workspace runner with serial timing-sensitive phases
     ├── test-cache-cargo.py        # Tests for dependency-cache and release-workflow policy
     ├── test-coverage-runner.py    # Tests for coverage scheduling
@@ -88,12 +88,12 @@ Build wrappers create release artifacts by default. Android, Wear OS, HarmonyOS,
 ## UI Verification
 
 ```bash
-python3 -B scripts/test/ui_verify.py example --suite quick
-python3 -B scripts/test/ui_verify.py example --suite matrix --json-out target/ui/matrix.json
+python3 -B scripts/test/ui_verify.py showcase --suite quick
+python3 -B scripts/test/ui_verify.py showcase --suite matrix --json-out target/ui/matrix.json
 python3 -B scripts/test/ui_verify.py both --suite quick --agent-root ../euv-agent
 ```
 
-The target defaults to `both`; use `example` when the sibling Agent checkout is unavailable. Suites are `quick`, `matrix`, and `full`. `--json-out` writes an `euv-ui-check/v1` report, including failures, and `--timeout` sets the overall wall-clock budget. See [UI-AUTOMATION.md](test/UI-AUTOMATION.md) for scheduling and evidence requirements.
+The target defaults to `both`; use `showcase` when the sibling Agent checkout is unavailable. Suites are `quick`, `matrix`, and `full`. `--json-out` writes an `euv-ui-check/v1` report, including failures, and `--timeout` sets the overall wall-clock budget. See [UI-AUTOMATION.md](test/UI-AUTOMATION.md) for scheduling and evidence requirements.
 
 ## Benchmarks and Reports
 
@@ -103,7 +103,7 @@ python3 -B scripts/bench/run-stress-report.py --runs 5 --write-report
 python3 -B scripts/bench/run-stress-report.py --json-out target/bench/summary.json --observability-out target/bench/observability.json
 ```
 
-By default, the runner builds `euv-performance` in release mode, aggregates warmed benchmark runs, and executes stress, observability, and automation gates. `--write-report` overwrites `performance/BENCHMARK_REPORT.md`; omit it to leave that file unchanged. The exit code still reports gate failures. `scripts/bench/stress-bench.sh` remains a compatibility wrapper and forwards the same flags. Run `python3 -B scripts/bench/run-stress-report.py --help` for build, skip, and ledger options.
+By default, the runner builds `euv-benchmarks` in release mode, aggregates warmed benchmark runs, and executes stress, observability, and automation gates. `--write-report` overwrites `benchmarks/BENCHMARK_REPORT.md`; omit it to leave that file unchanged. The exit code still reports gate failures. `scripts/bench/stress-bench.sh` remains a compatibility wrapper and forwards the same flags. Run `python3 -B scripts/bench/run-stress-report.py --help` for build, skip, and ledger options.
 
 ## Full Verification
 

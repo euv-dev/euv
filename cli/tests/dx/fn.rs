@@ -10,7 +10,7 @@ fn dx_args_parse_repeatable_comma_targets_groups_and_all_new_flags() {
         "--target",
         "macos,ios-sim",
         "-p",
-        "euv-example",
+        "euv-showcase",
         "--out-dir",
         "dist/custom",
         "--out-file",
@@ -288,6 +288,12 @@ wasm = true
         resolve_workspace_metadata(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
     assert_eq!(repo_ws.get_version(), env!("CARGO_PKG_VERSION"));
     assert!(repo_ws.find_package("euv-cli").is_some());
+    assert!(repo_ws.find_package("euv-showcase").is_some());
+    assert!(repo_ws.find_package("euv-benchmarks").is_some());
+    assert_eq!(
+        resolve_effective_package(&repo_ws, None, None).as_deref(),
+        Some("euv-showcase")
+    );
     drop(fs::remove_dir_all(&tmp_root));
 }
 

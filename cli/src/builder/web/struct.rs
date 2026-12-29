@@ -3,9 +3,9 @@ use super::*;
 /// Resolved Cargo package metadata needed for WebAssembly compilation and version verification.
 #[derive(Clone, Data, Debug, Eq, New, PartialEq)]
 pub struct WebPackageMetadata {
-    /// Cargo package name (e.g. `euv-example`).
+    /// Cargo package name (e.g. `euv-showcase`).
     pub(crate) package_name: String,
-    /// Snake-case compiled Rust library target name (e.g. `euv_example`).
+    /// Snake-case compiled Rust library target name (e.g. `euv_showcase`).
     pub(crate) lib_name: String,
     /// Dynamic semantic version resolved from `Cargo.toml`.
     pub(crate) version: String,

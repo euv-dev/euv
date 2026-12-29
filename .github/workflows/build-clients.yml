@@ -105,14 +105,14 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           if [ "${{ matrix.cli_target }}" = "linux" ]; then
             export EUV_LINUX_GLIBC="2.28"
-            cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-example --bin euv-example -p euv-cli --bin euv
+            cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-showcase --bin euv-showcase -p euv-cli --bin euv
           elif [ "${{ matrix.cli_target }}" = "windows" ]; then
             export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C target-feature=+crt-static"
-            cargo build --release --target "${{ matrix.target }}" -p euv-example --bin euv-example -p euv-cli --bin euv
+            cargo build --release --target "${{ matrix.target }}" -p euv-showcase --bin euv-showcase -p euv-cli --bin euv
           else
-            cargo build --release --target "${{ matrix.target }}" -p euv-example --bin euv-example -p euv-cli --bin euv
+            cargo build --release --target "${{ matrix.target }}" -p euv-showcase --bin euv-showcase -p euv-cli --bin euv
           fi
-          SHOWCASE_BIN="target/${{ matrix.target }}/release/euv-example${{ matrix.ext }}"
+          SHOWCASE_BIN="target/${{ matrix.target }}/release/euv-showcase${{ matrix.ext }}"
           if [ "${{ matrix.cli_target }}" = "linux" ]; then
             MAX_GLIBC="$(objdump -T "${SHOWCASE_BIN}" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)"
             echo "Verified Linux max GLIBC symbol: ${MAX_GLIBC:-none}"
@@ -131,7 +131,7 @@ jobs:
           "${HOST_CLI}" build \
             --target "${{ matrix.cli_target }}" \
             --rust-target "${{ matrix.target }}" \
-            --package euv-example \
+            --package euv-showcase \
             --app-name "Euv Showcase" \
             --bundle-id "dev.euv.showcase" \
             --release \
@@ -140,7 +140,7 @@ jobs:
             --installer "${OUT_DIR}/${INSTALLER_NAME}"
           test -s "${OUT_DIR}/${INSTALLER_NAME}"
           if [ "${{ matrix.smoke }}" = "true" ]; then
-            "${OUT_DIR}/euv-example${{ matrix.ext }}" --headless --software
+            "${OUT_DIR}/euv-showcase${{ matrix.ext }}" --headless --software
           fi
           printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
           ls -lh "${OUT_DIR}"
@@ -277,8 +277,8 @@ jobs:
             fi
             OUT_DIR="dist/client-macos-${ARCH}"
             INSTALLER_NAME="EuvShowcase-${VERSION}-macos-${INSTALLER_ARCH}.dmg"
-            cargo build --release --target "${TARGET}" -p euv-example --bin euv-example -p euv-cli --bin euv
-            otool -l "target/${TARGET}/release/euv-example" | grep -E "minos ${MACOSX_DEPLOYMENT_TARGET}|version ${MACOSX_DEPLOYMENT_TARGET}"
+            cargo build --release --target "${TARGET}" -p euv-showcase --bin euv-showcase -p euv-cli --bin euv
+            otool -l "target/${TARGET}/release/euv-showcase" | grep -E "minos ${MACOSX_DEPLOYMENT_TARGET}|version ${MACOSX_DEPLOYMENT_TARGET}"
             if [ "${SMOKE}" = "true" ]; then
               cp "target/${TARGET}/release/euv" "${HOST_CLI}"
               chmod +x "${HOST_CLI}"
@@ -286,7 +286,7 @@ jobs:
             "${HOST_CLI}" build \
               --target macos \
               --rust-target "${TARGET}" \
-              --package euv-example \
+              --package euv-showcase \
               --app-name "Euv Showcase" \
               --bundle-id "dev.euv.showcase" \
               --release \
@@ -295,7 +295,7 @@ jobs:
               --installer "${OUT_DIR}/${INSTALLER_NAME}"
             test -s "${OUT_DIR}/${INSTALLER_NAME}"
             if [ "${SMOKE}" = "true" ]; then
-              "${OUT_DIR}/euv-example" --headless --software
+              "${OUT_DIR}/euv-showcase" --headless --software
             fi
             printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
             ls -lh "${OUT_DIR}"
@@ -327,10 +327,10 @@ jobs:
             "ios-arm64:aarch64-apple-ios:true" \
             "ios-sim-x86_64:x86_64-apple-ios:false"; do
             IFS=':' read -r VARIANT TARGET CLEAN <<< "${entry}"
-            cargo build --release --target "${TARGET}" -p euv-example --lib
+            cargo build --release --target "${TARGET}" -p euv-showcase --lib
             OUT_DIR="dist/${VARIANT}"
             mkdir -p "${OUT_DIR}"
-            cp "target/${TARGET}/release/libeuv_example.rlib" "${OUT_DIR}/"
+            cp "target/${TARGET}/release/libeuv_showcase.rlib" "${OUT_DIR}/"
             printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
             ls -lh "${OUT_DIR}"
             if [ "${CLEAN}" = "true" ]; then

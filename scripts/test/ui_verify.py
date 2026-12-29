@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify real Example, shared UI, automation and Agent library tests in parallel."""
+"""Verify real Showcase, shared UI, automation and Agent library tests in parallel."""
 from __future__ import annotations
 
 import argparse
@@ -17,7 +17,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKSPACES = {
-    "example": ("cli-fast", ("euv-example", "euv-ui", "euv-automation")),
+    "showcase": ("cli-fast", ("euv-showcase", "euv-ui", "euv-automation")),
     "agent": ("fast", ("euv-agent-app",)),
 }
 # Exact libtest names, never substring filters. Matrix adds to quick; full runs all.
@@ -43,7 +43,7 @@ QUICK = {
         "tests::wave9::r#fn::wave9_navigation_settings_models_real_interaction_smoke",
         "tests::chat_ux_topology::r#fn::mounted_topology_tracks_real_subagent_streams_swarm_a2a_and_trailing_calls",
     ),
-    "euv_example": (
+    "euv_showcase": (
         "tests::showcase::components::r#fn::controls_page_interactions_switch_tabs_loading_and_steps",
         "tests::showcase::components::r#fn::forms_page_interactions_toggle_switch_pin_and_validation",
         "tests::showcase::e2e::r#fn::narrow_desktop_keeps_both_navigation_bars_interactive_while_scrolling",
@@ -142,7 +142,7 @@ MATRIX = {
         "tests::ux_duo_voice_call::r#fn::narrow_voice_call_long_cjk_caption_and_controls_remain_clean_at_2x_and_3x",
         "tests::ui_anomaly::r#fn::code_block_fullscreen_persists_across_resize_and_safe_area_events",
     ),
-    "euv_example": (
+    "euv_showcase": (
         "tests::inline_playability::r#fn::inline_quick_action_buttons_exist_and_work",
         "tests::showcase::components::r#fn::lab_page_bind_children_rebuilds_use_live_theme_after_mode_switch",
         "tests::showcase::e2e::r#fn::eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_charts",
@@ -584,7 +584,7 @@ def main():
     import uuid
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", choices=("example", "agent", "both"), nargs="?", default="both")
+    parser.add_argument("target", choices=("showcase", "agent", "both"), nargs="?", default="both")
     parser.add_argument("--suite", choices=("quick", "matrix", "full"), default="quick")
     parser.add_argument("--agent-root", type=Path, default=ROOT.parent / "euv-agent")
     parser.add_argument("--json-out", type=Path, help="write a separate euv-ui-check/v1 report, including failures")
@@ -592,7 +592,7 @@ def main():
     args = parser.parse_args()
     if args.timeout < 1:
         parser.error("--timeout must be positive")
-    roots = {"example": ROOT, "agent": args.agent_root.resolve()}
+    roots = {"showcase": ROOT, "agent": args.agent_root.resolve()}
     if args.target != "both":
         roots = {args.target: roots[args.target]}
     start = time.perf_counter()

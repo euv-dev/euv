@@ -3,7 +3,7 @@ use super::*;
 /// Configuration for building an iOS, iPadOS, or watchOS `.app` bundle in pure Rust.
 #[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct AppleBuildConfig {
-    /// Root directory of the `euv` workspace containing `Cargo.toml` and `example/`.
+    /// Root directory of the `euv` workspace containing `Cargo.toml` and `showcase/`.
     pub(crate) workspace_root: PathBuf,
     /// Selected Apple target kind (`IosSim`, `IpadSim`, `IosDevice`, `IpadDevice`, `WatchOsSim`, `WatchOsDevice`).
     #[get(type(copy))]

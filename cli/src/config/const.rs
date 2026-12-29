@@ -52,7 +52,7 @@ pub(crate) const KEY_CRATE_TYPE: &str = "crate-type";
 pub(crate) const TOKEN_CDYLIB: &str = "cdylib";
 pub(crate) const TOKEN_TRUE: &str = "true";
 pub(crate) const TOKEN_FALSE: &str = "false";
-pub(crate) const EXAMPLE_PKG_HINT: &str = "euv-example";
+pub(crate) const SHOWCASE_PKG_HINT: &str = "euv-showcase";
 pub(crate) const ERR_INVALID_EUV_TOML: &str = "invalid euv.toml syntax";
 pub(crate) const ERR_CARGO_MANIFEST_NOT_FOUND: &str =
     "could not locate Cargo.toml in current or ancestor directories";

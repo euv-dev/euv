@@ -300,7 +300,7 @@ class CacheWorkflowTests(unittest.TestCase):
         if PROJECT == "euv":
             self.assertIn("cargo build --profile cli-fast -p euv-cli", clients)
             self.assertIn("cargo build --profile cli-fast -p euv-cli", apk)
-            self.assertIn("libeuv_example.rlib", clients)
+            self.assertIn("libeuv_showcase.rlib", clients)
         else:
             self.assertIn("cargo build --release --target \"${{ matrix.target }}\" -p euv-agent-app --bin euv-agent", clients)
             self.assertIn("libeuv_agent_app.rlib", clients)

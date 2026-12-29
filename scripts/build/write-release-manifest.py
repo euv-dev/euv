@@ -47,13 +47,13 @@ def generate(dist, version):
 
 
 def main():
-    example_dir = Path(__file__).resolve().parents[2] / "example"
+    showcase_dir = Path(__file__).resolve().parents[2] / "showcase"
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dist", type=Path, default=example_dir / "www")
+    parser.add_argument("--dist", type=Path, default=showcase_dir / "www")
     parser.add_argument("--version")
     args = parser.parse_args()
     try:
-        version = read_workspace_version(example_dir / "Cargo.toml")
+        version = read_workspace_version(showcase_dir / "Cargo.toml")
     except ValueError as error:
         parser.error(str(error))
     if args.version is not None and args.version != version:

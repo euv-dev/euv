@@ -99,7 +99,7 @@ if "--skip" in args:
     phase = "parallel"
 elif "tests::video_worker_wake::" in args:
     phase = "strict"
-elif "euv-performance" in args:
+elif "euv-benchmarks" in args:
     phase = "performance"
 else:
     phase = "parallel"
@@ -132,7 +132,7 @@ def make_euv_fixture(root: Path) -> None:
         edition = "2024"
 
         [workspace]
-        members = ["core", "ordinary", "performance"]
+        members = ["core", "ordinary", "benchmarks"]
         resolver = "2"
 
         [profile.cli-fast]
@@ -308,17 +308,17 @@ def make_euv_fixture(root: Path) -> None:
         ''',
     )
     write(
-        root / "performance/Cargo.toml",
+        root / "benchmarks/Cargo.toml",
         '''
         [package]
-        name = "euv-performance"
+        name = "euv-benchmarks"
         version = "0.1.0"
         edition = "2024"
         autotests = false
         ''',
     )
     write(
-        root / "performance/src/lib.rs",
+        root / "benchmarks/src/lib.rs",
         '''
         #[cfg(test)]
         mod tests {
@@ -798,8 +798,8 @@ class WorkspaceSchedulerTests(unittest.TestCase):
             scheduled.stdout,
         )
         self.assertIn("clipboard _copy _paste _cut webview_sheet external_url", scheduled.stdout)
-        self.assertIn("-p euv-performance", scheduled.stdout)
-        self.assertIn("--workspace --exclude euv-performance", scheduled.stdout)
+        self.assertIn("-p euv-benchmarks", scheduled.stdout)
+        self.assertIn("--workspace --exclude euv-benchmarks", scheduled.stdout)
         self.assertIn(
             "--test-threads=3 --skip tests::video_worker_wake:: --skip test_blend_50k_triangle_performance_budget",
             scheduled.stdout,

@@ -10,7 +10,7 @@ fn create_temp_workspace(label: &str, version: &str) -> PathBuf {
         process::id()
     ));
     let _: io::Result<()> = fs::remove_dir_all(&root);
-    fs::create_dir_all(root.join("example")).unwrap();
+    fs::create_dir_all(root.join("showcase")).unwrap();
     fs::write(
         root.join("Cargo.toml"),
         format!("[workspace.package]\nversion = \"{version}\"\nedition = \"2024\"\n"),
@@ -659,10 +659,10 @@ fn miniapp_quickapp_and_wearable_projects_generate_all_ecosystems() {
 #[test]
 fn project_version_inherited_by_nested_mobile_and_ecosystem_builds() {
     let root: PathBuf = create_temp_workspace("nested-version", "1.2.3");
-    let member: PathBuf = root.join("example");
+    let member: PathBuf = root.join("showcase");
     fs::write(
         root.join("Cargo.toml"),
-        "[workspace]\nmembers = ['example']\n[workspace.package]\nversion = '2.7.9' # release\n",
+        "[workspace]\nmembers = ['showcase']\n[workspace.package]\nversion = '2.7.9' # release\n",
     )
     .unwrap();
     fs::write(
@@ -1684,4 +1684,193 @@ fn android_gles3_pbr_template_uploads_sky_view_proj_and_rebinds_base_vertex() {
     assert!(html.contains("arrayBuffer()"));
     assert!(html.contains("Demo &lt;App&gt;"));
     let _: io::Result<()> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn shared_wasm_host_plan_uses_showcase_paths_and_bindgen_out_name() {
+    let ws: PathBuf = PathBuf::from("/tmp/euv-ws");
+    let stage: PathBuf = PathBuf::from("/tmp/euv-stage");
+    for (release, profile, target_opt, expected_prefix) in [
+        (true, "release", Some("/tmp/euv-target"), "/tmp/euv-target"),
+        (false, "debug", Some("   "), "/tmp/euv-ws/target"),
+        (false, "debug", None, "/tmp/euv-ws/target"),
+    ] {
+        let (showcase_dir, raw_wasm, raw_js, args): (PathBuf, PathBuf, PathBuf, Vec<OsString>) =
+            resolve_shared_wasm_host_plan(&ws, &stage, target_opt, release);
+        assert_eq!(showcase_dir, ws.join("showcase"));
+        assert_eq!(raw_wasm, stage.join("euv_showcase_bg.wasm"));
+        assert_eq!(raw_js, stage.join("euv_showcase.js"));
+        let strs: Vec<String> = args
+            .iter()
+            .map(|a: &OsString| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(strs.iter().any(|s: &String| s == "euv_showcase"));
+        let wasm_arg: &String = strs.last().unwrap();
+        assert!(wasm_arg.starts_with(expected_prefix));
+        assert!(wasm_arg.ends_with(&format!("{profile}/euv_showcase.wasm")));
+    }
+}
+
+#[test]
+fn shared_wasm_host_runner_exercises_showcase_build_opt_fallback_and_reuse() {
+    let root: PathBuf = create_temp_workspace("shared-wasm-host-runner", "0.78.4");
+    let canonical_root: PathBuf = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+    let default_stage: PathBuf = canonical_root.join("target/mobile-hosts/euv-host-wasm");
+    let mut debug_cfg: SharedWasmHostConfig = SharedWasmHostConfig::default();
+    let _: &mut SharedWasmHostConfig = debug_cfg
+        .set_workspace_root(root.clone())
+        .set_release(false)
+        .set_skip_wasm_opt(false)
+        .set_reuse_existing(false);
+    let mut debug_calls: Vec<String> = Vec::new();
+    let debug_stage_ref: PathBuf = default_stage.clone();
+    let debug_root_ref: PathBuf = canonical_root.clone();
+    let debug_artifacts: SharedWasmHostArtifacts = build_shared_wasm_host_with_runner(
+        &debug_cfg,
+        |cmd: &Path,
+         args: &[&OsStr],
+         cwd: Option<&Path>,
+         envs: &[(&str, &OsStr)]|
+         -> io::Result<()> {
+            let cmd_name: String = cmd.to_string_lossy().into_owned();
+            let arg_list: Vec<String> = args
+                .iter()
+                .map(|a: &&OsStr| a.to_string_lossy().into_owned())
+                .collect();
+            debug_calls.push(cmd_name.clone());
+            if cmd_name == "cargo" {
+                assert_eq!(cwd, Some(debug_root_ref.join("showcase").as_path()));
+                assert!(envs.is_empty());
+                assert!(!arg_list.iter().any(|s: &String| s == "--release"));
+            } else if cmd_name == "wasm-bindgen" {
+                assert!(arg_list.iter().any(|s: &String| s == "euv_showcase"));
+                fs::write(debug_stage_ref.join("euv_showcase_bg.wasm"), b"\0asmdebug")?;
+                fs::write(
+                    debug_stage_ref.join("euv_showcase.js"),
+                    "let wasm_bindgen = {};",
+                )?;
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(debug_calls, vec!["cargo", "wasm-bindgen"]);
+    assert_eq!(debug_artifacts.get_wasm_bytes(), 9);
+    assert!(debug_artifacts.get_glue_cjs_path().is_file());
+    assert!(debug_artifacts.get_glue_esm_path().is_file());
+    let mut reuse_cfg: SharedWasmHostConfig = SharedWasmHostConfig::default();
+    let _: &mut SharedWasmHostConfig = reuse_cfg
+        .set_workspace_root(root.clone())
+        .set_stage_dir(Some(default_stage.clone()))
+        .set_reuse_existing(true);
+    let reused: SharedWasmHostArtifacts = build_shared_wasm_host(&reuse_cfg).unwrap();
+    assert_eq!(reused.get_wasm_bytes(), 9);
+    assert_eq!(reused.get_wasm_path(), debug_artifacts.get_wasm_path());
+    let opt_stage: PathBuf = root.join("stage-opt");
+    let mut rel_opt_cfg: SharedWasmHostConfig = SharedWasmHostConfig::default();
+    let _: &mut SharedWasmHostConfig = rel_opt_cfg
+        .set_workspace_root(root.clone())
+        .set_stage_dir(Some(opt_stage.clone()))
+        .set_release(true)
+        .set_skip_wasm_opt(false)
+        .set_reuse_existing(false);
+    let mut opt_calls: Vec<String> = Vec::new();
+    let opt_stage_ref: PathBuf = opt_stage.clone();
+    let opt_artifacts: SharedWasmHostArtifacts = build_shared_wasm_host_with_runner(
+        &rel_opt_cfg,
+        |cmd: &Path,
+         args: &[&OsStr],
+         _cwd: Option<&Path>,
+         envs: &[(&str, &OsStr)]|
+         -> io::Result<()> {
+            let cmd_name: String = cmd.to_string_lossy().into_owned();
+            let arg_list: Vec<String> = args
+                .iter()
+                .map(|a: &&OsStr| a.to_string_lossy().into_owned())
+                .collect();
+            opt_calls.push(cmd_name.clone());
+            if cmd_name == "cargo" {
+                assert!(arg_list.iter().any(|s: &String| s == "--release"));
+                assert_eq!(envs.len(), 1);
+            } else if cmd_name == "wasm-bindgen" {
+                fs::write(
+                    opt_stage_ref.join("euv_showcase_bg.wasm"),
+                    b"\0asmraw123456",
+                )?;
+                fs::write(
+                    opt_stage_ref.join("euv_showcase.js"),
+                    "let wasm_bindgen = {};",
+                )?;
+            } else if cmd_name == "wasm-opt" {
+                fs::write(opt_stage_ref.join("euv_app.wasm.tmp"), b"\0asmopt")?;
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(opt_calls, vec!["cargo", "wasm-bindgen", "wasm-opt"]);
+    assert_eq!(opt_artifacts.get_wasm_bytes(), 7);
+    let fallback_stage: PathBuf = root.join("stage-fallback");
+    let mut rel_fb_cfg: SharedWasmHostConfig = SharedWasmHostConfig::default();
+    let _: &mut SharedWasmHostConfig = rel_fb_cfg
+        .set_workspace_root(root.clone())
+        .set_stage_dir(Some(fallback_stage.clone()))
+        .set_release(true)
+        .set_skip_wasm_opt(false)
+        .set_reuse_existing(false);
+    let fb_stage_ref: PathBuf = fallback_stage.clone();
+    let fb_artifacts: SharedWasmHostArtifacts = build_shared_wasm_host_with_runner(
+        &rel_fb_cfg,
+        |cmd: &Path,
+         _args: &[&OsStr],
+         _cwd: Option<&Path>,
+         _envs: &[(&str, &OsStr)]|
+         -> io::Result<()> {
+            let cmd_name: String = cmd.to_string_lossy().into_owned();
+            if cmd_name == "wasm-bindgen" {
+                fs::write(fb_stage_ref.join("euv_showcase_bg.wasm"), b"\0asmfallback")?;
+                fs::write(
+                    fb_stage_ref.join("euv_showcase.js"),
+                    "let wasm_bindgen = {};",
+                )?;
+            } else if cmd_name == "wasm-opt" {
+                return Err(Error::new(ErrorKind::NotFound, "wasm-opt unavailable"));
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(fb_artifacts.get_wasm_bytes(), 12);
+    let missing_stage: PathBuf = root.join("stage-missing");
+    let mut missing_cfg: SharedWasmHostConfig = SharedWasmHostConfig::default();
+    let _: &mut SharedWasmHostConfig = missing_cfg
+        .set_workspace_root(root.clone())
+        .set_stage_dir(Some(missing_stage.clone()))
+        .set_release(false)
+        .set_reuse_existing(false);
+    let missing_wasm: io::Result<SharedWasmHostArtifacts> = build_shared_wasm_host_with_runner(
+        &missing_cfg,
+        |_cmd: &Path,
+         _args: &[&OsStr],
+         _cwd: Option<&Path>,
+         _envs: &[(&str, &OsStr)]|
+         -> io::Result<()> { Ok(()) },
+    );
+    assert_eq!(missing_wasm.unwrap_err().kind(), ErrorKind::NotFound);
+    let missing_js_ref: PathBuf = missing_stage.clone();
+    let missing_js: io::Result<SharedWasmHostArtifacts> = build_shared_wasm_host_with_runner(
+        &missing_cfg,
+        |cmd: &Path,
+         _args: &[&OsStr],
+         _cwd: Option<&Path>,
+         _envs: &[(&str, &OsStr)]|
+         -> io::Result<()> {
+            if cmd == Path::new("wasm-bindgen") {
+                fs::write(missing_js_ref.join("euv_showcase_bg.wasm"), b"\0asm")?;
+            }
+            Ok(())
+        },
+    );
+    assert_eq!(missing_js.unwrap_err().kind(), ErrorKind::NotFound);
+    let _: io::Result<()> = fs::remove_dir_all(&root);
 }

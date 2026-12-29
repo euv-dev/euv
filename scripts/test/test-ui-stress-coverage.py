@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Verify 100% of renderable Euv* UI components are covered by euv-performance stress tests.
+"""Verify 100% of renderable Euv* UI components are covered by euv-benchmarks stress tests.
 
 Scans every public `Euv*` component struct in `ui/src/component/` (and `ui/src/router/`)
 that exposes a `pub fn render` or `pub fn mount_with` widget entrypoint, and asserts that
-every single widget is instantiated inside `performance/src/` stress/benchmark harnesses.
+every single widget is instantiated inside `benchmarks/src/` stress/benchmark harnesses.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ COMPONENT_ROOTS: tuple[pathlib.Path, ...] = (
     REPO_ROOT / "ui" / "src" / "component",
     REPO_ROOT / "ui" / "src" / "router",
 )
-PERF_SRC_ROOT: pathlib.Path = REPO_ROOT / "performance" / "src"
+PERF_SRC_ROOT: pathlib.Path = REPO_ROOT / "benchmarks" / "src"
 
 STRUCT_RE = re.compile(r"^pub struct (Euv[A-Za-z0-9_]+)\b", re.MULTILINE)
 IMPL_WIDGET_RE = re.compile(
@@ -73,7 +73,7 @@ def discover_renderable_widgets() -> set[str]:
 
 
 def collect_perf_source_text() -> str:
-    """Concatenate all Rust sources under `performance/src/`."""
+    """Concatenate all Rust sources under `benchmarks/src/`."""
     chunks: list[str] = []
     for rs_file in sorted(PERF_SRC_ROOT.rglob("*.rs")):
         chunks.append(rs_file.read_text(encoding="utf-8"))
@@ -104,7 +104,7 @@ def main() -> int:
             missing.append(widget)
     if missing:
         sys.stderr.write(
-            f"FAIL: {len(missing)}/{len(widgets)} renderable Euv* UI components are NOT covered by euv-performance stress tests:\n"
+            f"FAIL: {len(missing)}/{len(widgets)} renderable Euv* UI components are NOT covered by euv-benchmarks stress tests:\n"
         )
         for name in missing:
             sys.stderr.write(f"  - {name}\n")

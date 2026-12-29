@@ -93,7 +93,7 @@ pub struct SceneErrorBoundaryConfig {
     /// Optional style overrides applied to the boundary host container.
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
-    /// Optional external reset key payload stored opaquely for bridge layers (e.g. `Signal<u64>` in `euv-binding`).
+    /// Optional external reset key payload stored opaquely for reactive bridge layers.
     #[debug(skip)]
     #[get(skip)]
     #[get_mut(skip)]

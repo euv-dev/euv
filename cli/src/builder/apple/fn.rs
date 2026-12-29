@@ -368,7 +368,7 @@ fn generate_ios_host_files(
 pub const HOST_RENDER_MODE: RenderMode = {render_expr};\n"
     );
     let root_escaped: String = escape_toml_path(workspace_root);
-    let example_escaped: String = escape_toml_path(&workspace_root.join(MOBILE_DIR_EXAMPLE));
+    let showcase_escaped: String = escape_toml_path(&workspace_root.join(MOBILE_DIR_SHOWCASE));
     let cargo_toml: String = format!(
         "[workspace]\n\n\
 [package]\n\
@@ -379,7 +379,7 @@ edition = \"2024\"\n\n\
 crate-type = [\"staticlib\"]\n\n\
 [dependencies]\n\
 euv = {{ path = \"{root_escaped}\" }}\n\
-euv-example = {{ path = \"{example_escaped}\" }}\n\n\
+euv-showcase = {{ path = \"{showcase_escaped}\" }}\n\n\
 [profile.dev]\n\
 incremental = false\n\n\
 [profile.release]\n\
@@ -448,7 +448,7 @@ fn generate_watchos_host_files(
     fs::create_dir_all(&iconset_dir)?;
     fs::create_dir_all(out_dir.join(APPLE_LIBS_DIR_NAME))?;
     let root_escaped: String = escape_toml_path(workspace_root);
-    let example_escaped: String = escape_toml_path(&workspace_root.join(MOBILE_DIR_EXAMPLE));
+    let showcase_escaped: String = escape_toml_path(&workspace_root.join(MOBILE_DIR_SHOWCASE));
     let cargo_toml: String = format!(
         "[package]\n\
 name = \"euv-watchos-host\"\n\
@@ -459,7 +459,7 @@ edition = \"2024\"\n\n\
 crate-type = [\"staticlib\"]\n\n\
 [dependencies]\n\
 euv = {{ path = \"{root_escaped}\" }}\n\
-euv-example = {{ path = \"{example_escaped}\" }}\n\n\
+euv-showcase = {{ path = \"{showcase_escaped}\" }}\n\n\
 [profile.dev]\n\
 incremental = false\n\n\
 [profile.release]\n\

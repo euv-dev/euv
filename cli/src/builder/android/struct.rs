@@ -34,7 +34,7 @@ pub struct AndroidToolchain {
 /// Configuration for building a native Rust + JNI Android or Wear OS APK.
 #[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct AndroidBuildConfig {
-    /// Root path of the `euv` workspace containing `Cargo.toml` and `example/`.
+    /// Root path of the `euv` workspace containing `Cargo.toml` and `showcase/`.
     pub(crate) workspace_root: PathBuf,
     /// Android device kind (`Phone` or `WearOs`).
     #[get(type(copy))]

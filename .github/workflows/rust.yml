@@ -161,7 +161,7 @@ jobs:
           '
       - name: verify showcase interactions and component behavior
         timeout-minutes: 20
-        run: python3 -B scripts/test/ui_verify.py example --suite quick --json-out target/ui/quick.json --timeout 900
+        run: python3 -B scripts/test/ui_verify.py showcase --suite quick --json-out target/ui/quick.json --timeout 900
       - name: upload ui verification report
         if: always()
         uses: actions/upload-artifact@v4
@@ -274,7 +274,7 @@ jobs:
         run: |
           cargo clippy -p euv-ui --no-default-features --all-targets -- -D warnings
           cargo clippy --all-features --workspace --all-targets -- -D warnings
-          cargo clippy --manifest-path performance/Cargo.toml --all-targets --no-default-features -- -D warnings
+          cargo clippy --manifest-path benchmarks/Cargo.toml --all-targets --no-default-features -- -D warnings
 
   platform-checks:
     name: platform-checks-${{ matrix.group }}
@@ -351,7 +351,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --profile cli-fast -p euv-cli
-          cargo run --profile cli-fast -p euv-example -- --headless --software
+          cargo run --profile cli-fast -p euv-showcase -- --headless --software
           cargo run --profile cli-fast -p euv-docs -- --headless
           ./target/cli-fast/euv doctor
           ./target/cli-fast/euv build --target all --plan
@@ -377,7 +377,7 @@ jobs:
           python3 scripts/test/test-ui-stress-coverage.py
           python3 scripts/bench/ci-perf-ratchet.py --self-test
           bash scripts/bench/stress-bench.sh --json-out dist/bench/stress-report.json
-          python3 scripts/bench/ci-perf-ratchet.py --current dist/bench/stress-report.json --baseline performance/observability/baselines/ci-perf-baseline.json
+          python3 scripts/bench/ci-perf-ratchet.py --current dist/bench/stress-report.json --baseline benchmarks/observability/baselines/ci-perf-baseline.json
       - name: upload stress benchmark report artifact
         uses: actions/upload-artifact@v4
         with:
@@ -644,14 +644,14 @@ jobs:
           STAGE_DIR="dist/client-${{ matrix.platform }}-${{ matrix.arch }}"
           if [ "${{ matrix.platform }}" = "linux" ]; then
             export EUV_LINUX_GLIBC="2.28"
-            cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-example --bin euv-example -p euv-cli --bin euv
+            cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-showcase --bin euv-showcase -p euv-cli --bin euv
           elif [ "${{ matrix.platform }}" = "windows" ]; then
             export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C target-feature=+crt-static"
-            cargo build --release --target "${{ matrix.target }}" -p euv-example --bin euv-example -p euv-cli --bin euv
+            cargo build --release --target "${{ matrix.target }}" -p euv-showcase --bin euv-showcase -p euv-cli --bin euv
           else
-            cargo build --release --target "${{ matrix.target }}" -p euv-example --bin euv-example -p euv-cli --bin euv
+            cargo build --release --target "${{ matrix.target }}" -p euv-showcase --bin euv-showcase -p euv-cli --bin euv
           fi
-          SHOWCASE_BIN="target/${{ matrix.target }}/release/euv-example${{ matrix.ext }}"
+          SHOWCASE_BIN="target/${{ matrix.target }}/release/euv-showcase${{ matrix.ext }}"
           CLI_BIN="target/${{ matrix.target }}/release/euv${{ matrix.ext }}"
           test -f "${SHOWCASE_BIN}"
           test -f "${CLI_BIN}"
@@ -673,7 +673,7 @@ jobs:
           "${HOST_CLI}" build \
             --target "${{ matrix.platform }}" \
             --rust-target "${{ matrix.target }}" \
-            --package euv-example \
+            --package euv-showcase \
             --include-cli \
             --app-name "Euv Showcase" \
             --bundle-id "dev.euv.showcase" \
@@ -748,7 +748,7 @@ jobs:
           test -s "dist/web/dynamic.wasm"
           cp "dist/web/dynamic.wasm" "dist/release-assets/euv-${VERSION}-dynamic.wasm"
           ./target/cli-fast/euv update build-guest \
-            --package euv-example \
+            --package euv-showcase \
             --version "${VERSION}" \
             --out "dist/release-assets/euv-${VERSION}-guest.wasm" \
             --gzip \
@@ -835,8 +835,8 @@ jobs:
             INSTALLER_NAME="EuvShowcase-${VERSION}-macos-${ARCH}.dmg"
             STAGE_DIR="dist/client-macos-${ARCH}"
             OUT_ASSETS="dist/release-assets-macos-${ARCH}"
-            cargo build --release --target "${TARGET}" -p euv-example --bin euv-example -p euv-cli --bin euv
-            SHOWCASE_BIN="target/${TARGET}/release/euv-example"
+            cargo build --release --target "${TARGET}" -p euv-showcase --bin euv-showcase -p euv-cli --bin euv
+            SHOWCASE_BIN="target/${TARGET}/release/euv-showcase"
             CLI_BIN="target/${TARGET}/release/euv"
             test -f "${SHOWCASE_BIN}"
             test -f "${CLI_BIN}"
@@ -850,7 +850,7 @@ jobs:
             "${HOST_CLI}" build \
               --target macos \
               --rust-target "${TARGET}" \
-              --package euv-example \
+              --package euv-showcase \
               --include-cli \
               --app-name "Euv Showcase" \
               --bundle-id "dev.euv.showcase" \
@@ -888,9 +888,9 @@ jobs:
             OUT_ASSETS="dist/release-assets-${VARIANT}"
             ASSET_NAME="EuvShowcase-${VERSION}-${VARIANT}.tar.gz"
             STAGE_DIR="dist/${VARIANT}"
-            cargo build --release --target "${TARGET}" -p euv-example --lib
+            cargo build --release --target "${TARGET}" -p euv-showcase --lib
             mkdir -p "${STAGE_DIR}" "${OUT_ASSETS}"
-            cp "target/${TARGET}/release/libeuv_example.rlib" "${STAGE_DIR}/"
+            cp "target/${TARGET}/release/libeuv_showcase.rlib" "${STAGE_DIR}/"
             cp README.md "${STAGE_DIR}/README.md"
             printf '%s' "$VERSION" > "${STAGE_DIR}/VERSION"
             tar -czf "${OUT_ASSETS}/${ASSET_NAME}" -C "${STAGE_DIR}" .
@@ -1166,8 +1166,8 @@ jobs:
             "euv-automation"
             "euv-cli"
             "euv-docs"
-            "euv-example"
-            "euv-performance"
+            "euv-showcase"
+            "euv-benchmarks"
           )
           NOTES_FILE="$(mktemp)"
           trap 'rm -f "$NOTES_FILE"' EXIT

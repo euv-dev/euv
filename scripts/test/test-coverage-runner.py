@@ -109,7 +109,7 @@ fn record(name: &str) {
         self.root = Path(owner.name)
         self.records = self.root / "records"
         self.records.mkdir()
-        self.binary = self.root / "euv_example-1122334455667788"
+        self.binary = self.root / "euv_showcase-1122334455667788"
         subprocess.run(["rustc", "--edition=2021", "--test", "-", "-o", str(self.binary)],
                        input=source, text=True, check=True, timeout=60)
 
@@ -138,7 +138,7 @@ fn record(name: &str) {
         self.assertEqual([p.name for p in self.records.iterdir()], ["route"])
 
     def test_empty_ui_inventory_fails_for_both_clients(self):
-        for name in ("euv_example", "euv_agent_app"):
+        for name in ("euv_showcase", "euv_agent_app"):
             self.binary = self.root / (name + "-1122334455667788")
             subprocess.run(["rustc", "--edition=2021", "--test", "-", "-o", str(self.binary)],
                            input="", text=True, check=True, timeout=60)

@@ -200,7 +200,7 @@ pub(crate) fn parse_wearable_vendors(raw: &str) -> io::Result<Vec<WearableVendor
 ///
 /// # Arguments
 ///
-/// - `&str` - Raw `euv_example.js` text emitted by `wasm-bindgen --target no-modules`.
+/// - `&str` - Raw `euv_showcase.js` text emitted by `wasm-bindgen --target no-modules`.
 ///
 /// # Returns
 ///
@@ -239,6 +239,54 @@ pub(crate) fn patch_wasm_host_glue(raw_no_modules_js: &str) -> (String, String) 
     (cjs_out, esm_out)
 }
 
+/// Resolves the showcase source directory, compiled WASM input, `wasm-bindgen` output paths, and CLI argument list for the shared WASM host core.
+///
+/// # Arguments
+///
+/// - `&Path` - Absolute workspace root path.
+/// - `&Path` - Staging output directory for `wasm-bindgen` artifacts.
+/// - `Option<&str>` - Optional explicit `CARGO_TARGET_DIR` override string.
+/// - `bool` - Whether the release Cargo profile is selected.
+///
+/// # Returns
+///
+/// - `(PathBuf, PathBuf, PathBuf, Vec<OsString>)` - Tuple of `(showcase_dir, raw_wasm, raw_js, bindgen_args)`.
+#[must_use]
+pub(crate) fn resolve_shared_wasm_host_plan(
+    workspace_root: &Path,
+    stage_dir: &Path,
+    target_dir_override: Option<&str>,
+    release: bool,
+) -> (PathBuf, PathBuf, PathBuf, Vec<OsString>) {
+    let showcase_dir: PathBuf = workspace_root.join(MOBILE_DIR_SHOWCASE);
+    let target_dir: PathBuf = match target_dir_override {
+        Some(raw) if !raw.trim().is_empty() => PathBuf::from(raw),
+        _ => workspace_root.join(MOBILE_DIR_TARGET),
+    };
+    let profile_dir: &str = if release {
+        MOBILE_DIR_RELEASE
+    } else {
+        MOBILE_DIR_DEBUG
+    };
+    let wasm_input: PathBuf = target_dir
+        .join(ECO_WASM32_TRIPLE)
+        .join(profile_dir)
+        .join(SHOWCASE_WASM_FILE);
+    let raw_wasm: PathBuf = stage_dir.join(SHOWCASE_BG_WASM_FILE);
+    let raw_js: PathBuf = stage_dir.join(SHOWCASE_JS_FILE);
+    let bindgen_args: Vec<OsString> = vec![
+        OsString::from(MOBILE_ARG_TARGET),
+        OsString::from(ARG_NO_MODULES),
+        OsString::from(ECO_ARG_NO_TYPESCRIPT),
+        OsString::from(ECO_ARG_OUT_DIR),
+        stage_dir.as_os_str().to_os_string(),
+        OsString::from(ECO_ARG_OUT_NAME),
+        OsString::from(ARG_OUT_NAME_SHOWCASE),
+        wasm_input.into_os_string(),
+    ];
+    (showcase_dir, raw_wasm, raw_js, bindgen_args)
+}
+
 /// Compiles the shared zero-SIMD WebAssembly host core (`euv_app.wasm` + CJS/ESM glue) in pure Rust.
 ///
 /// # Arguments
@@ -251,6 +299,26 @@ pub(crate) fn patch_wasm_host_glue(raw_no_modules_js: &str) -> (String, String) 
 pub(crate) fn build_shared_wasm_host(
     config: &SharedWasmHostConfig,
 ) -> io::Result<SharedWasmHostArtifacts> {
+    build_shared_wasm_host_with_runner(config, run_checked_command)
+}
+
+/// Compiles the shared zero-SIMD WebAssembly host core using an injected command runner.
+///
+/// # Arguments
+///
+/// - `&SharedWasmHostConfig` - Workspace root, staging directory, release flag, and optimization options.
+/// - `F` - Command execution callback invoked for `cargo`, `wasm-bindgen`, and optional `wasm-opt`.
+///
+/// # Returns
+///
+/// - `io::Result<SharedWasmHostArtifacts>` - Paths and byte size of the built host WASM core.
+pub(crate) fn build_shared_wasm_host_with_runner<T, F>(
+    config: &SharedWasmHostConfig,
+    mut runner: F,
+) -> io::Result<SharedWasmHostArtifacts>
+where
+    F: FnMut(&Path, &[&OsStr], Option<&Path>, &[(&str, &OsStr)]) -> io::Result<T>,
+{
     let workspace_root: PathBuf = resolve_absolute_path(config.get_workspace_root());
     let stage_dir: PathBuf = config
         .try_get_stage_dir()
@@ -273,7 +341,18 @@ pub(crate) fn build_shared_wasm_host(
         ));
     }
     fs::create_dir_all(&stage_dir)?;
-    let example_dir: PathBuf = workspace_root.join(MOBILE_DIR_EXAMPLE);
+    let target_override: Option<String> = env::var(ECO_ENV_CARGO_TARGET_DIR).ok();
+    let (showcase_dir, raw_wasm, raw_js, bindgen_owned): (
+        PathBuf,
+        PathBuf,
+        PathBuf,
+        Vec<OsString>,
+    ) = resolve_shared_wasm_host_plan(
+        &workspace_root,
+        &stage_dir,
+        target_override.as_deref(),
+        config.get_release(),
+    );
     let mut cargo_args: Vec<&OsStr> = vec![OsStr::new(MOBILE_ARG_BUILD)];
     if config.get_release() {
         cargo_args.push(OsStr::new(MOBILE_ARG_RELEASE));
@@ -290,43 +369,14 @@ pub(crate) fn build_shared_wasm_host(
     } else {
         &[]
     };
-    run_checked_command(
+    let _: T = runner(
         Path::new(MOBILE_CMD_CARGO),
         &cargo_args,
-        Some(&example_dir),
+        Some(&showcase_dir),
         cargo_envs,
     )?;
-    let target_dir: PathBuf = env::var(ECO_ENV_CARGO_TARGET_DIR)
-        .ok()
-        .filter(|val: &String| !val.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| workspace_root.join(MOBILE_DIR_TARGET));
-    let profile_dir: &str = if config.get_release() {
-        MOBILE_DIR_RELEASE
-    } else {
-        MOBILE_DIR_DEBUG
-    };
-    let wasm_input: PathBuf = target_dir
-        .join(ECO_WASM32_TRIPLE)
-        .join(profile_dir)
-        .join(EXAMPLE_WASM_FILE);
-    run_checked_command(
-        Path::new(ECO_CMD_WASM_BINDGEN),
-        &[
-            OsStr::new(MOBILE_ARG_TARGET),
-            OsStr::new(ARG_NO_MODULES),
-            OsStr::new(ECO_ARG_NO_TYPESCRIPT),
-            OsStr::new(ECO_ARG_OUT_DIR),
-            stage_dir.as_os_str(),
-            OsStr::new(ECO_ARG_OUT_NAME),
-            OsStr::new(ARG_OUT_NAME_EXAMPLE),
-            wasm_input.as_os_str(),
-        ],
-        None,
-        &[],
-    )?;
-    let raw_wasm: PathBuf = stage_dir.join(EXAMPLE_BG_WASM_FILE);
-    let raw_js: PathBuf = stage_dir.join(EXAMPLE_JS_FILE);
+    let bindgen_refs: Vec<&OsStr> = bindgen_owned.iter().map(OsString::as_os_str).collect();
+    let _: T = runner(Path::new(ECO_CMD_WASM_BINDGEN), &bindgen_refs, None, &[])?;
     if !raw_wasm.is_file() || !raw_js.is_file() {
         return Err(Error::new(
             ErrorKind::NotFound,
@@ -346,7 +396,7 @@ pub(crate) fn build_shared_wasm_host(
         opt_args.push(raw_wasm.as_os_str());
         opt_args.push(OsStr::new("-o"));
         opt_args.push(tmp_opt.as_os_str());
-        if run_checked_command(Path::new(ECO_CMD_WASM_OPT), &opt_args, None, &[]).is_ok() {
+        if runner(Path::new(ECO_CMD_WASM_OPT), &opt_args, None, &[]).is_ok() {
             fs::rename(&tmp_opt, &wasm_out)?;
             optimized = true;
         } else {
@@ -1138,7 +1188,7 @@ fn write_harmony_stage_model_files(
     let ability_ets: String =
         HARMONY_ENTRY_ABILITY_TEMPLATE.replace(PLACEHOLDER_DEVICE_TYPE, device_kind.as_label());
     let root_escaped: String = escape_toml_path(workspace_root);
-    let example_escaped: String = escape_toml_path(&workspace_root.join(MOBILE_DIR_EXAMPLE));
+    let showcase_escaped: String = escape_toml_path(&workspace_root.join(MOBILE_DIR_SHOWCASE));
     let rust_cargo_toml: String = format!(
         "[workspace]\n\n\
 [package]\n\
@@ -1149,7 +1199,7 @@ edition = \"2024\"\n\n\
 crate-type = [\"staticlib\"]\n\n\
 [dependencies]\n\
 euv = {{ path = \"{root_escaped}\" }}\n\
-euv-example = {{ path = \"{example_escaped}\" }}\n\n\
+euv-showcase = {{ path = \"{showcase_escaped}\" }}\n\n\
 [profile.dev]\n\
 incremental = false\n\n\
 [profile.release]\n\

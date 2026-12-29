@@ -10,19 +10,19 @@ Mandatory architectural, verification, coverage, panic-forensics, and governance
 
 - **Root-Cause Redesign Over Patchwork**: Fix architectural, layout, interaction, performance, and rendering flaws at their source rather than layering workarounds across themes, components, or platforms.
 
-| Crate             | Path           | Architectural Responsibility                                                                                     |
-| :---------------- | :------------- | :--------------------------------------------------------------------------------------------------------------- |
-| `euv`             | `src/`         | Umbrella facade crate re-exporting `euv-core`, `euv-reactive`, `euv-binding`, and `euv-macros` (never `euv-ui`). |
-| `euv-core`        | `core/`        | Pure imperative scene tree, layout, fonts, GPU/software/terminal renderers, media, OTA, and panic forensics.     |
-| `euv-reactive`    | `reactive/`    | Standalone GUI-free fine-grained reactive runtime (signals, memos, effects, scopes, resources, host hooks).      |
-| `euv-binding`     | `binding/`     | Strict one-directional bridge connecting `euv-reactive` and `euv-core` via extension traits and runtime hooks.   |
-| `euv-macros`      | `macros/`      | Zero-cost declarative UI, keyless style, reactive, lifecycle, event, and `Props` procedural macros.              |
-| `euv-ui`          | `ui/`          | Standalone adaptive component library, theme system, responsive shell/chrome policy, and router.                 |
-| `euv-cli`         | `cli/`         | Multi-target build/dev CLI, layered `euv fmt` formatter, `euv verify` protocol runner, and OTA server.           |
-| `euv-docs`        | `docs/`        | Zero-JS static and multi-locale WASM documentation site generator and viewer.                                    |
-| `euv-automation`  | `automation/`  | Headless automation, anomaly auditing, E2E replay, verification protocol engine, and `devtools` bridges.         |
-| `euv-performance` | `performance/` | Reproducible CPU/GPU/allocation/TTFF benchmarks, stress matrix, baselines, and protocol validators.              |
-| `euv-example`     | `example/`     | Modular cross-platform reference showcase exercising `euv`, `euv-ui`, media, and rendering engines.              |
+| Crate            | Path          | Architectural Responsibility                                                                                                                                |
+| :--------------- | :------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `euv`            | `src/`        | Umbrella facade crate re-exporting `euv-core`, `euv-reactive`, `euv-binding`, and `euv-macros` (never `euv-ui`).                                            |
+| `euv-core`       | `core/`       | Pure imperative scene tree, layout, fonts, GPU/software/terminal renderers, media, OTA, and panic forensics.                                                |
+| `euv-reactive`   | `reactive/`   | Standalone GUI-free fine-grained reactive runtime (signals, memos, effects, scopes, resources, host hooks).                                                 |
+| `euv-binding`    | `binding/`    | Strict one-directional reactive bridge connecting `euv-reactive` and `euv-core` for retained scene updates, lifecycle, routing, and platform event binding. |
+| `euv-macros`     | `macros/`     | Zero-cost declarative UI, keyless style, reactive, lifecycle, event, and `Props` procedural macros.                                                         |
+| `euv-ui`         | `ui/`         | Standalone adaptive component library, theme system, responsive shell/chrome policy, and router.                                                            |
+| `euv-cli`        | `cli/`        | Multi-target build/dev CLI, layered `euv fmt` formatter, `euv verify` protocol runner, and OTA server.                                                      |
+| `euv-docs`       | `docs/`       | Zero-JS static and multi-locale WASM documentation site generator and viewer.                                                                               |
+| `euv-automation` | `automation/` | Headless automation, anomaly auditing, E2E replay, verification protocol engine, and `devtools` bridges.                                                    |
+| `euv-benchmarks` | `benchmarks/` | Reproducible CPU/GPU/allocation/TTFF benchmarks, stress matrix, baselines, and protocol validators.                                                         |
+| `euv-showcase`   | `showcase/`   | Modular cross-platform reference showcase exercising `euv`, `euv-ui`, media, and rendering engines.                                                         |
 
 ---
 
@@ -57,5 +57,5 @@ Keep human-facing `README.md` files strictly free of AI/agent governance per `~/
 ### Mandatory Pre-Merge Gate Sequence
 
 1. **Formatting**: Run `cargo run -p euv-cli -- fmt` and `crate fmt` twice, then pass `crate fmt --check`, `cargo run -p euv-cli -- fmt --check`, and `cargo fmt --all -- --check`.
-2. **Static Analysis, Tests & Coverage**: Pass `cargo clippy -p euv-ui --no-default-features --all-targets -- -D warnings`, `cargo clippy --all-features --workspace --all-targets -- -D warnings`, `cargo clippy --manifest-path performance/Cargo.toml --all-targets --no-default-features -- -D warnings`, `cargo test --all-features --workspace`, `cargo run -p euv-cli -- verify --suite all`, `crate coverage --profile coverage --line-threshold 78 --branch-threshold 58 --inc-line-threshold 90 --inc-branch-threshold 70 --base-ref origin/master --show-missed`, `./scripts/test/e2e-all.sh`, plus `~/.agents/skills/rust-standards` and `~/.agents/skills/unit-testing-standards` gates.
+2. **Static Analysis, Tests & Coverage**: Pass `cargo clippy -p euv-ui --no-default-features --all-targets -- -D warnings`, `cargo clippy --all-features --workspace --all-targets -- -D warnings`, `cargo clippy --manifest-path benchmarks/Cargo.toml --all-targets --no-default-features -- -D warnings`, `cargo test --all-features --workspace`, `cargo run -p euv-cli -- verify --suite all`, `crate coverage --profile coverage --line-threshold 78 --branch-threshold 58 --inc-line-threshold 90 --inc-branch-threshold 70 --base-ref origin/master --show-missed`, `./scripts/test/e2e-all.sh`, plus `~/.agents/skills/rust-standards` and `~/.agents/skills/unit-testing-standards` gates.
 3. **Version Bump & PR Delivery**: Bump `[workspace.package].version`, run `crate sync`, verify client build scripts and docs, and deliver via PR per `~/.agents/skills/git-standards`.

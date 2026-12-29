@@ -70,9 +70,9 @@ Run `cargo run` to keep the desktop window open until you close it. For a one-fr
 **From a clone of this repository**, you can run the full showcase instead:
 
 ```sh
-cargo run -p euv-example
-cargo run -p euv-example -- --headless --software
-python3 -B scripts/test/ui_verify.py example --suite quick
+cargo run -p euv-showcase
+cargo run -p euv-showcase -- --headless --software
+python3 -B scripts/test/ui_verify.py showcase --suite quick
 ```
 
 ## IDE Go-to-Definition & Formatting

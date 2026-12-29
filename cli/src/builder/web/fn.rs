@@ -794,7 +794,7 @@ fn collect_files_if_dir(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
 ///
 /// # Returns
 ///
-/// - `String` - Snake-case library artifact stem (e.g. `euv_example`).
+/// - `String` - Snake-case library artifact stem (e.g. `euv_showcase`).
 fn resolve_lib_target_name(pkg_val: &Value, fallback_pkg: &str) -> String {
     if let Some(targets) = pkg_val.get(META_KEY_TARGETS).and_then(Value::as_array) {
         for target in targets.iter() {

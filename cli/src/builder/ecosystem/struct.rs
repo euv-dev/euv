@@ -3,7 +3,7 @@ use super::*;
 /// Configuration for building the shared zero-SIMD WebAssembly host core (`euv_app.wasm` + CJS/ESM glue).
 #[derive(Clone, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SharedWasmHostConfig {
-    /// Root path of the `euv` workspace containing `example/`.
+    /// Root path of the `euv` workspace containing `showcase/`.
     pub(crate) workspace_root: PathBuf,
     /// Optional staging directory overriding `target/mobile-hosts/euv-host-wasm`.
     pub(crate) stage_dir: Option<PathBuf>,

@@ -70,7 +70,7 @@ fn main() -> Result<(), String> {
 
 ## Verification
 
-From the workspace root, run `python3 -B scripts/test/ui_verify.py example` for quick UI and interaction checks. Use `both` with the sibling `euv-agent` checkout. See the [UI test matrix and failure replay guide](../scripts/test/UI-AUTOMATION.md) for expanded coverage.
+From the workspace root, run `python3 -B scripts/test/ui_verify.py showcase` for quick UI and interaction checks. Use `both` with the sibling `euv-agent` checkout. See the [UI test matrix and failure replay guide](../scripts/test/UI-AUTOMATION.md) for expanded coverage.
 
 ```sh
 cargo run -p euv-cli -- fmt --check
