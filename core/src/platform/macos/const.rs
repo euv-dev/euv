@@ -727,3 +727,78 @@ pub(crate) const OBJC_ENC_NSRANGE_RET: &str = "{_NSRange=QQ}@:\0";
 
 /// AppKit `NSEventTypeFlagsChanged` modifier-key event type code (`12`).
 pub(crate) const NS_EVENT_FLAGS_CHANGED: usize = 12;
+
+/// Objective-C protocol name for `NSDraggingDestination`.
+pub(crate) const OBJC_PROTO_NS_DRAGGING_DESTINATION: &str = "NSDraggingDestination\0";
+
+/// Objective-C selector for `registerForDraggedTypes:` on `NSView`.
+pub(crate) const OBJC_SEL_REGISTER_FOR_DRAGGED_TYPES: &str = "registerForDraggedTypes:\0";
+
+/// Objective-C selector for `arrayWithObjects:count:` on `NSArray`.
+pub(crate) const OBJC_SEL_ARRAY_WITH_OBJECTS_COUNT: &str = "arrayWithObjects:count:\0";
+
+/// Objective-C selector for `count` on `NSArray`.
+pub(crate) const OBJC_SEL_COUNT: &str = "count\0";
+
+/// Objective-C selector for `objectAtIndex:` on `NSArray`.
+pub(crate) const OBJC_SEL_OBJECT_AT_INDEX: &str = "objectAtIndex:\0";
+
+/// Objective-C selector for `draggingEntered:` on `NSDraggingDestination`.
+pub(crate) const OBJC_SEL_DRAGGING_ENTERED: &str = "draggingEntered:\0";
+
+/// Objective-C selector for `draggingUpdated:` on `NSDraggingDestination`.
+pub(crate) const OBJC_SEL_DRAGGING_UPDATED: &str = "draggingUpdated:\0";
+
+/// Objective-C selector for `draggingExited:` on `NSDraggingDestination`.
+pub(crate) const OBJC_SEL_DRAGGING_EXITED: &str = "draggingExited:\0";
+
+/// Objective-C selector for `prepareForDragOperation:` on `NSDraggingDestination`.
+pub(crate) const OBJC_SEL_PREPARE_FOR_DRAG_OPERATION: &str = "prepareForDragOperation:\0";
+
+/// Objective-C selector for `performDragOperation:` on `NSDraggingDestination`.
+pub(crate) const OBJC_SEL_PERFORM_DRAG_OPERATION: &str = "performDragOperation:\0";
+
+/// Objective-C selector for `wantsPeriodicDraggingUpdates` on `NSDraggingDestination`.
+pub(crate) const OBJC_SEL_WANTS_PERIODIC_DRAGGING_UPDATES: &str = "wantsPeriodicDraggingUpdates\0";
+
+/// Objective-C selector for `draggingPasteboard` on `NSDraggingInfo`.
+pub(crate) const OBJC_SEL_DRAGGING_PASTEBOARD: &str = "draggingPasteboard\0";
+
+/// Objective-C selector for `draggingLocation` on `NSDraggingInfo`.
+pub(crate) const OBJC_SEL_DRAGGING_LOCATION: &str = "draggingLocation\0";
+
+/// Objective-C selector for `pasteboardItems` on `NSPasteboard`.
+pub(crate) const OBJC_SEL_PASTEBOARD_ITEMS: &str = "pasteboardItems\0";
+
+/// Objective-C selector for `stringForType:` on `NSPasteboardItem`.
+pub(crate) const OBJC_SEL_STRING_FOR_TYPE: &str = "stringForType:\0";
+
+/// Objective-C selector for `propertyListForType:` on `NSPasteboard`.
+pub(crate) const OBJC_SEL_PROPERTY_LIST_FOR_TYPE: &str = "propertyListForType:\0";
+
+/// Objective-C selector for `filePathURL` on `NSURL`.
+pub(crate) const OBJC_SEL_FILE_PATH_URL: &str = "filePathURL\0";
+
+/// Objective-C selector for `isFileURL` on `NSURL`.
+pub(crate) const OBJC_SEL_IS_FILE_URL: &str = "isFileURL\0";
+
+/// Objective-C selector for `path` on `NSURL`.
+pub(crate) const OBJC_SEL_PATH: &str = "path\0";
+
+/// Objective-C method type encoding for `NSDragOperation (id, SEL, id)`.
+pub(crate) const OBJC_ENC_USIZE_ID_SEL_ID: &str = "Q@:@\0";
+
+/// Objective-C method type encoding for `BOOL (id, SEL)`.
+pub(crate) const OBJC_ENC_BOOL_ID_SEL: &str = "c@:\0";
+
+/// UTI string identifier for file URLs on macOS `NSPasteboard` (`NSPasteboardTypeFileURL`).
+pub(crate) const MACOS_PASTEBOARD_TYPE_FILE_URL: &str = "public.file-url";
+
+/// Legacy macOS pasteboard type identifier for dragged filename arrays (`NSFilenamesPboardType`).
+pub(crate) const MACOS_PASTEBOARD_TYPE_FILENAMES: &str = "NSFilenamesPboardType";
+
+/// AppKit `NSDragOperationNone` (`0`) indicating a drag payload is rejected.
+pub(crate) const NS_DRAG_OPERATION_NONE: usize = 0;
+
+/// AppKit `NSDragOperationCopy` (`1`) indicating dragged files can be dropped onto the window.
+pub(crate) const NS_DRAG_OPERATION_COPY: usize = 1;

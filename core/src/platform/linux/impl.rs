@@ -3265,3 +3265,178 @@ impl LinuxImeWindowState {
         }
     }
 }
+
+/// Thin Xlib FFI transport bridging `XdndHost` directly onto dynamically loaded `libX11.so.6` symbols.
+impl<'a> XdndHost for LinuxX11XdndHost<'a> {
+    /// Checks whether `source_win`'s `XdndTypeList` property contains `target_atom`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Xlib XDND host adapter.
+    /// - `u64` - Drag source X11 `Window` XID.
+    /// - `u64` - Interned `XdndTypeList` property atom.
+    /// - `u64` - Desired MIME type atom (`text/uri-list`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `target_atom` is listed by `source_win`.
+    fn type_list_contains(
+        &mut self,
+        source_win: u64,
+        type_list_atom: u64,
+        target_atom: u64,
+    ) -> bool {
+        let Self { syms, display } = self;
+        linux_x11_read_property_bytes(
+            syms,
+            *display,
+            source_win,
+            type_list_atom,
+            false,
+            X11_ATOM_TYPE,
+            32,
+        )
+        .is_some_and(|raw: Vec<u8>| XdndState::type_list_bytes_contains(&raw, target_atom))
+    }
+
+    /// Translates root-window physical `(root_x, root_y)` coordinates into logical client `Point` for `target_win`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Xlib XDND host adapter.
+    /// - `u64` - Target X11 `Window` XID.
+    /// - `i32` - Root-window X coordinate in physical pixels.
+    /// - `i32` - Root-window Y coordinate in physical pixels.
+    /// - `f32` - Window HiDPI scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `Point` - Logical window-local coordinate.
+    fn translate_root_to_window(
+        &mut self,
+        target_win: u64,
+        root_x: i32,
+        root_y: i32,
+        scale: f32,
+    ) -> Point {
+        let Self { syms, display } = self;
+        let safe_scale: f32 = XdndState::sanitize_scale(scale);
+        let (mut dst_x, mut dst_y, mut child): (i32, i32, u64) = (root_x, root_y, 0);
+        if !display.is_null()
+            && target_win != 0
+            && syms.default_screen != 0
+            && syms.root_window != 0
+            && syms.translate_coordinates != 0
+        {
+            // SAFETY: Standard Xlib coordinate translation from default root window into `target_win`.
+            unsafe {
+                let x_screen: IntPtrFn = transmute(syms.default_screen as *const c_void);
+                let x_root: X11RootWinFn = transmute(syms.root_window as *const c_void);
+                let x_tr: X11TranslateCoordsFn =
+                    transmute(syms.translate_coordinates as *const c_void);
+                let root: u64 = x_root(*display, x_screen(*display));
+                let _: i32 = x_tr(
+                    *display,
+                    root,
+                    target_win,
+                    root_x,
+                    root_y,
+                    &raw mut dst_x,
+                    &raw mut dst_y,
+                    &raw mut child,
+                );
+            }
+        }
+        Point::new((dst_x as f32) / safe_scale, (dst_y as f32) / safe_scale)
+    }
+
+    /// Sends a 32-bit X11 `ClientMessage` (such as `XdndStatus` or `XdndFinished`) to `target_win`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Xlib XDND host adapter.
+    /// - `u64` - Destination X11 `Window` XID.
+    /// - `u64` - `ClientMessage` atom type.
+    /// - `[u64; 5]` - Five 32-bit format data words (`data.l`).
+    fn send_client_message(&mut self, target_win: u64, message_type: u64, data: [u64; 5]) {
+        let Self { syms, display } = self;
+        if display.is_null() || target_win == 0 || message_type == 0 || syms.send_event == 0 {
+            return;
+        }
+        let mut raw_ev: X11EventRaw = X11EventRaw { pad: [0; 24] };
+        // SAFETY: `X11ClientMessageEvent` fits within the 192-byte `X11EventRaw` union buffer passed to `XSendEvent`.
+        unsafe {
+            let slot: &mut X11ClientMessageEvent =
+                &mut *(&raw mut raw_ev).cast::<X11ClientMessageEvent>();
+            (slot.event_type, slot.send_event, slot.display) = (X11_CLIENT_MESSAGE, 1, *display);
+            (slot.window, slot.message_type, slot.format, slot.data) =
+                (target_win, message_type, 32, data);
+            let x_send: X11SendEventFn = transmute(syms.send_event as *const c_void);
+            let _: i32 = x_send(*display, target_win, 0, 0, &raw mut raw_ev);
+        }
+        linux_x11_flush_if_present(syms, *display);
+    }
+
+    /// Requests `XdndSelection` conversion into `atoms.drop_property` for `target_win`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Xlib XDND host adapter.
+    /// - `XdndAtoms` - Interned XDND protocol atoms.
+    /// - `u64` - Requesting X11 `Window` XID.
+    /// - `u64` - X11 server timestamp from `XdndPosition` or `XdndDrop`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `XConvertSelection` was invoked.
+    fn request_selection(&mut self, atoms: XdndAtoms, target_win: u64, timestamp: u64) -> bool {
+        let Self { syms, display } = self;
+        if display.is_null()
+            || syms.convert_selection == 0
+            || atoms.selection == 0
+            || atoms.text_uri_list == 0
+            || atoms.drop_property == 0
+        {
+            return false;
+        }
+        // SAFETY: `display` is live and `syms.convert_selection` resolves to Xlib `XConvertSelection`.
+        unsafe {
+            let x_convert: X11ConvertSelFn = transmute(syms.convert_selection as *const c_void);
+            let _: i32 = x_convert(
+                *display,
+                atoms.selection,
+                atoms.text_uri_list,
+                atoms.drop_property,
+                target_win,
+                timestamp,
+            );
+        }
+        linux_x11_flush_if_present(syms, *display);
+        true
+    }
+
+    /// Reads and deletes converted `text/uri-list` selection data stored in `property` on `requestor`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Xlib XDND host adapter.
+    /// - `u64` - Requesting X11 `Window` XID.
+    /// - `u64` - Property atom receiving converted selection bytes (`0` when conversion failed).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Raw UTF-8/lossy `text/uri-list` payload, or `None` when unavailable.
+    fn read_selection_uri_list(&mut self, requestor: u64, property: u64) -> Option<String> {
+        let Self { syms, display } = self;
+        linux_x11_read_property_bytes(
+            syms,
+            *display,
+            requestor,
+            property,
+            true,
+            X11_ANY_PROPERTY_TYPE,
+            8,
+        )
+        .map(|raw: Vec<u8>| XdndState::decode_uri_list_bytes(&raw))
+    }
+}

@@ -97,6 +97,16 @@ pub(crate) struct LinuxX11Syms {
     pub(crate) clear_window: usize,
     /// `XRaiseWindow` symbol address raising an X11 window to the top of the stack.
     pub(crate) raise_window: usize,
+    /// `XChangeProperty` symbol address publishing window properties such as `XdndAware`.
+    pub(crate) change_property: usize,
+    /// `XGetWindowProperty` symbol address reading `XdndTypeList` and `XdndSelection` payloads.
+    pub(crate) get_window_property: usize,
+    /// `XConvertSelection` symbol address requesting `text/uri-list` selection data on drop.
+    pub(crate) convert_selection: usize,
+    /// `XSendEvent` symbol address sending `XdndStatus` and `XdndFinished` replies.
+    pub(crate) send_event: usize,
+    /// `XTranslateCoordinates` symbol address converting XDND root coordinates to window client space.
+    pub(crate) translate_coordinates: usize,
 }
 
 /// Cached `libXrandr.so.2` function pointer table resolved once per process.
@@ -1202,6 +1212,38 @@ pub(crate) struct X11ClientMessageEvent {
     pub(crate) format: i32,
     /// 32-bit protocol data payload (`l[0]` holds `WM_DELETE_WINDOW`).
     pub(crate) data: [u64; 5],
+}
+
+/// X11 `XSelectionEvent` ABI layout on LP64 Linux for `SelectionNotify` delivery.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct X11SelectionEvent {
+    /// Event discriminant (`SelectionNotify`).
+    pub(crate) event_type: i32,
+    /// X server serial number.
+    pub(crate) serial: usize,
+    /// Send-event flag.
+    pub(crate) send_event: i32,
+    /// Connection `Display*`.
+    pub(crate) display: *mut c_void,
+    /// Requesting `Window` XID.
+    pub(crate) requestor: u64,
+    /// Selection atom (`XdndSelection`).
+    pub(crate) selection: u64,
+    /// Requested MIME target atom (`text/uri-list`).
+    pub(crate) target: u64,
+    /// Property atom storing converted data (`0` on failure).
+    pub(crate) property: u64,
+    /// X11 server timestamp.
+    pub(crate) time: u64,
+}
+
+/// Thin Xlib `XdndHost` adapter binding a resolved `LinuxX11Syms` table and active `Display*`.
+pub(crate) struct LinuxX11XdndHost<'a> {
+    /// Resolved `libX11.so.6` function-pointer table.
+    pub(crate) syms: &'a LinuxX11Syms,
+    /// Active X11 `Display*`.
+    pub(crate) display: *mut c_void,
 }
 
 /// Bundle returned when opening a native Linux X11 or Wayland window.

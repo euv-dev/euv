@@ -565,6 +565,26 @@ where
     })
 }
 
+/// Subscribes a scoped handler invoked whenever an external OS file drag-and-drop event occurs.
+///
+/// # Arguments
+///
+/// - `CallbackFn` - Callback receiving `&FileDropEvent`.
+///
+/// # Returns
+///
+/// - `SystemEventSubscription` - Subscription handle auto-cleaned on owner scope disposal.
+pub(crate) fn on_file_drop<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+where
+    CallbackFn: FnMut(&FileDropEvent) + 'static,
+{
+    on_system_event(move |event: &SystemEvent| {
+        if let SystemEvent::FileDrop(drop_evt) = event {
+            handler(drop_evt);
+        }
+    })
+}
+
 /// Requests Web browser gyroscope/accelerometer permission (required by iOS Safari inside a user gesture) and attaches sensor listeners.
 ///
 /// On native targets this is a safe no-op returning `true` since hardware sensors are bridged directly via OS APIs.

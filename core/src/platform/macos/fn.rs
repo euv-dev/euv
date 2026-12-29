@@ -1837,11 +1837,455 @@ pub(crate) fn macos_ime_view_class() -> *mut c_void {
                 macos_ime_view_cursor_update as *const c_void,
                 OBJC_ENC_VOID_ID_SEL_ID.as_ptr().cast::<c_char>(),
             );
+            let drag_proto: *mut c_void =
+                objc_getProtocol(OBJC_PROTO_NS_DRAGGING_DESTINATION.as_ptr().cast::<c_char>());
+            if !drag_proto.is_null() {
+                let _: i8 = class_addProtocol(cls, drag_proto);
+            }
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_DRAGGING_ENTERED),
+                macos_view_dragging_entered as *const c_void,
+                OBJC_ENC_USIZE_ID_SEL_ID.as_ptr().cast::<c_char>(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_DRAGGING_UPDATED),
+                macos_view_dragging_updated as *const c_void,
+                OBJC_ENC_USIZE_ID_SEL_ID.as_ptr().cast::<c_char>(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_DRAGGING_EXITED),
+                macos_view_dragging_exited as *const c_void,
+                OBJC_ENC_VOID_ID_SEL_ID.as_ptr().cast::<c_char>(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_PREPARE_FOR_DRAG_OPERATION),
+                macos_view_prepare_for_drag_operation as *const c_void,
+                OBJC_ENC_BOOL_ID_SEL_ID.as_ptr().cast::<c_char>(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_PERFORM_DRAG_OPERATION),
+                macos_view_perform_drag_operation as *const c_void,
+                OBJC_ENC_BOOL_ID_SEL_ID.as_ptr().cast::<c_char>(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_WANTS_PERIODIC_DRAGGING_UPDATES),
+                macos_view_wants_periodic_dragging_updates as *const c_void,
+                OBJC_ENC_BOOL_ID_SEL.as_ptr().cast::<c_char>(),
+            );
             objc_registerClassPair(cls);
             cls as usize
         }
     });
     addr as *mut c_void
+}
+
+/// Sends an Objective-C message returning `id` with one `usize` index argument (e.g. `-[NSArray objectAtIndex:]`).
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Objective-C receiver pointer.
+/// - `*mut c_void` - Objective-C selector pointer.
+/// - `usize` - Unsigned integer argument.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Returned Objective-C object pointer or null.
+pub(crate) fn objc_send_ptr_usize(
+    receiver: *mut c_void,
+    sel: *mut c_void,
+    index: usize,
+) -> *mut c_void {
+    if receiver.is_null() {
+        return null_mut();
+    }
+    // SAFETY: `objc_msgSend` matches `id (id, SEL, NSUInteger)` ABI on 64-bit Apple targets.
+    unsafe {
+        let func: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
+            transmute(objc_msgSend as *const ());
+        func(receiver, sel, index)
+    }
+}
+
+/// Sends an Objective-C message returning `BOOL` with two object pointer arguments.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Objective-C receiver pointer.
+/// - `*mut c_void` - Objective-C selector pointer.
+/// - `*mut c_void` - First object argument.
+/// - `*mut c_void` - Second object argument.
+///
+/// # Returns
+///
+/// - `bool` - Boolean return value (`false` when receiver is null).
+pub(crate) fn objc_send_bool2(
+    receiver: *mut c_void,
+    sel: *mut c_void,
+    arg1: *mut c_void,
+    arg2: *mut c_void,
+) -> bool {
+    if receiver.is_null() {
+        return false;
+    }
+    // SAFETY: `objc_msgSend` matches `BOOL (id, SEL, id, id)` ABI on 64-bit Apple targets.
+    unsafe {
+        let func: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, *mut c_void) -> i8 =
+            transmute(objc_msgSend as *const ());
+        func(receiver, sel, arg1, arg2) != 0
+    }
+}
+
+/// Registers `public.file-url` (`NSPasteboardTypeFileURL`) and legacy `NSFilenamesPboardType` drag types on `ns_view`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Target `NSView*` content view pointer.
+pub(crate) fn macos_register_view_for_file_drop(ns_view: *mut c_void) {
+    if ns_view.is_null() {
+        return;
+    }
+    let file_url_type: *mut c_void = macos_ns_string(MACOS_PASTEBOARD_TYPE_FILE_URL);
+    let filenames_type: *mut c_void = macos_ns_string(MACOS_PASTEBOARD_TYPE_FILENAMES);
+    let arr_cls: *mut c_void = objc_class(OBJC_CLS_NS_ARRAY);
+    let items: [*mut c_void; 2] = [file_url_type, filenames_type];
+    // SAFETY: `+[NSArray arrayWithObjects:count:]` reads `count` valid object pointers from `items`.
+    let types_arr: *mut c_void = unsafe {
+        let func: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *const *mut c_void,
+            usize,
+        ) -> *mut c_void = transmute(objc_msgSend as *const ());
+        func(
+            arr_cls,
+            objc_sel(OBJC_SEL_ARRAY_WITH_OBJECTS_COUNT),
+            items.as_ptr(),
+            items.len(),
+        )
+    };
+    objc_send_void_ptr1(
+        ns_view,
+        objc_sel(OBJC_SEL_REGISTER_FOR_DRAGGED_TYPES),
+        types_arr,
+    );
+}
+
+/// Pushes `path` into `paths` when non-empty and not already present.
+///
+/// # Arguments
+///
+/// - `&mut Vec<String>` - Destination deduplicated path list.
+/// - `String` - Candidate local path string.
+fn macos_push_unique_drag_path(paths: &mut Vec<String>, path: String) {
+    if !path.is_empty() && !paths.contains(&path) {
+        paths.push(path);
+    }
+}
+
+/// Extracts local filesystem paths from an AppKit `NSDraggingInfo` pasteboard, supporting modern `public.file-url` (including Finder file-reference URLs) and legacy `NSFilenamesPboardType`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `id<NSDraggingInfo>` sender pointer passed to `NSDraggingDestination`.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Decoded local file paths in drag order.
+pub(crate) fn macos_extract_drag_file_paths(sender: *mut c_void) -> Vec<String> {
+    let pb: *mut c_void = objc_send_ptr0(sender, objc_sel(OBJC_SEL_DRAGGING_PASTEBOARD));
+    if pb.is_null() {
+        return Vec::new();
+    }
+    let mut paths: Vec<String> = Vec::new();
+    let count_sel: *mut c_void = objc_sel(OBJC_SEL_COUNT);
+    let obj_at_sel: *mut c_void = objc_sel(OBJC_SEL_OBJECT_AT_INDEX);
+    let file_url_type: *mut c_void = macos_ns_string(MACOS_PASTEBOARD_TYPE_FILE_URL);
+    let items: *mut c_void = objc_send_ptr0(pb, objc_sel(OBJC_SEL_PASTEBOARD_ITEMS));
+    let item_count: usize = objc_send_usize0(items, count_sel);
+    let str_for_type_sel: *mut c_void = objc_sel(OBJC_SEL_STRING_FOR_TYPE);
+    let url_cls: *mut c_void = objc_class(OBJC_CLS_NS_URL);
+    let url_with_str_sel: *mut c_void = objc_sel(OBJC_SEL_URL_WITH_STRING);
+    let file_path_url_sel: *mut c_void = objc_sel(OBJC_SEL_FILE_PATH_URL);
+    let is_file_url_sel: *mut c_void = objc_sel(OBJC_SEL_IS_FILE_URL);
+    let path_sel: *mut c_void = objc_sel(OBJC_SEL_PATH);
+    for idx in 0..item_count {
+        let item: *mut c_void = objc_send_ptr_usize(items, obj_at_sel, idx);
+        let url_ns_str: *mut c_void = objc_send_ptr1(item, str_for_type_sel, file_url_type);
+        if url_ns_str.is_null() {
+            continue;
+        }
+        let raw_uri: String = macos_extract_ns_text(url_ns_str);
+        let ns_url: *mut c_void = if raw_uri.contains('\n') || raw_uri.contains('\r') {
+            null_mut()
+        } else {
+            objc_send_ptr1(url_cls, url_with_str_sel, url_ns_str)
+        };
+        let fp_url: *mut c_void = objc_send_ptr0(ns_url, file_path_url_sel);
+        let target_url: *mut c_void = if !fp_url.is_null() { fp_url } else { ns_url };
+        if objc_send_bool0(target_url, is_file_url_sel) {
+            let path_ns: *mut c_void = objc_send_ptr0(target_url, path_sel);
+            macos_push_unique_drag_path(&mut paths, macos_extract_ns_text(path_ns));
+        } else {
+            for decoded in FileDropEvent::parse_file_uri_list(&raw_uri).into_iter() {
+                macos_push_unique_drag_path(&mut paths, decoded);
+            }
+        }
+    }
+    if paths.is_empty() {
+        let filenames_type: *mut c_void = macos_ns_string(MACOS_PASTEBOARD_TYPE_FILENAMES);
+        let plist: *mut c_void = objc_send_ptr1(
+            pb,
+            objc_sel(OBJC_SEL_PROPERTY_LIST_FOR_TYPE),
+            filenames_type,
+        );
+        if objc_responds_to(plist, count_sel) && objc_responds_to(plist, obj_at_sel) {
+            let count: usize = objc_send_usize0(plist, count_sel);
+            for idx in 0..count {
+                let elem: *mut c_void = objc_send_ptr_usize(plist, obj_at_sel, idx);
+                macos_push_unique_drag_path(&mut paths, macos_extract_ns_text(elem));
+            }
+        }
+    }
+    paths
+}
+
+/// Converts `NSDraggingInfo.draggingLocation` from macOS bottom-left window coordinates to top-left logical view `Point`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Target `EuvImeView` pointer.
+/// - `*mut c_void` - `id<NSDraggingInfo>` sender pointer.
+///
+/// # Returns
+///
+/// - `Point` - Logical view coordinate in top-left origin space.
+pub(crate) fn macos_drag_logical_point(self_view: *mut c_void, sender: *mut c_void) -> Point {
+    if self_view.is_null() || sender.is_null() {
+        return Point::default();
+    }
+    let win_pt: CgPoint = objc_send_point0(sender, objc_sel(OBJC_SEL_DRAGGING_LOCATION));
+    let view_pt: CgPoint = objc_send_point_from_view(
+        self_view,
+        objc_sel(OBJC_SEL_CONVERT_POINT_FROM_VIEW),
+        win_pt,
+        null_mut(),
+    );
+    let view_h: f64 = macos_view_logical_size_f64(self_view)
+        .map(|(_, h): (f64, f64)| h)
+        .unwrap_or(0.0);
+    Point::new(view_pt.x as f32, ((view_h - view_pt.y).max(0.0)) as f32)
+}
+
+/// Appends a `(ns_window_addr, FileDropEvent)` entry into the macOS pending file-drop queue.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `NSWindow*` pointer address (`0` when unresolved).
+/// - `FileDropEvent` - External file drag-and-drop event payload.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the event was queued successfully.
+#[must_use]
+pub(crate) fn macos_record_pending_file_drop(
+    ns_window_addr: usize,
+    drop_evt: FileDropEvent,
+) -> bool {
+    if let Some(mut guard) = safe_rwlock_write(&MACOS_PENDING_FILE_DROPS) {
+        guard.push((ns_window_addr, drop_evt));
+        return true;
+    }
+    false
+}
+
+/// Queues a macOS `FileDropEvent` for main-loop dispatch and posts an immediate AppKit wakeup event.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Target `EuvImeView` pointer.
+/// - `FileDropEvent` - External file drag-and-drop event payload.
+fn macos_queue_pending_file_drop(self_view: *mut c_void, drop_evt: FileDropEvent) {
+    let ns_window_addr: usize = objc_send_ptr0(self_view, objc_sel(OBJC_SEL_WINDOW)) as usize;
+    if macos_record_pending_file_drop(ns_window_addr, drop_evt) {
+        macos_post_wakeup_event();
+    }
+}
+
+/// Drains queued macOS `NSDraggingDestination` events into `out_events` bound to each matching `WindowId`.
+///
+/// # Arguments
+///
+/// - `&HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
+/// - `&mut Vec<WindowEvent>` - Output event queue receiving `WindowEvent::FileDrop` items.
+pub(crate) fn macos_drain_pending_file_drops(
+    windows: &HashMap<WindowId, MacOsWindowRecord>,
+    out_events: &mut Vec<WindowEvent>,
+) {
+    let drained: Vec<(usize, FileDropEvent)> = {
+        let Some(mut guard) = try_safe_rwlock_write(&MACOS_PENDING_FILE_DROPS) else {
+            return;
+        };
+        if guard.is_empty() {
+            return;
+        }
+        take(&mut *guard)
+    };
+    let fallback_wid: Option<WindowId> = windows.keys().next().copied();
+    for (win_addr, drop_evt) in drained.into_iter() {
+        let target_wid: Option<WindowId> = windows
+            .iter()
+            .find_map(|(&wid, rec): (&WindowId, &MacOsWindowRecord)| {
+                if win_addr != 0 && rec.get_ns_window() == win_addr {
+                    Some(wid)
+                } else {
+                    None
+                }
+            })
+            .or(fallback_wid);
+        if let Some(wid) = target_wid {
+            out_events.push(WindowEvent::FileDrop(wid, drop_evt));
+        }
+    }
+}
+
+/// Shared hover handler backing both `draggingEntered:` and `draggingUpdated:` on `EuvImeView`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver pointer.
+/// - `*mut c_void` - `id<NSDraggingInfo>` sender pointer.
+///
+/// # Returns
+///
+/// - `usize` - `NS_DRAG_OPERATION_COPY` when local files are present, otherwise `NS_DRAG_OPERATION_NONE`.
+fn macos_view_dragging_hover(self_view: *mut c_void, sender: *mut c_void) -> usize {
+    let paths: Vec<String> = macos_extract_drag_file_paths(sender);
+    if paths.is_empty() {
+        return NS_DRAG_OPERATION_NONE;
+    }
+    let pos: Point = macos_drag_logical_point(self_view, sender);
+    macos_queue_pending_file_drop(self_view, FileDropEvent::Hovered(paths, pos));
+    NS_DRAG_OPERATION_COPY
+}
+
+/// `NSDraggingDestination` callback invoked when an external drag enters `EuvImeView`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver pointer.
+/// - `*mut c_void` - Objective-C selector (`draggingEntered:`).
+/// - `*mut c_void` - `id<NSDraggingInfo>` sender pointer.
+///
+/// # Returns
+///
+/// - `usize` - `NS_DRAG_OPERATION_COPY` when local files are present, otherwise `NS_DRAG_OPERATION_NONE`.
+pub(crate) unsafe extern "C" fn macos_view_dragging_entered(
+    self_view: *mut c_void,
+    _cmd: *mut c_void,
+    sender: *mut c_void,
+) -> usize {
+    macos_view_dragging_hover(self_view, sender)
+}
+
+/// `NSDraggingDestination` callback invoked as an external drag moves within `EuvImeView`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver pointer.
+/// - `*mut c_void` - Objective-C selector (`draggingUpdated:`).
+/// - `*mut c_void` - `id<NSDraggingInfo>` sender pointer.
+///
+/// # Returns
+///
+/// - `usize` - `NS_DRAG_OPERATION_COPY` when local files are present, otherwise `NS_DRAG_OPERATION_NONE`.
+pub(crate) unsafe extern "C" fn macos_view_dragging_updated(
+    self_view: *mut c_void,
+    _cmd: *mut c_void,
+    sender: *mut c_void,
+) -> usize {
+    macos_view_dragging_hover(self_view, sender)
+}
+
+/// `NSDraggingDestination` callback invoked when an external drag exits `EuvImeView` without dropping.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver pointer.
+/// - `*mut c_void` - Objective-C selector (`draggingExited:`).
+/// - `*mut c_void` - `id<NSDraggingInfo>` sender pointer.
+pub(crate) unsafe extern "C" fn macos_view_dragging_exited(
+    self_view: *mut c_void,
+    _cmd: *mut c_void,
+    _sender: *mut c_void,
+) {
+    macos_queue_pending_file_drop(self_view, FileDropEvent::Cancelled);
+}
+
+/// `NSDraggingDestination` callback confirming `EuvImeView` is ready to receive the dropped payload.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver pointer.
+/// - `*mut c_void` - Objective-C selector (`prepareForDragOperation:`).
+/// - `*mut c_void` - `id<NSDraggingInfo>` sender pointer.
+///
+/// # Returns
+///
+/// - `i8` - `1` (`YES`).
+pub(crate) unsafe extern "C" fn macos_view_prepare_for_drag_operation(
+    _self_view: *mut c_void,
+    _cmd: *mut c_void,
+    _sender: *mut c_void,
+) -> i8 {
+    1
+}
+
+/// `NSDraggingDestination` callback invoked when the user releases dragged files over `EuvImeView`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver pointer.
+/// - `*mut c_void` - Objective-C selector (`performDragOperation:`).
+/// - `*mut c_void` - `id<NSDraggingInfo>` sender pointer.
+///
+/// # Returns
+///
+/// - `i8` - `1` (`YES`) when at least one local file path was extracted, `0` (`NO`) otherwise.
+pub(crate) unsafe extern "C" fn macos_view_perform_drag_operation(
+    self_view: *mut c_void,
+    _cmd: *mut c_void,
+    sender: *mut c_void,
+) -> i8 {
+    let paths: Vec<String> = macos_extract_drag_file_paths(sender);
+    if paths.is_empty() {
+        return 0;
+    }
+    let pos: Point = macos_drag_logical_point(self_view, sender);
+    macos_queue_pending_file_drop(self_view, FileDropEvent::Dropped(paths, pos));
+    1
+}
+
+/// `NSDraggingDestination` callback disabling periodic stationary hover polling while the cursor is still.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver pointer.
+/// - `*mut c_void` - Objective-C selector (`wantsPeriodicDraggingUpdates`).
+///
+/// # Returns
+///
+/// - `i8` - `0` (`NO`).
+pub(crate) unsafe extern "C" fn macos_view_wants_periodic_dragging_updates(
+    _self_view: *mut c_void,
+    _cmd: *mut c_void,
+) -> i8 {
+    0
 }
 
 /// Acquires the shared macOS IME state for reading without treating transient contention as inactive state.
@@ -3026,6 +3470,7 @@ pub(crate) fn macos_dispatch_single_event(
         let _: *mut c_void = objc_send_ptr1(app, objc_sel(OBJC_SEL_SEND_EVENT), event);
     }
     macos_drain_pending_ime_events(windows, out_events);
+    macos_drain_pending_file_drops(windows, out_events);
 }
 
 /// Dequeues AppKit `NSEvent`s without invoking `sendEvent:`, retaining forwarded events as `NativeModalToken::MacOsEvent` for zero-aliasing modal dispatch.
@@ -3101,6 +3546,7 @@ pub(crate) fn macos_dequeue_native_events(
         processed += 1;
     }
     macos_drain_pending_ime_events(windows, out_events);
+    macos_drain_pending_file_drops(windows, out_events);
 }
 
 /// Forwards retained macOS modal events via `-[NSApplication sendEvent:]` and releases each event outside `&mut PlatformBackend` borrows.
@@ -3683,6 +4129,7 @@ pub(crate) fn macos_pump_events(
         processed += 1;
     }
     macos_drain_pending_ime_events(windows, out_events);
+    macos_drain_pending_file_drops(windows, out_events);
     let _: *mut c_void = objc_send_ptr0(app, objc_sel(OBJC_SEL_UPDATE_WINDOWS));
 }
 
@@ -3752,6 +4199,7 @@ pub(crate) fn macos_wait_next_event_timeout(
         macos_dispatch_single_event(app, event, windows, out_events);
     }
     macos_drain_pending_ime_events(windows, out_events);
+    macos_drain_pending_file_drops(windows, out_events);
     let _: *mut c_void = objc_send_ptr0(app, objc_sel(OBJC_SEL_UPDATE_WINDOWS));
 }
 
@@ -3794,17 +4242,12 @@ pub(crate) fn macos_write_pasteboard(text: &str) -> bool {
         return false;
     }
     let _: isize = objc_send_isize0(pb, objc_sel(OBJC_SEL_CLEAR_CONTENTS));
-    // SAFETY: `objc_msgSend` matches `BOOL (id, SEL, NSString*, NSPasteboardType)` ABI on macOS.
-    unsafe {
-        let func: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, *mut c_void) -> i8 =
-            transmute(objc_msgSend as *const ());
-        func(
-            pb,
-            objc_sel(OBJC_SEL_SET_STRING_FOR_TYPE),
-            value_ns,
-            type_ns,
-        ) != 0
-    }
+    objc_send_bool2(
+        pb,
+        objc_sel(OBJC_SEL_SET_STRING_FOR_TYPE),
+        value_ns,
+        type_ns,
+    )
 }
 
 /// Queries the live backing scale factor for a specific `NSWindow` (or main screen fallback).
@@ -4382,6 +4825,7 @@ pub(crate) fn macos_create_native_window(
     }
     if !ns_view.is_null() {
         macos_install_tracking_area(ns_view);
+        macos_register_view_for_file_drop(ns_view);
         MACOS_PRIMARY_CONTENT_VIEW.store(ns_view, Ordering::Release);
     }
     if config.get_always_on_top() {

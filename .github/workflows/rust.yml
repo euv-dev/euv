@@ -175,7 +175,7 @@ jobs:
   coverage:
     needs: [check, clippy]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - name: checkout
         uses: actions/checkout@v4

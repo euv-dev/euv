@@ -2690,6 +2690,9 @@ impl App {
             SystemEvent::A11yActionRequested(target, action) => {
                 let _: bool = self.dispatch_a11y_action(*target, action.clone());
             }
+            SystemEvent::FileDrop(_) => {
+                notify_frame_needed();
+            }
         }
         let observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = self
             .get_scene()
@@ -4276,6 +4279,7 @@ impl App {
                     | WindowEvent::TextInput(..)
                     | WindowEvent::Ime(..)
                     | WindowEvent::DeepLink(_)
+                    | WindowEvent::FileDrop(..)
             )
         {
             return;
@@ -4346,7 +4350,7 @@ impl App {
                     | SystemEvent::ClipboardChanged
                     | SystemEvent::MemoryWarning(_)
                     | SystemEvent::A11yPreferencesChanged(_) => false,
-                    SystemEvent::A11yActionRequested(..) => true,
+                    SystemEvent::A11yActionRequested(..) | SystemEvent::FileDrop(_) => true,
                     SystemEvent::SafeAreaChanged(raw_insets) => {
                         let sanitized_insets: SafeAreaInsets =
                             Self::sanitize_safe_area(*raw_insets);
@@ -4685,9 +4689,11 @@ impl App {
                     self.handle_pointer_cancel_single(pointer_id);
                 }
             }
+            WindowEvent::FileDrop(_, drop_evt) => {
+                self.dispatch_system_event(SystemEvent::FileDrop(drop_evt));
+            }
             WindowEvent::KeyUp(_, _)
             | WindowEvent::Ime(_, _)
-            | WindowEvent::FileDrop(..)
             | WindowEvent::Gamepad(..)
             | WindowEvent::PointerLockChanged(..) => {}
         }
@@ -7516,7 +7522,7 @@ impl App {
             let ctx: Context = self.get_context().clone();
             with_context(ctx, || {
                 for (handler, event) in callbacks.drain(..) {
-                    self.invoke_single_callback(has_boundaries, handler, event);
+                    self.invoke_single_callback(has_boundaries, handler, &event);
                 }
             });
         }
@@ -11852,10 +11858,41 @@ impl App {
         if focused_is_input
             && cmd_or_ctrl
             && matches!(key.get_code(), KeyCode::Character('v' | 'V'))
-            && let Some(pasted) = self.read_clipboard()
-            && !pasted.is_empty()
         {
-            self.handle_text_input(pasted);
+            let paste_target: Option<(EventHandler, Event)> = scene.with_read(
+                |tree: &SceneTree| {
+                    let focused_id: NodeId = tree.get_focus().focused_node()?;
+                    let handler: EventHandler = tree
+                        .get_node(focused_id)?
+                        .get_handlers()
+                        .handler_for(&EventKind::KeyDown(key.get_code(), key.get_modifiers()))?;
+                    Some((
+                        handler,
+                        Event::new(
+                            focused_id,
+                            EventKind::KeyDown(key.get_code(), key.get_modifiers()),
+                        ),
+                    ))
+                },
+                None,
+            );
+            let mut prevented: bool = false;
+            if let Some((handler, event)) = paste_target {
+                let has_boundaries: bool = self.get_scene().has_error_boundaries();
+                let ctx: Context = self.get_context().clone();
+                with_context(ctx, || {
+                    self.invoke_single_callback(has_boundaries, handler, &event);
+                });
+                prevented = event.is_default_prevented();
+            }
+            if prevented {
+                return;
+            }
+            if let Some(pasted) = self.read_clipboard()
+                && !pasted.is_empty()
+            {
+                self.handle_text_input(pasted);
+            }
             return;
         }
         if focused_is_input
@@ -12503,11 +12540,11 @@ impl App {
     ///
     /// - `bool` - Whether the active scene currently has at least one registered error boundary.
     /// - `EventHandler` - Event handler closure to invoke.
-    /// - `Event` - Event payload passed to `handler`.
-    fn invoke_single_callback(&self, has_boundaries: bool, handler: EventHandler, event: Event) {
+    /// - `&Event` - Event payload passed to `handler`.
+    fn invoke_single_callback(&self, has_boundaries: bool, handler: EventHandler, event: &Event) {
         if !has_boundaries {
             if let Ok(mut func) = handler.try_borrow_mut() {
-                func(&event);
+                func(event);
             }
             return;
         }
@@ -12518,7 +12555,7 @@ impl App {
             let exec_res: Result<(), String> = with_active_error_boundary(tripper.clone(), || {
                 run_isolated(|| {
                     if let Ok(mut func) = handler.try_borrow_mut() {
-                        func(&event);
+                        func(event);
                     }
                 })
             });
@@ -12526,7 +12563,7 @@ impl App {
                 tripper.trip(FaultOrigin::UserCallback, err_msg);
             }
         } else if let Ok(mut func) = handler.try_borrow_mut() {
-            func(&event);
+            func(event);
         }
     }
 
@@ -12543,7 +12580,7 @@ impl App {
         let ctx: Context = self.get_context().clone();
         with_context(ctx, || {
             for (handler, event) in callbacks.into_iter() {
-                self.invoke_single_callback(has_boundaries, handler, event);
+                self.invoke_single_callback(has_boundaries, handler, &event);
             }
         });
     }

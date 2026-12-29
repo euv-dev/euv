@@ -651,6 +651,9 @@ impl SystemEventNormalizer {
             SystemEvent::A11yActionRequested(target, action) => {
                 push_ev(SystemEvent::A11yActionRequested(target, action));
             }
+            SystemEvent::FileDrop(drop_evt) => {
+                push_ev(SystemEvent::FileDrop(drop_evt));
+            }
         }
         (out, count)
     }
@@ -1124,5 +1127,21 @@ impl SystemEventSubscription {
         CallbackFn: FnMut(DeviceMotionSample) + 'static,
     {
         on_device_motion(handler)
+    }
+
+    /// Subscribes a scoped handler invoked whenever an external OS file drag-and-drop event occurs.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Callback receiving `&FileDropEvent`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_file_drop<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut(&FileDropEvent) + 'static,
+    {
+        on_file_drop(handler)
     }
 }

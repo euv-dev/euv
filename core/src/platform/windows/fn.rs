@@ -649,6 +649,47 @@ unsafe extern "system" {
     fn FillRect(hdc: isize, lprc: *const Win32Rect, hbr: isize) -> i32;
 }
 
+#[link(name = "shell32")]
+unsafe extern "system" {
+    /// Registers or unregisters a Win32 window to receive `WM_DROPFILES` shell drag-and-drop messages.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Target Win32 `HWND`.
+    /// - `i32` - Non-zero (`1`) to accept dropped files, `0` to reject them.
+    fn DragAcceptFiles(h_wnd: isize, f_accept: i32);
+    /// Queries either the count or UTF-16 path of files in a Win32 `HDROP` payload.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - `HDROP` handle carried in `WM_DROPFILES` `w_param`.
+    /// - `u32` - File index or `WIN32_DRAG_QUERY_FILE_COUNT` (`0xFFFF_FFFF`) for total count.
+    /// - `*mut u16` - Optional UTF-16 destination buffer (`null_mut()` to query required length).
+    /// - `u32` - Capacity of `lpsz_file` in UTF-16 code units.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - File count, required UTF-16 length (excluding NUL), or copied UTF-16 length.
+    fn DragQueryFileW(h_drop: usize, i_file: u32, lpsz_file: *mut u16, cch: u32) -> u32;
+    /// Retrieves the physical client-area cursor coordinates where files were dropped.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - `HDROP` handle carried in `WM_DROPFILES` `w_param`.
+    /// - `*mut Win32Point` - Out-pointer receiving physical client-area `(x, y)`.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Non-zero when the drop occurred inside the client area.
+    fn DragQueryPoint(h_drop: usize, ppt: *mut Win32Point) -> i32;
+    /// Releases shell memory associated with a Win32 `HDROP` handle after reading dropped files.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - `HDROP` handle to release.
+    fn DragFinish(h_drop: usize);
+}
+
 #[link(name = "gdi32")]
 unsafe extern "system" {
     /// Allocates a solid-color GDI `HBRUSH` from a Win32 `COLORREF` (`0x00BBGGRR`).
@@ -1460,6 +1501,43 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
         WM_IME_ENDCOMPOSITION => {
             win32_push_event(hwnd, Win32EventPayload::ImePreedit(String::new(), None));
         }
+        WM_DROPFILES => {
+            let h_drop: usize = w_param;
+            if h_drop != 0 {
+                let mut drop_pt: Win32Point = Win32Point { x: 0, y: 0 };
+                // SAFETY: `h_drop` is a live `HDROP` handle delivered by `WM_DROPFILES` and released via `DragFinish`.
+                let paths: Vec<String> = unsafe {
+                    let _: i32 = DragQueryPoint(h_drop, &mut drop_pt);
+                    let file_count: u32 =
+                        DragQueryFileW(h_drop, WIN32_DRAG_QUERY_FILE_COUNT, null_mut(), 0);
+                    let mut out_paths: Vec<String> = Vec::with_capacity(file_count as usize);
+                    for idx in 0..file_count {
+                        let needed: u32 = DragQueryFileW(h_drop, idx, null_mut(), 0);
+                        if needed > 0 {
+                            let mut buf: Vec<u16> = vec![0u16; (needed as usize).saturating_add(1)];
+                            let copied: u32 =
+                                DragQueryFileW(h_drop, idx, buf.as_mut_ptr(), buf.len() as u32);
+                            if copied > 0 {
+                                let path_str: String =
+                                    String::from_utf16_lossy(&buf[..(copied as usize)]);
+                                if !path_str.is_empty() {
+                                    out_paths.push(path_str);
+                                }
+                            }
+                        }
+                    }
+                    DragFinish(h_drop);
+                    out_paths
+                };
+                if !paths.is_empty() {
+                    win32_push_event(
+                        hwnd,
+                        Win32EventPayload::FileDropped(paths, drop_pt.x, drop_pt.y),
+                    );
+                }
+            }
+            return 0;
+        }
         _ => {}
     }
     // SAFETY: Direct delegation to standard Win32 default window procedure.
@@ -1541,6 +1619,7 @@ pub(crate) fn win32_create_window(
                 ERR_WIN32_CREATE_WINDOW.to_string(),
             ));
         }
+        DragAcceptFiles(hwnd, 1);
         let init_bg: Color = win32_initial_window_bg_color(config, win32_system_theme());
         win32_apply_window_background_color(hwnd, init_bg);
         if config.get_always_on_top() {
@@ -6181,6 +6260,13 @@ pub(crate) fn win32_drain_queued_events(
                         .get_mut_display()
                         .set_refresh_rate_hz(hz.round() as u32);
                 }
+            }
+            Win32EventPayload::FileDropped(paths, px, py) => {
+                let pos: Point = Point::new((px as f32) / scale, (py as f32) / scale);
+                events.push(WindowEvent::FileDrop(
+                    wid,
+                    FileDropEvent::Dropped(paths, pos),
+                ));
             }
             Win32EventPayload::Destroyed => {
                 if let Some(rec) = windows.get_mut(&wid) {

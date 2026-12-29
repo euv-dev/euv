@@ -107,3 +107,40 @@ pub(crate) type X11Utf8LookupFn = unsafe extern "C" fn(
 /// X11 `XLookupString` fallback signature.
 pub(crate) type X11LookupFn =
     unsafe extern "C" fn(*mut X11KeyOrButtonEvent, *mut c_char, i32, *mut u64, *mut c_void) -> i32;
+
+/// X11 `XInternAtom` signature.
+pub(crate) type X11InternAtomFn = unsafe extern "C" fn(*mut c_void, *const c_char, i32) -> u64;
+
+/// X11 `XChangeProperty` signature.
+pub(crate) type X11ChangePropFn =
+    unsafe extern "C" fn(*mut c_void, u64, u64, u64, i32, i32, *const u8, i32) -> i32;
+
+/// X11 `XGetWindowProperty` signature.
+pub(crate) type X11GetPropFn = unsafe extern "C" fn(
+    *mut c_void,
+    u64,
+    u64,
+    isize,
+    isize,
+    i32,
+    u64,
+    *mut u64,
+    *mut i32,
+    *mut usize,
+    *mut usize,
+    *mut *mut u8,
+) -> i32;
+
+/// X11 `XConvertSelection` signature.
+pub(crate) type X11ConvertSelFn = unsafe extern "C" fn(*mut c_void, u64, u64, u64, u64, u64) -> i32;
+
+/// X11 `XSendEvent` signature.
+pub(crate) type X11SendEventFn =
+    unsafe extern "C" fn(*mut c_void, u64, i32, isize, *mut X11EventRaw) -> i32;
+
+/// X11 `XRootWindow` signature.
+pub(crate) type X11RootWinFn = unsafe extern "C" fn(*mut c_void, i32) -> u64;
+
+/// X11 `XTranslateCoordinates` signature.
+pub(crate) type X11TranslateCoordsFn =
+    unsafe extern "C" fn(*mut c_void, u64, u64, i32, i32, *mut i32, *mut i32, *mut u64) -> i32;

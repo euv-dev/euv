@@ -1500,3 +1500,33 @@ pub(crate) const LINUX_INIT_BG_DARK: Color = Color::rgba(9, 9, 11, 255);
 
 /// Default light-mode initial X11 window background color matching macOS/Android/iOS cold start.
 pub(crate) const LINUX_INIT_BG_LIGHT: Color = Color::rgba(250, 250, 250, 255);
+
+/// Dynamic symbol for `XChangeProperty`.
+pub(crate) const SYM_X_CHANGE_PROPERTY: &str = "XChangeProperty\0";
+
+/// Dynamic symbol for `XGetWindowProperty`.
+pub(crate) const SYM_X_GET_WINDOW_PROPERTY: &str = "XGetWindowProperty\0";
+
+/// Dynamic symbol for `XConvertSelection`.
+pub(crate) const SYM_X_CONVERT_SELECTION: &str = "XConvertSelection\0";
+
+/// Dynamic symbol for `XSendEvent`.
+pub(crate) const SYM_X_SEND_EVENT: &str = "XSendEvent\0";
+
+/// Dynamic symbol for `XTranslateCoordinates`.
+pub(crate) const SYM_X_TRANSLATE_COORDINATES: &str = "XTranslateCoordinates\0";
+
+/// X11 predefined `XA_ATOM` property type atom (`4`).
+pub(crate) const X11_ATOM_TYPE: u64 = 4;
+
+/// X11 `PropModeReplace` constant (`0`) for `XChangeProperty`.
+pub(crate) const X11_PROP_MODE_REPLACE: i32 = 0;
+
+/// X11 `AnyPropertyType` constant (`0`) for `XGetWindowProperty`.
+pub(crate) const X11_ANY_PROPERTY_TYPE: u64 = 0;
+
+/// X11 `SelectionNotify` event type (`31`).
+pub(crate) const X11_SELECTION_NOTIFY: i32 = 31;
+
+/// Maximum number of 32-bit words read from an XDND `text/uri-list` selection property (`256 KiB`).
+pub(crate) const X11_XDND_MAX_PROP_LONGS: isize = 65_536;

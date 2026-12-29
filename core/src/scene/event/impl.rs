@@ -1,5 +1,37 @@
 use super::*;
 
+/// Default-action suppression controls for `Event`.
+impl Event {
+    /// Marks this event as handled so built-in framework actions such as default input text paste are skipped.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Dispatched event envelope.
+    pub fn prevent_default(&self) {
+        let Self {
+            default_prevented, ..
+        } = self;
+        default_prevented.set(true);
+    }
+
+    /// Returns `true` when an event handler called `prevent_default()` on this event.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Dispatched event envelope.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether default framework handling has been suppressed.
+    #[must_use]
+    pub fn is_default_prevented(&self) -> bool {
+        let Self {
+            default_prevented, ..
+        } = self;
+        default_prevented.get()
+    }
+}
+
 /// Safe handler lookup for `EventHandlers`.
 impl EventHandlers {
     /// Constructs an empty `EventHandlers` table in `const` contexts without heap allocation.

@@ -69,6 +69,8 @@ pub(crate) enum Win32EventPayload {
     PowerStatusChanged(bool),
     /// Monitor resolution or display refresh rate changed (`WM_DISPLAYCHANGE`).
     DisplayChanged,
+    /// External OS files dropped onto the window at physical client coordinates (`WM_DROPFILES`).
+    FileDropped(Vec<String>, i32, i32),
     /// Window destroyed (`WM_DESTROY`).
     Destroyed,
 }
