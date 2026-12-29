@@ -10,6 +10,7 @@ mod building_aa;
 mod code_find_routing;
 mod dynamic;
 mod error_boundary;
+mod file_drop;
 mod fluid;
 mod fluid_kit;
 mod font;

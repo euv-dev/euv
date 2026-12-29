@@ -2494,8 +2494,86 @@ impl GuestHostEventCodec {
                     A11yAction::Dismiss => out.push(7),
                 }
             }
+            SystemEvent::FileDrop(drop_evt) => {
+                out.push(22);
+                Self::write_file_drop_event(drop_evt, out)?;
+            }
         }
         Ok(())
+    }
+
+    /// Encodes a `FileDropEvent` payload into `out`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&FileDropEvent` - External file drag-and-drop payload to encode.
+    /// - `&mut Vec<u8>` - Target output buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), GuestAbiError>` - Encoding result.
+    fn write_file_drop_event(
+        drop_evt: &FileDropEvent,
+        out: &mut Vec<u8>,
+    ) -> Result<(), GuestAbiError> {
+        match drop_evt {
+            FileDropEvent::Cancelled => out.push(0),
+            FileDropEvent::Hovered(paths, pos) => {
+                out.push(1);
+                DisplayListWireCodec::write_f32(pos.get_x(), ABI_FIELD_POINTER_POS, out)?;
+                DisplayListWireCodec::write_f32(pos.get_y(), ABI_FIELD_POINTER_POS, out)?;
+                let count: u32 = paths.len().min(256) as u32;
+                out.extend_from_slice(&count.to_le_bytes());
+                for path in paths.iter().take(count as usize) {
+                    DisplayListWireCodec::write_str(path, out)?;
+                }
+            }
+            FileDropEvent::Dropped(paths, pos) => {
+                out.push(2);
+                DisplayListWireCodec::write_f32(pos.get_x(), ABI_FIELD_POINTER_POS, out)?;
+                DisplayListWireCodec::write_f32(pos.get_y(), ABI_FIELD_POINTER_POS, out)?;
+                let count: u32 = paths.len().min(256) as u32;
+                out.extend_from_slice(&count.to_le_bytes());
+                for path in paths.iter().take(count as usize) {
+                    DisplayListWireCodec::write_str(path, out)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Decodes a `FileDropEvent` payload from `cursor`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut WireCursor<'_>` - Mutable wire cursor.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FileDropEvent, GuestAbiError>` - Decoded file drop event.
+    fn read_file_drop_event(cursor: &mut WireCursor<'_>) -> Result<FileDropEvent, GuestAbiError> {
+        let sub_tag: u8 = cursor.read_u8()?;
+        match sub_tag {
+            0 => Ok(FileDropEvent::Cancelled),
+            1 | 2 => {
+                let px: f32 = cursor.read_f32_finite(ABI_FIELD_POINTER_POS)?;
+                let py: f32 = cursor.read_f32_finite(ABI_FIELD_POINTER_POS)?;
+                let count: usize = (cursor.read_u32()? as usize).min(256);
+                let mut paths: Vec<String> = Vec::with_capacity(count);
+                for _ in 0..count {
+                    paths.push(cursor.read_string(4_096, ABI_FIELD_FILE_DROP_PATH)?);
+                }
+                if sub_tag == 1 {
+                    Ok(FileDropEvent::Hovered(paths, Point::new(px, py)))
+                } else {
+                    Ok(FileDropEvent::Dropped(paths, Point::new(px, py)))
+                }
+            }
+            other => Err(GuestAbiError::InvalidTag {
+                kind: ABI_FIELD_FILE_DROP_EVENT,
+                tag: u32::from(other),
+            }),
+        }
     }
 
     /// Decodes a `SystemEvent` from `cursor`.
@@ -2673,6 +2751,7 @@ impl GuestHostEventCodec {
                 };
                 Ok(SystemEvent::A11yActionRequested(target, action))
             }
+            22 => Ok(SystemEvent::FileDrop(Self::read_file_drop_event(cursor)?)),
             other => Err(GuestAbiError::InvalidTag {
                 kind: "SystemEvent",
                 tag: u32::from(other),
@@ -2837,29 +2916,7 @@ impl GuestHostEventCodec {
             WindowEvent::FileDrop(win, drop_evt) => {
                 out.push(19);
                 out.extend_from_slice(&win.get_value().to_le_bytes());
-                match drop_evt {
-                    FileDropEvent::Cancelled => out.push(0),
-                    FileDropEvent::Hovered(paths, pos) => {
-                        out.push(1);
-                        out.extend_from_slice(&pos.get_x().to_le_bytes());
-                        out.extend_from_slice(&pos.get_y().to_le_bytes());
-                        let count: u32 = paths.len().min(256) as u32;
-                        out.extend_from_slice(&count.to_le_bytes());
-                        for path in paths.iter().take(count as usize) {
-                            DisplayListWireCodec::write_str(path, out)?;
-                        }
-                    }
-                    FileDropEvent::Dropped(paths, pos) => {
-                        out.push(2);
-                        out.extend_from_slice(&pos.get_x().to_le_bytes());
-                        out.extend_from_slice(&pos.get_y().to_le_bytes());
-                        let count: u32 = paths.len().min(256) as u32;
-                        out.extend_from_slice(&count.to_le_bytes());
-                        for path in paths.iter().take(count as usize) {
-                            DisplayListWireCodec::write_str(path, out)?;
-                        }
-                    }
-                }
+                Self::write_file_drop_event(drop_evt, out)?;
             }
             WindowEvent::Gamepad(win, gp_evt) => {
                 out.push(20);
@@ -3070,30 +3127,7 @@ impl GuestHostEventCodec {
             18 => Ok(WindowEvent::System(Self::read_system_event(cursor)?)),
             19 => {
                 let win: WindowId = WindowId::new(cursor.read_u64()?);
-                let sub_tag: u8 = cursor.read_u8()?;
-                let drop_evt: FileDropEvent = match sub_tag {
-                    0 => FileDropEvent::Cancelled,
-                    1 | 2 => {
-                        let px: f32 = cursor.read_f32_finite(ABI_FIELD_POINTER_POS)?;
-                        let py: f32 = cursor.read_f32_finite(ABI_FIELD_POINTER_POS)?;
-                        let count: usize = (cursor.read_u32()? as usize).min(256);
-                        let mut paths: Vec<String> = Vec::with_capacity(count);
-                        for _ in 0..count {
-                            paths.push(cursor.read_string(4_096, ABI_FIELD_FILE_DROP_PATH)?);
-                        }
-                        if sub_tag == 1 {
-                            FileDropEvent::Hovered(paths, Point::new(px, py))
-                        } else {
-                            FileDropEvent::Dropped(paths, Point::new(px, py))
-                        }
-                    }
-                    other => {
-                        return Err(GuestAbiError::InvalidTag {
-                            kind: ABI_FIELD_FILE_DROP_EVENT,
-                            tag: u32::from(other),
-                        });
-                    }
-                };
+                let drop_evt: FileDropEvent = Self::read_file_drop_event(cursor)?;
                 Ok(WindowEvent::FileDrop(win, drop_evt))
             }
             20 => {

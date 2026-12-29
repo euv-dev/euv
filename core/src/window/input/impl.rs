@@ -209,3 +209,107 @@ impl KeyCode {
         )
     }
 }
+
+/// Cross-platform RFC 2483 / RFC 8089 `text/uri-list` and `file://` URI decoding helpers for `FileDropEvent`.
+impl FileDropEvent {
+    /// Decodes a single ASCII hexadecimal nibble (`0-9`, `a-f`, `A-F`) into its 4-bit value.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - ASCII byte to decode.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u8>` - Decoded nibble in `0..=15`, or `None` for non-hex bytes.
+    #[must_use]
+    const fn decode_hex_nibble(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+
+    /// Parses an RFC 2483 `text/uri-list` (or single `file://` URI) into decoded local filesystem path strings.
+    ///
+    /// Handles CRLF/LF line endings, `#` comment lines, case-insensitive `file:///` and `file://localhost/`
+    /// authorities, RFC 3986 `%XX` UTF-8 percent-decoding, and Windows drive-letter URIs (`file:///C:/...`),
+    /// while ignoring non-`file://` schemes and remote host authorities.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw `text/uri-list` or `file://` URI text supplied by the host OS.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Decoded local filesystem paths in delivery order.
+    #[must_use]
+    pub fn parse_file_uri_list(raw: &str) -> Vec<String> {
+        let mut paths: Vec<String> = Vec::new();
+        let scheme_len: usize = FILE_URI_SCHEME_PREFIX.len();
+        for raw_line in raw.lines() {
+            let trimmed: &str = raw_line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.len() <= scheme_len {
+                continue;
+            }
+            let Some(prefix) = trimmed.get(..scheme_len) else {
+                continue;
+            };
+            if !prefix.eq_ignore_ascii_case(FILE_URI_SCHEME_PREFIX) {
+                continue;
+            }
+            let after_scheme: &str = &trimmed[scheme_len..];
+            let encoded_path: &str = if after_scheme.starts_with('/') {
+                after_scheme
+            } else {
+                let Some(slash_idx) = after_scheme.find('/') else {
+                    continue;
+                };
+                let host: &str = &after_scheme[..slash_idx];
+                if !host.is_empty() && !host.eq_ignore_ascii_case(FILE_URI_LOCALHOST) {
+                    continue;
+                }
+                &after_scheme[slash_idx..]
+            };
+            let no_frag: &str = encoded_path.split('#').next().unwrap_or(encoded_path);
+            let clean_encoded: &str = no_frag.split('?').next().unwrap_or(no_frag);
+            let raw_bytes: &[u8] = clean_encoded.as_bytes();
+            let mut decoded_bytes: Vec<u8> = Vec::with_capacity(raw_bytes.len());
+            let mut idx: usize = 0;
+            while idx < raw_bytes.len() {
+                if raw_bytes[idx] == b'%'
+                    && idx + 2 < raw_bytes.len()
+                    && let (Some(hi), Some(lo)) = (
+                        Self::decode_hex_nibble(raw_bytes[idx + 1]),
+                        Self::decode_hex_nibble(raw_bytes[idx + 2]),
+                    )
+                {
+                    decoded_bytes.push((hi << 4) | lo);
+                    idx += 3;
+                } else {
+                    decoded_bytes.push(raw_bytes[idx]);
+                    idx += 1;
+                }
+            }
+            let decoded: String = String::from_utf8_lossy(&decoded_bytes).into_owned();
+            let normalized: String = {
+                let b: &[u8] = decoded.as_bytes();
+                if b.len() >= 4
+                    && b[0] == b'/'
+                    && b[1].is_ascii_alphabetic()
+                    && b[2] == b':'
+                    && (b[3] == b'/' || b[3] == b'\\')
+                {
+                    decoded[1..].to_string()
+                } else {
+                    decoded
+                }
+            };
+            if !normalized.is_empty() {
+                paths.push(normalized);
+            }
+        }
+        paths
+    }
+}

@@ -1,6 +1,6 @@
 use super::*;
 
-/// Dispatched UI event envelope carrying target node and event payload.
+/// Dispatched UI event envelope carrying target node, event payload, and default-action suppression state.
 #[derive(Clone, Data, Debug, New, PartialEq)]
 pub struct Event {
     /// Scene node receiving this event.
@@ -8,6 +8,12 @@ pub struct Event {
     pub(crate) target: NodeId,
     /// Specific event variant and payload.
     pub(crate) kind: EventKind,
+    /// Whether an event handler suppressed built-in framework handling via `prevent_default()`.
+    #[new(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) default_prevented: Cell<bool>,
 }
 
 /// Attached event listener slots on a `SceneNode`.

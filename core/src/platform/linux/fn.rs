@@ -261,6 +261,11 @@ pub(crate) fn linux_x11_syms() -> &'static LinuxX11Syms {
                 set_window_background: linux_dlsym(x11, SYM_X_SET_WINDOW_BACKGROUND) as usize,
                 clear_window: linux_dlsym(x11, SYM_X_CLEAR_WINDOW) as usize,
                 raise_window: linux_dlsym(x11, SYM_X_RAISE_WINDOW) as usize,
+                change_property: linux_dlsym(x11, SYM_X_CHANGE_PROPERTY) as usize,
+                get_window_property: linux_dlsym(x11, SYM_X_GET_WINDOW_PROPERTY) as usize,
+                convert_selection: linux_dlsym(x11, SYM_X_CONVERT_SELECTION) as usize,
+                send_event: linux_dlsym(x11, SYM_X_SEND_EVENT) as usize,
+                translate_coordinates: linux_dlsym(x11, SYM_X_TRANSLATE_COORDINATES) as usize,
             };
             if syms.set_error_handler != 0 {
                 let set_handler: unsafe extern "C" fn(
@@ -5620,6 +5625,7 @@ pub(crate) fn linux_create_native_window(
                         let _: i32 = x_proto(display, win, &mut wm_delete_atom, 1);
                     }
                 }
+                linux_x11_init_xdnd(x11, display, win);
                 if x11.store_name != 0
                     && let Ok(c_title) = CString::new(config.get_title().as_str())
                 {
@@ -6124,6 +6130,215 @@ fn linux_find_window(
     None
 }
 
+/// Flushes pending Xlib requests when `syms.flush` and `display` are non-null.
+///
+/// # Arguments
+///
+/// - `&LinuxX11Syms` - Resolved `libX11.so.6` function-pointer table.
+/// - `*mut c_void` - Active X11 `Display*`.
+pub(crate) fn linux_x11_flush_if_present(syms: &LinuxX11Syms, display: *mut c_void) {
+    if !display.is_null() && syms.flush != 0 {
+        // SAFETY: `display` is a live X11 connection and `syms.flush` resolves to `XFlush`.
+        unsafe {
+            let x_flush: IntPtrFn = transmute(syms.flush as *const c_void);
+            let _: i32 = x_flush(display);
+        }
+    }
+}
+
+/// Reads an X11 window property via `XGetWindowProperty`, copies its bytes when `actual_format == expected_format`, and releases the Xlib buffer via `XFree`.
+///
+/// # Arguments
+///
+/// - `&LinuxX11Syms` - Resolved `libX11.so.6` function-pointer table.
+/// - `*mut c_void` - Active X11 `Display*`.
+/// - `u64` - Source X11 `Window` XID.
+/// - `u64` - Property atom to query.
+/// - `bool` - Whether to delete the property after reading.
+/// - `u64` - Requested property type atom (`X11_ATOM_TYPE` or `X11_ANY_PROPERTY_TYPE`).
+/// - `i32` - Expected X11 property format (`8` or `32`).
+///
+/// # Returns
+///
+/// - `Option<Vec<u8>>` - Copied property payload bytes, or `None` when absent or mismatched.
+pub(crate) fn linux_x11_read_property_bytes(
+    syms: &LinuxX11Syms,
+    display: *mut c_void,
+    win: u64,
+    property: u64,
+    delete: bool,
+    req_type: u64,
+    expected_format: i32,
+) -> Option<Vec<u8>> {
+    if display.is_null() || win == 0 || property == 0 || syms.get_window_property == 0 {
+        return None;
+    }
+    let (mut actual_type, mut actual_format, mut nitems, mut bytes_after): (
+        u64,
+        i32,
+        usize,
+        usize,
+    ) = (0, 0, 0, 0);
+    let mut data_ptr: *mut u8 = null_mut();
+    // SAFETY: Queries X11 property bytes and always releases any non-null Xlib buffer via `XFree`.
+    unsafe {
+        let x_get_prop: X11GetPropFn = transmute(syms.get_window_property as *const c_void);
+        let status: i32 = x_get_prop(
+            display,
+            win,
+            property,
+            0,
+            X11_XDND_MAX_PROP_LONGS,
+            i32::from(delete),
+            req_type,
+            &raw mut actual_type,
+            &raw mut actual_format,
+            &raw mut nitems,
+            &raw mut bytes_after,
+            &raw mut data_ptr,
+        );
+        let item_bytes: usize = if expected_format == 32 {
+            size_of::<u64>()
+        } else {
+            1
+        };
+        let copied: Option<Vec<u8>> =
+            (status == 0 && actual_format == expected_format && nitems > 0 && !data_ptr.is_null())
+                .then(|| from_raw_parts(data_ptr, nitems.saturating_mul(item_bytes)).to_vec());
+        if !data_ptr.is_null() && syms.free != 0 {
+            let x_free: IntPtrFn = transmute(syms.free as *const c_void);
+            let _: i32 = x_free(data_ptr.cast::<c_void>());
+        }
+        copied
+    }
+}
+
+/// Interns X11 XDND v5 atoms, publishes `XdndAware` (version 5) on `win`, and initializes per-window XDND state.
+///
+/// # Arguments
+///
+/// - `&LinuxX11Syms` - Resolved `libX11.so.6` function-pointer table.
+/// - `*mut c_void` - Active X11 `Display*`.
+/// - `u64` - Newly created X11 `Window` XID.
+pub(crate) unsafe fn linux_x11_init_xdnd(x11: &LinuxX11Syms, display: *mut c_void, win: u64) {
+    if display.is_null() || win == 0 || x11.intern_atom == 0 {
+        return;
+    }
+    // SAFETY: Caller supplies a live X11 `Display*` and `Window` XID with a valid `XInternAtom` pointer.
+    let state: XdndState = unsafe {
+        let x_intern: X11InternAtomFn = transmute(x11.intern_atom as *const c_void);
+        let atoms: XdndAtoms = XdndAtoms::intern_with(|name: &str| {
+            x_intern(display, name.as_ptr().cast::<c_char>(), 0)
+        });
+        let init: XdndState = XdndState::from_atoms(atoms);
+        if init.is_aware() && x11.change_property != 0 {
+            let x_change_prop: X11ChangePropFn = transmute(x11.change_property as *const c_void);
+            let version: u64 = XDND_PROTOCOL_VERSION;
+            let _: i32 = x_change_prop(
+                display,
+                win,
+                atoms.aware,
+                X11_ATOM_TYPE,
+                32,
+                X11_PROP_MODE_REPLACE,
+                (&raw const version).cast::<u8>(),
+                1,
+            );
+        }
+        init
+    };
+    if let Some(mut guard) = safe_rwlock_write(&LINUX_X11_XDND_STATES) {
+        let _: Option<XdndState> = guard.get_or_insert_with(HashMap::new).insert(win, state);
+    }
+}
+
+/// Removes stored XDND state when an X11 window is destroyed.
+///
+/// # Arguments
+///
+/// - `u64` - Destroyed X11 `Window` XID.
+fn linux_x11_remove_xdnd_state(win: u64) {
+    if let Some(mut guard) = safe_rwlock_write(&LINUX_X11_XDND_STATES)
+        && let Some(map) = guard.as_mut()
+    {
+        let _: Option<XdndState> = map.remove(&win);
+    }
+}
+
+/// Forwards an incoming X11 `ClientMessage` into the window's pure-Rust `XdndState` via `LinuxX11XdndHost`.
+///
+/// # Arguments
+///
+/// - `&LinuxX11Syms` - Resolved `libX11.so.6` function-pointer table.
+/// - `X11ClientMessageEvent` - Incoming `ClientMessage` event.
+/// - `WindowId` - Matching EUV window identifier.
+/// - `*mut c_void` - Active X11 `Display*`.
+/// - `f32` - Window HiDPI scale factor.
+/// - `&mut Vec<WindowEvent>` - Output event queue.
+fn linux_x11_handle_xdnd_client_message(
+    syms: &LinuxX11Syms,
+    cm: X11ClientMessageEvent,
+    wid: WindowId,
+    display: *mut c_void,
+    scale: f32,
+    out_events: &mut Vec<WindowEvent>,
+) {
+    if let Some(mut guard) = safe_rwlock_write(&LINUX_X11_XDND_STATES)
+        && let Some(state) = guard
+            .as_mut()
+            .and_then(|map: &mut HashMap<u64, XdndState>| map.get_mut(&cm.window))
+    {
+        let mut host: LinuxX11XdndHost<'_> = LinuxX11XdndHost { syms, display };
+        state.handle_client_message(
+            &mut host,
+            XdndClientMessage {
+                wid,
+                target_window: cm.window,
+                message_type: cm.message_type,
+                data: cm.data,
+                scale,
+            },
+            out_events,
+        );
+    }
+}
+
+/// Forwards an incoming X11 `SelectionNotify` into the window's pure-Rust `XdndState` via `LinuxX11XdndHost`.
+///
+/// # Arguments
+///
+/// - `&LinuxX11Syms` - Resolved `libX11.so.6` function-pointer table.
+/// - `X11SelectionEvent` - Incoming `SelectionNotify` event.
+/// - `WindowId` - Matching EUV window identifier.
+/// - `*mut c_void` - Active X11 `Display*`.
+/// - `&mut Vec<WindowEvent>` - Output event queue.
+fn linux_x11_handle_xdnd_selection_notify(
+    syms: &LinuxX11Syms,
+    sel: X11SelectionEvent,
+    wid: WindowId,
+    display: *mut c_void,
+    out_events: &mut Vec<WindowEvent>,
+) {
+    if let Some(mut guard) = safe_rwlock_write(&LINUX_X11_XDND_STATES)
+        && let Some(state) = guard
+            .as_mut()
+            .and_then(|map: &mut HashMap<u64, XdndState>| map.get_mut(&sel.requestor))
+    {
+        let mut host: LinuxX11XdndHost<'_> = LinuxX11XdndHost { syms, display };
+        state.handle_selection_notify(
+            &mut host,
+            XdndSelectionNotice {
+                wid,
+                requestor: sel.requestor,
+                selection: sel.selection,
+                target: sel.target,
+                property: sel.property,
+            },
+            out_events,
+        );
+    }
+}
+
 /// Filters a raw X11 event through XIM (`XFilterEvent`) and translates non-filtered events into `WindowEvent`s.
 ///
 /// # Arguments
@@ -6182,11 +6397,29 @@ pub(crate) unsafe fn linux_x11_process_raw_event_with_syms(
             X11_CLIENT_MESSAGE => {
                 let cm: X11ClientMessageEvent =
                     *(raw as *const X11EventRaw).cast::<X11ClientMessageEvent>();
-                if let Some((wid, _, wm_del)) = linux_find_window(cm.window, windows)
-                    && wm_del != 0
-                    && cm.data[0] == wm_del
-                {
-                    out_events.push(WindowEvent::CloseRequested(wid));
+                if let Some((wid, scale, wm_del)) = linux_find_window(cm.window, windows) {
+                    if wm_del != 0 && cm.data[0] == wm_del {
+                        out_events.push(WindowEvent::CloseRequested(wid));
+                    } else {
+                        let dpy_ptr: *mut c_void = windows
+                            .get(&wid)
+                            .map(|rec: &LinuxWindowRecord| rec.get_display() as *mut c_void)
+                            .unwrap_or(cm.display);
+                        linux_x11_handle_xdnd_client_message(
+                            syms, cm, wid, dpy_ptr, scale, out_events,
+                        );
+                    }
+                }
+            }
+            X11_SELECTION_NOTIFY => {
+                let sel: X11SelectionEvent =
+                    *(raw as *const X11EventRaw).cast::<X11SelectionEvent>();
+                if let Some((wid, _, _)) = linux_find_window(sel.requestor, windows) {
+                    let dpy_ptr: *mut c_void = windows
+                        .get(&wid)
+                        .map(|rec: &LinuxWindowRecord| rec.get_display() as *mut c_void)
+                        .unwrap_or(sel.display);
+                    linux_x11_handle_xdnd_selection_notify(syms, sel, wid, dpy_ptr, out_events);
                 }
             }
             X11_FOCUS_IN | X11_FOCUS_OUT => {
@@ -6253,6 +6486,7 @@ pub(crate) unsafe fn linux_x11_process_raw_event_with_syms(
             X11_DESTROY_NOTIFY => {
                 let kb: X11KeyOrButtonEvent =
                     *(raw as *const X11EventRaw).cast::<X11KeyOrButtonEvent>();
+                linux_x11_remove_xdnd_state(kb.window);
                 if linux_find_window(kb.window, windows).is_some() {
                     out_events.push(WindowEvent::System(SystemEvent::Terminate));
                 }

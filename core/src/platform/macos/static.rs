@@ -62,3 +62,7 @@ pub(crate) static MACOS_PENDING_CLOSE_WINDOWS: RwLock<Vec<usize>> = RwLock::cons
 
 /// Flag raised by the macOS distributed notification callback when OS light/dark appearance changes.
 pub(crate) static MACOS_SYSTEM_THEME_DIRTY: AtomicBool = AtomicBool::new(false);
+
+/// Queued `(ns_window_addr, FileDropEvent)` pairs emitted by `EuvImeView` `NSDraggingDestination` callbacks.
+pub(crate) static MACOS_PENDING_FILE_DROPS: RwLock<Vec<(usize, FileDropEvent)>> =
+    RwLock::const_new(Vec::new());

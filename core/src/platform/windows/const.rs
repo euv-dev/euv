@@ -136,6 +136,12 @@ pub(crate) const WM_ENTERSIZEMOVE: u32 = 0x0231;
 /// Win32 `WM_EXITSIZEMOVE` message constant emitted when Win32 exits the modal resize/move loop.
 pub(crate) const WM_EXITSIZEMOVE: u32 = 0x0232;
 
+/// Win32 `WM_DROPFILES` message constant delivered when OS files are dropped onto an `HWND`.
+pub(crate) const WM_DROPFILES: u32 = 0x0233;
+
+/// Win32 `DragQueryFileW` index sentinel (`0xFFFF_FFFF`) requesting the total dropped file count.
+pub(crate) const WIN32_DRAG_QUERY_FILE_COUNT: u32 = 0xFFFF_FFFF;
+
 /// Win32 `WM_CLOSE` message constant.
 pub(crate) const WM_CLOSE: u32 = 0x0010;
 

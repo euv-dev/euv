@@ -117,4 +117,6 @@ pub enum SystemEvent {
     A11yPreferencesChanged(A11yPreferences),
     /// Assistive technology invoked an accessibility action on a specific scene node.
     A11yActionRequested(NodeId, A11yAction),
+    /// External OS file drag-and-drop hover, drop, or cancellation event targeting the window.
+    FileDrop(FileDropEvent),
 }

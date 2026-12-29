@@ -6753,3 +6753,426 @@ fn windows_colorref_luminance_initial_bg_and_zero_hwnd_guards_succeed() {
     let mut win: WindowsPlatform = WindowsPlatform::default();
     win.set_window_background_color(WindowId::new(999), WIN32_INIT_BG_DARK);
 }
+
+#[cfg(target_os = "linux")]
+fn make_linux_xdnd_window(
+    wid: WindowId,
+    dpy: *mut c_void,
+    win: u64,
+    scale: f32,
+) -> LinuxWindowRecord {
+    let mut rec: LinuxWindowRecord = make_headless_linux_record(wid, false);
+    let _: &mut WindowState = rec.get_mut_state().set_scale_factor(scale);
+    rec.set_display(dpy as usize);
+    rec.set_window(win);
+    rec.set_wm_delete_atom(999);
+    rec.set_revealed(true);
+    rec
+}
+
+#[cfg(target_os = "linux")]
+fn make_linux_xdnd_client_raw(
+    dpy: *mut c_void,
+    win: u64,
+    msg_type: u64,
+    data: [u64; 5],
+) -> X11EventRaw {
+    let mut raw: X11EventRaw = X11EventRaw { pad: [0; 24] };
+    unsafe {
+        let slot: &mut X11ClientMessageEvent = &mut *(&raw mut raw).cast::<X11ClientMessageEvent>();
+        (slot.event_type, slot.send_event, slot.display) = (X11_CLIENT_MESSAGE, 1, dpy);
+        (slot.window, slot.message_type, slot.format, slot.data) = (win, msg_type, 32, data);
+    }
+    raw
+}
+
+#[cfg(target_os = "linux")]
+fn make_linux_xdnd_selection_raw(
+    dpy: *mut c_void,
+    requestor: u64,
+    selection: u64,
+    target: u64,
+    property: u64,
+) -> X11EventRaw {
+    let mut raw: X11EventRaw = X11EventRaw { pad: [0; 24] };
+    unsafe {
+        let slot: &mut X11SelectionEvent = &mut *(&raw mut raw).cast::<X11SelectionEvent>();
+        (slot.event_type, slot.send_event, slot.display) = (X11_SELECTION_NOTIFY, 1, dpy);
+        (
+            slot.requestor,
+            slot.selection,
+            slot.target,
+            slot.property,
+            slot.time,
+        ) = (requestor, selection, target, property, 123);
+    }
+    raw
+}
+
+#[cfg(target_os = "linux")]
+fn make_linux_xdnd_destroy_raw(dpy: *mut c_void, win: u64) -> X11EventRaw {
+    let mut raw: X11EventRaw = X11EventRaw { pad: [0; 24] };
+    unsafe {
+        let slot: &mut X11KeyOrButtonEvent = &mut *(&raw mut raw).cast::<X11KeyOrButtonEvent>();
+        (slot.event_type, slot.display, slot.window, slot.same_screen) =
+            (X11_DESTROY_NOTIFY, dpy, win, 1);
+    }
+    raw
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn linux_xdnd_mock_intern(
+    _dpy: *mut c_void,
+    name: *const c_char,
+    _only_if_exists: i32,
+) -> u64 {
+    let bytes: &[u8] = unsafe { CStr::from_ptr(name).to_bytes() };
+    match bytes {
+        b"XdndAware" => 1,
+        b"XdndEnter" => 2,
+        b"XdndPosition" => 3,
+        b"XdndStatus" => 4,
+        b"XdndLeave" => 5,
+        b"XdndDrop" => 6,
+        b"XdndFinished" => 7,
+        b"XdndSelection" => 8,
+        b"XdndActionCopy" => 9,
+        b"XdndTypeList" => 10,
+        b"text/uri-list" => 11,
+        b"EUV_XDND_SELECTION" => 12,
+        _ => 0,
+    }
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn linux_xdnd_mock_screen(_dpy: *mut c_void) -> i32 {
+    0
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn linux_xdnd_mock_root(_dpy: *mut c_void, _screen: i32) -> u64 {
+    0x9000
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn linux_xdnd_mock_translate(
+    _dpy: *mut c_void,
+    _src_w: u64,
+    _dst_w: u64,
+    sx: i32,
+    sy: i32,
+    dx: *mut i32,
+    dy: *mut i32,
+    ch: *mut u64,
+) -> i32 {
+    unsafe {
+        (*dx, *dy, *ch) = (sx - 100, sy - 200, 0);
+    }
+    1
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn linux_xdnd_mock_noop_ptr(_ptr: *mut c_void) -> i32 {
+    0
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn linux_xdnd_mock_convert_noop(
+    _dpy: *mut c_void,
+    _sel: u64,
+    _tgt: u64,
+    _prop: u64,
+    _req: u64,
+    _time: u64,
+) -> i32 {
+    0
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_x11_xdnd_init_hover_and_leave_roundtrip_via_mock_syms() {
+    static CHANGE_PROP_COUNT: AtomicUsize = AtomicUsize::new(0);
+    static CHANGE_PROP_VER: AtomicU64 = AtomicU64::new(0);
+    static SEND_COUNT: AtomicUsize = AtomicUsize::new(0);
+    static URI_PAYLOAD: &[u8] =
+        b"file:///home/user/hello%20world.png\r\nfile://localhost/tmp/%E4%B8%AD%E6%96%87.txt\r\n";
+    unsafe extern "C" fn mock_change_prop(
+        _: *mut c_void,
+        _: u64,
+        _: u64,
+        _: u64,
+        _: i32,
+        _: i32,
+        data: *const u8,
+        _: i32,
+    ) -> i32 {
+        let _: usize = CHANGE_PROP_COUNT.fetch_add(1, Ordering::AcqRel);
+        if !data.is_null() {
+            CHANGE_PROP_VER.store(unsafe { *data.cast::<u64>() }, Ordering::Release);
+        }
+        0
+    }
+    unsafe extern "C" fn mock_get_prop(
+        _: *mut c_void,
+        _: u64,
+        prop: u64,
+        _: isize,
+        _: isize,
+        _: i32,
+        _: u64,
+        ty: *mut u64,
+        fmt: *mut i32,
+        nitems: *mut usize,
+        after: *mut usize,
+        ret: *mut *mut u8,
+    ) -> i32 {
+        unsafe {
+            *after = 0;
+            if prop == 12 {
+                (*ty, *fmt, *nitems, *ret) =
+                    (11, 8, URI_PAYLOAD.len(), URI_PAYLOAD.as_ptr().cast_mut());
+                0
+            } else {
+                (*ty, *fmt, *nitems, *ret) = (0, 0, 0, null_mut());
+                1
+            }
+        }
+    }
+    unsafe extern "C" fn mock_send(
+        _: *mut c_void,
+        _: u64,
+        _: i32,
+        _: isize,
+        _: *mut X11EventRaw,
+    ) -> i32 {
+        let _: usize = SEND_COUNT.fetch_add(1, Ordering::AcqRel);
+        0
+    }
+    let syms: LinuxX11Syms = LinuxX11Syms {
+        default_screen: linux_xdnd_mock_screen as *const () as usize,
+        root_window: linux_xdnd_mock_root as *const () as usize,
+        flush: linux_xdnd_mock_noop_ptr as *const () as usize,
+        free: linux_xdnd_mock_noop_ptr as *const () as usize,
+        intern_atom: linux_xdnd_mock_intern as *const () as usize,
+        change_property: mock_change_prop as *const () as usize,
+        get_window_property: mock_get_prop as *const () as usize,
+        convert_selection: linux_xdnd_mock_convert_noop as *const () as usize,
+        send_event: mock_send as *const () as usize,
+        translate_coordinates: linux_xdnd_mock_translate as *const () as usize,
+        ..LinuxX11Syms::default()
+    };
+    let (dpy, win, src, wid): (*mut c_void, u64, u64, WindowId) = (
+        0x1234usize as *mut c_void,
+        0x7701,
+        0x8801,
+        WindowId::new(881),
+    );
+    let mut windows: HashMap<WindowId, LinuxWindowRecord> =
+        HashMap::from([(wid, make_linux_xdnd_window(wid, dpy, win, 2.0))]);
+    let mut ime: HashMap<WindowId, LinuxImeWindowState> = HashMap::new();
+    let mut events: Vec<WindowEvent> = Vec::new();
+    unsafe {
+        linux_x11_init_xdnd(&syms, null_mut(), win);
+        linux_x11_init_xdnd(&syms, dpy, 0);
+        linux_x11_init_xdnd(&LinuxX11Syms::default(), dpy, win);
+        linux_x11_init_xdnd(&syms, dpy, win);
+    }
+    assert_eq!(CHANGE_PROP_COUNT.load(Ordering::Acquire), 1);
+    assert_eq!(CHANGE_PROP_VER.load(Ordering::Acquire), 5);
+    let packed: u64 = (340u64 << 16) | 560u64;
+    let mut seq: [X11EventRaw; 6] = [
+        make_linux_xdnd_client_raw(dpy, win, 500, [999, 0, 0, 0, 0]),
+        make_linux_xdnd_client_raw(dpy, win, 2, [src, 5 << 24, 11, 0, 0]),
+        make_linux_xdnd_client_raw(dpy, win, 3, [src, 0, packed, 42, 9]),
+        make_linux_xdnd_selection_raw(dpy, win, 8, 11, 12),
+        make_linux_xdnd_client_raw(dpy, win, 5, [src, 0, 0, 0, 0]),
+        make_linux_xdnd_destroy_raw(dpy, win),
+    ];
+    for raw in seq.iter_mut() {
+        unsafe {
+            linux_x11_process_raw_event_with_syms(&syms, raw, &mut windows, &mut ime, &mut events);
+        }
+    }
+    assert_eq!(
+        events,
+        vec![
+            WindowEvent::CloseRequested(wid),
+            WindowEvent::FileDrop(
+                wid,
+                FileDropEvent::Hovered(
+                    vec![
+                        "/home/user/hello world.png".to_string(),
+                        "/tmp/中文.txt".to_string()
+                    ],
+                    Point::new(120.0, 180.0),
+                ),
+            ),
+            WindowEvent::FileDrop(wid, FileDropEvent::Cancelled),
+            WindowEvent::System(SystemEvent::Terminate),
+        ]
+    );
+    assert!(SEND_COUNT.load(Ordering::Acquire) >= 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_x11_xdnd_type_list_and_drop_roundtrip_via_mock_syms() {
+    static TYPE_LIST_HIT: [u64; 3] = [90, 11, 92];
+    static TYPE_LIST_MISS: [u64; 2] = [90, 91];
+    static URI_DROP: &[u8] = b"file:///tmp/dropped.png\r\n";
+    static MODE: AtomicUsize = AtomicUsize::new(1);
+    static LAST_FIN_FLAGS: AtomicU64 = AtomicU64::new(99);
+    unsafe extern "C" fn mock_get_prop(
+        _: *mut c_void,
+        _: u64,
+        prop: u64,
+        _: isize,
+        _: isize,
+        _: i32,
+        _: u64,
+        ty: *mut u64,
+        fmt: *mut i32,
+        nitems: *mut usize,
+        after: *mut usize,
+        ret: *mut *mut u8,
+    ) -> i32 {
+        unsafe {
+            *after = 0;
+            if prop == 10 {
+                let slice: &[u64] = if MODE.load(Ordering::Acquire) == 1 {
+                    &TYPE_LIST_HIT
+                } else {
+                    &TYPE_LIST_MISS
+                };
+                (*ty, *fmt, *nitems, *ret) =
+                    (4, 32, slice.len(), slice.as_ptr().cast::<u8>().cast_mut());
+                0
+            } else if prop == 12 {
+                (*ty, *fmt, *nitems, *ret) = (11, 8, URI_DROP.len(), URI_DROP.as_ptr().cast_mut());
+                0
+            } else {
+                (*ty, *fmt, *nitems, *ret) = (0, 0, 0, null_mut());
+                1
+            }
+        }
+    }
+    unsafe extern "C" fn mock_send(
+        _: *mut c_void,
+        _: u64,
+        _: i32,
+        _: isize,
+        ev: *mut X11EventRaw,
+    ) -> i32 {
+        let cm: X11ClientMessageEvent = unsafe { *ev.cast::<X11ClientMessageEvent>() };
+        if cm.message_type == 7 {
+            LAST_FIN_FLAGS.store(cm.data[1], Ordering::Release);
+        }
+        0
+    }
+    let syms: LinuxX11Syms = LinuxX11Syms {
+        free: linux_xdnd_mock_noop_ptr as *const () as usize,
+        intern_atom: linux_xdnd_mock_intern as *const () as usize,
+        get_window_property: mock_get_prop as *const () as usize,
+        convert_selection: linux_xdnd_mock_convert_noop as *const () as usize,
+        send_event: mock_send as *const () as usize,
+        ..LinuxX11Syms::default()
+    };
+    let (dpy, win, src, wid): (*mut c_void, u64, u64, WindowId) = (
+        0x2345usize as *mut c_void,
+        0x7702,
+        0x8802,
+        WindowId::new(882),
+    );
+    let mut windows: HashMap<WindowId, LinuxWindowRecord> =
+        HashMap::from([(wid, make_linux_xdnd_window(wid, dpy, win, 0.0))]);
+    let mut ime: HashMap<WindowId, LinuxImeWindowState> = HashMap::new();
+    let mut events: Vec<WindowEvent> = Vec::new();
+    unsafe {
+        linux_x11_init_xdnd(&syms, dpy, win);
+    }
+    let packed: u64 = (120u64 << 16) | 240u64;
+    let mut seq: [X11EventRaw; 7] = [
+        make_linux_xdnd_client_raw(dpy, win, 2, [src, (5 << 24) | 1, 90, 91, 92]),
+        make_linux_xdnd_client_raw(dpy, win, 3, [src, 0, packed, 10, 9]),
+        make_linux_xdnd_client_raw(dpy, win, 6, [src, 0, 11, 0, 0]),
+        make_linux_xdnd_selection_raw(dpy, win, 8, 11, 12),
+        make_linux_xdnd_client_raw(dpy, win, 2, [src, (5 << 24) | 1, 90, 91, 92]),
+        make_linux_xdnd_client_raw(dpy, win, 6, [src, 0, 12, 0, 0]),
+        make_linux_xdnd_destroy_raw(dpy, win),
+    ];
+    for (idx, raw) in seq.iter_mut().enumerate() {
+        if idx == 4 {
+            MODE.store(2, Ordering::Release);
+        }
+        unsafe {
+            linux_x11_process_raw_event_with_syms(&syms, raw, &mut windows, &mut ime, &mut events);
+        }
+    }
+    assert_eq!(
+        events,
+        vec![
+            WindowEvent::FileDrop(
+                wid,
+                FileDropEvent::Dropped(
+                    vec!["/tmp/dropped.png".to_string()],
+                    Point::new(120.0, 240.0)
+                )
+            ),
+            WindowEvent::System(SystemEvent::Terminate),
+        ]
+    );
+    assert_eq!(LAST_FIN_FLAGS.load(Ordering::Acquire), 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_x11_xdnd_missing_syms_and_property_guards() {
+    let (dpy, win, src, wid): (*mut c_void, u64, u64, WindowId) = (
+        0x3456usize as *mut c_void,
+        0x7703,
+        0x8803,
+        WindowId::new(883),
+    );
+    let empty: LinuxX11Syms = LinuxX11Syms::default();
+    let intern_only: LinuxX11Syms = LinuxX11Syms {
+        intern_atom: linux_xdnd_mock_intern as *const () as usize,
+        ..LinuxX11Syms::default()
+    };
+    linux_x11_flush_if_present(&empty, null_mut());
+    linux_x11_flush_if_present(&empty, dpy);
+    assert!(linux_x11_read_property_bytes(&empty, null_mut(), win, 12, true, 0, 8).is_none());
+    assert!(linux_x11_read_property_bytes(&empty, dpy, 0, 12, true, 0, 8).is_none());
+    assert!(linux_x11_read_property_bytes(&empty, dpy, win, 0, true, 0, 8).is_none());
+    assert!(linux_x11_read_property_bytes(&empty, dpy, win, 12, true, 0, 8).is_none());
+    let mut windows: HashMap<WindowId, LinuxWindowRecord> =
+        HashMap::from([(wid, make_linux_xdnd_window(wid, dpy, win, 0.0))]);
+    let mut ime: HashMap<WindowId, LinuxImeWindowState> = HashMap::new();
+    let mut events: Vec<WindowEvent> = Vec::new();
+    unsafe {
+        linux_x11_init_xdnd(&intern_only, dpy, win);
+    }
+    let packed: u64 = (100u64 << 16) | 200u64;
+    let mut seq: [X11EventRaw; 6] = [
+        make_linux_xdnd_client_raw(dpy, win, 2, [src, (5 << 24) | 1, 90, 91, 92]),
+        make_linux_xdnd_client_raw(dpy, win, 2, [src, 5 << 24, 11, 0, 0]),
+        make_linux_xdnd_client_raw(dpy, win, 3, [src, 0, packed, 13, 9]),
+        make_linux_xdnd_client_raw(dpy, win, 6, [src, 0, 14, 0, 0]),
+        make_linux_xdnd_destroy_raw(dpy, win),
+        make_linux_xdnd_selection_raw(dpy, win, 8, 11, 12),
+    ];
+    for raw in seq.iter_mut() {
+        unsafe {
+            linux_x11_process_raw_event_with_syms(&empty, raw, &mut windows, &mut ime, &mut events);
+        }
+    }
+    assert_eq!(
+        events,
+        vec![
+            WindowEvent::FileDrop(
+                wid,
+                FileDropEvent::Hovered(Vec::new(), Point::new(100.0, 200.0))
+            ),
+            WindowEvent::System(SystemEvent::Terminate),
+        ]
+    );
+}

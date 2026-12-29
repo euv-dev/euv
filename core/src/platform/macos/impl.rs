@@ -1362,6 +1362,9 @@ impl PlatformBackend for MacOsPlatform {
                 ));
             }
             self.get_mut_pending_events().extend(pumped);
+            let mut dropped_events: Vec<WindowEvent> = Vec::new();
+            macos_drain_pending_file_drops(self.get_windows(), &mut dropped_events);
+            self.get_mut_pending_events().extend(dropped_events);
             for id in leave_events.into_iter() {
                 if self.get_pending_events().last() != Some(&WindowEvent::PointerLeave(id)) {
                     self.get_mut_pending_events()

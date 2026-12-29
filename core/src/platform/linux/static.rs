@@ -26,6 +26,10 @@ pub(crate) static LINUX_SHM_SEQ: AtomicU64 = AtomicU64::new(1);
 /// Active `LinuxPlatform` wake-pipe write file descriptor (`-1` when none is registered) so background threads wake `poll()` immediately.
 pub(crate) static LINUX_ACTIVE_WAKE_WRITE_FD: AtomicI32 = AtomicI32::new(-1);
 
+/// Per-window X11 XDND v5 atoms and in-flight drag-and-drop transfer states keyed by X11 `Window` XID.
+pub(crate) static LINUX_X11_XDND_STATES: RwLock<Option<HashMap<u64, XdndState>>> =
+    RwLock::const_new(None);
+
 /// Static `wl_registry_listener` binding `wl_compositor` and `wl_shm` globals during Wayland setup.
 pub(crate) static WL_REGISTRY_LISTENER: WlRegistryListener = WlRegistryListener {
     global: linux_wl_registry_global,

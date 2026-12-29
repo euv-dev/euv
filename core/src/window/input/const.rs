@@ -62,3 +62,7 @@ pub(crate) const INPUT_KEY_CODE_HOME: &str = "Home";
 pub(crate) const INPUT_KEY_CODE_PAGE_UP: &str = "PageUp";
 /// Web KeyboardEvent `code` token for `KeyCode::PageDown`.
 pub(crate) const INPUT_KEY_CODE_PAGE_DOWN: &str = "PageDown";
+/// RFC 8089 local file URI scheme prefix used by OS drag-and-drop payloads.
+pub(crate) const FILE_URI_SCHEME_PREFIX: &str = "file://";
+/// RFC 8089 local loopback authority accepted inside `file://localhost/...` URIs.
+pub(crate) const FILE_URI_LOCALHOST: &str = "localhost";
