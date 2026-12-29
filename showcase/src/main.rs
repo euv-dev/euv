@@ -159,16 +159,21 @@ fn run_interactive_showcase(
     let mut prev_tick: Instant = Instant::now();
     let mut next_deadline: Instant = prev_tick;
     let mut rendered_initial_frame: bool = false;
-    let mut last_guest_sync: Option<GuestUpdaterSyncState> = None;
+    let mut last_guest_sync: Option<(u64, GuestUpdaterSyncState)> = None;
     while app.get_running() {
         let async_loaded: bool = state.poll_async_loads();
         let async_busy: bool = state.has_pending_async_work();
         let guest_active: bool = app.is_guest_hot_swap_active();
         if guest_active {
+            let swap_gen: u64 = app.guest_swap_generation();
             let sync_now: GuestUpdaterSyncState = state.build_guest_updater_sync_state();
-            if last_guest_sync.as_ref() != Some(&sync_now) {
+            let needs_push: bool = match last_guest_sync.as_ref() {
+                Some((prev_gen, prev_sync)) => *prev_gen != swap_gen || prev_sync != &sync_now,
+                None => true,
+            };
+            if needs_push {
                 let _: bool = app.push_guest_updater_sync(&sync_now);
-                last_guest_sync = Some(sync_now);
+                last_guest_sync = Some((swap_gen, sync_now));
             }
         } else if last_guest_sync.is_some() {
             last_guest_sync = None;

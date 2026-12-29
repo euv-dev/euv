@@ -31,6 +31,8 @@ unsafe extern "C" {
         progress_cb: Option<extern "C" fn(u64, u64, *mut c_void)>,
         cancel_cb: Option<extern "C" fn(*mut c_void) -> i32>,
         ctx: *mut c_void,
+        err_buf: *mut c_char,
+        err_cap: usize,
     ) -> i32;
 }
 
@@ -87,6 +89,7 @@ fn ios_http_download_handler(
         on_progress,
         cancel,
     };
+    let mut err_buf: [u8; 512] = [0u8; 512];
     let ok: i32 = unsafe {
         euv_ios_http_download_progress(
             c_url.as_ptr(),
@@ -94,6 +97,8 @@ fn ios_http_download_handler(
             Some(ios_download_progress_trampoline),
             Some(ios_download_cancel_trampoline),
             (&mut cb_ctx as *mut IosDownloadCbCtx<'_>).cast::<c_void>(),
+            err_buf.as_mut_ptr().cast::<c_char>(),
+            err_buf.len(),
         )
     };
     if cancel.load(Ordering::Acquire) {
@@ -102,7 +107,14 @@ fn ios_http_download_handler(
     }
     if ok == 0 {
         let _ = std::fs::remove_file(&out_path);
-        return Err(format!("iOS HTTPS download failed for {url}"));
+        let detail: String = unsafe { CStr::from_ptr(err_buf.as_ptr().cast::<c_char>()) }
+            .to_string_lossy()
+            .trim()
+            .to_string();
+        if detail.is_empty() {
+            return Err(format!("iOS HTTPS download failed for {url}"));
+        }
+        return Err(detail);
     }
     if is_temp {
         let bytes: Vec<u8> = std::fs::read(&out_path).map_err(|e| e.to_string())?;
@@ -170,15 +182,20 @@ pub struct EuvIosHandle {
     upload_plan: AdaptiveUploadPlan,
     present_telemetry: IosPresentTelemetry,
     failover: MobileFailoverController,
-    last_guest_updater_sync: Option<GuestUpdaterSyncState>,
+    last_guest_updater_sync: Option<(u64, GuestUpdaterSyncState)>,
 }
 
 fn sync_ios_guest_updater(h: &mut EuvIosHandle) {
     if h.app.is_guest_hot_swap_active() {
+        let swap_gen: u64 = h.app.guest_swap_generation();
         let sync_now: GuestUpdaterSyncState = h.state.build_guest_updater_sync_state();
-        if h.last_guest_updater_sync.as_ref() != Some(&sync_now) {
+        let needs_push: bool = match h.last_guest_updater_sync.as_ref() {
+            Some((prev_gen, prev_sync)) => *prev_gen != swap_gen || prev_sync != &sync_now,
+            None => true,
+        };
+        if needs_push {
             let _: bool = h.app.push_guest_updater_sync(&sync_now);
-            h.last_guest_updater_sync = Some(sync_now);
+            h.last_guest_updater_sync = Some((swap_gen, sync_now));
         }
     } else if h.last_guest_updater_sync.is_some() {
         h.last_guest_updater_sync = None;
@@ -829,39 +846,7 @@ unsafe fn euv_ios_ime_context_inner(
         return -1;
     }
     let h: &EuvIosHandle = unsafe { &*handle };
-    let snapshot: Option<(String, usize, usize)> = h.app.get_scene().with_read(
-        |tree: &SceneTree| -> Option<(String, usize, usize)> {
-            let fid = tree.get_focus().focused_node()?;
-            let node = tree.get_node(fid)?;
-            let NodeKind::Input(state) = node.get_kind() else {
-                return None;
-            };
-            if state.get_disabled() {
-                return None;
-            }
-            if state.get_password() {
-                return Some((String::new(), 0, 0));
-            }
-            let value: &str = state.get_value().as_str();
-            let mut caret_b: usize = state.get_caret().min(value.len());
-            while caret_b > 0 && !value.is_char_boundary(caret_b) {
-                caret_b -= 1;
-            }
-            let mut anchor_b: usize = state
-                .get_selection_anchor()
-                .unwrap_or(caret_b)
-                .min(value.len());
-            while anchor_b > 0 && !value.is_char_boundary(anchor_b) {
-                anchor_b -= 1;
-            }
-            let start_b: usize = caret_b.min(anchor_b);
-            let end_b: usize = caret_b.max(anchor_b);
-            let start_u16: usize = value[..start_b].chars().map(char::len_utf16).sum();
-            let len_u16: usize = value[start_b..end_b].chars().map(char::len_utf16).sum();
-            Some((value.to_string(), start_u16, len_u16))
-        },
-        None,
-    );
+    let snapshot: Option<(String, usize, usize)> = h.app.active_ime_context();
     let Some((value, start_u16, len_u16)) = snapshot else {
         if !out_buf.is_null() && out_cap > 0 {
             unsafe { *out_buf = 0 };
@@ -915,20 +900,7 @@ unsafe fn euv_ios_get_ime_rect_inner(
         return 0;
     }
     let h: &EuvIosHandle = unsafe { &*handle };
-    let rect_opt: Option<Rect> = h.app.get_scene().with_read(
-        |tree: &SceneTree| -> Option<Rect> {
-            let fid = tree.get_focus().focused_node()?;
-            let node = tree.get_node(fid)?;
-            let NodeKind::Input(state) = node.get_kind() else {
-                return None;
-            };
-            if state.get_disabled() {
-                return None;
-            }
-            tree.input_caret_screen_rect(fid)
-        },
-        None,
-    );
+    let rect_opt: Option<Rect> = h.app.active_ime_cursor_rect();
     let Some(rect) = rect_opt else {
         return 0;
     };
@@ -965,62 +937,17 @@ unsafe fn euv_ios_ime_replace_utf16_inner(
     len_utf16: i32,
     text: *const c_char,
 ) {
-    if handle.is_null() {
+    if handle.is_null() || text.is_null() {
         return;
     }
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
     let start_u16: usize = start_utf16.max(0) as usize;
-    let end_u16: usize = start_u16.saturating_add(len_utf16.max(0) as usize);
-    let (applied, has_sel): (bool, bool) = h.app.get_scene().with_write(
-        |tree: &mut SceneTree| -> (bool, bool) {
-            let Some(fid) = tree.get_focus().focused_node() else {
-                return (false, false);
-            };
-            let Some(node) = tree.get_node_mut(fid) else {
-                return (false, false);
-            };
-            let NodeKind::Input(state) = node.get_mut_kind() else {
-                return (false, false);
-            };
-            if state.get_disabled() || state.get_password() {
-                return (false, false);
-            }
-            let (start_b, end_b): (usize, usize) = {
-                let value: &str = state.get_value().as_str();
-                (
-                    GlyphKey::utf16_offset_to_utf8_byte(value, start_u16),
-                    GlyphKey::utf16_offset_to_utf8_byte(value, end_u16),
-                )
-            };
-            let _: &mut InputNodeState = state.set_selection_anchor(if start_b != end_b {
-                Some(start_b)
-            } else {
-                None
-            });
-            let _: &mut InputNodeState = state.set_caret(end_b);
-            state.clamp_caret();
-            (true, start_b != end_b)
-        },
-        (false, false),
-    );
-    if !applied || text.is_null() {
-        return;
-    }
+    let len_u16: usize = len_utf16.max(0) as usize;
     let replacement: String = unsafe { CStr::from_ptr(text) }
         .to_str()
         .unwrap_or_default()
         .to_string();
-    if replacement.is_empty() {
-        if has_sel {
-            h.app.dispatch_window_event(WindowEvent::KeyDown(
-                h.wid,
-                KeyEvent::new(KeyCode::Backspace, Modifiers::default(), false),
-            ));
-        }
-    } else {
-        h.app
-            .dispatch_window_event(WindowEvent::Ime(h.wid, ImeEvent::Commit(replacement)));
-    }
+    h.app.active_ime_replace_utf16(start_u16, len_u16, &replacement);
 }
 
 #[unsafe(no_mangle)]

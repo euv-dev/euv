@@ -2558,6 +2558,8 @@ fn persistence_cold_start_boot_attempts_quarantine_lkg_and_semver_auto_retire() 
 
 #[test]
 fn unified_cross_platform_time_storage_concurrency_and_updater_http_handler() {
+    let _http_guard: RwLockWriteGuard<'static, ()> = EXTERNAL_HTTP_TEST_LOCK.blocking_write();
+    ReleaseUpdateController::register_http_handler(None);
     let t0: MonotonicInstant = MonotonicInstant::now();
     let t_def: MonotonicInstant = MonotonicInstant::default();
     assert!(t_def >= t0);
@@ -3716,14 +3718,20 @@ fn no_auto_rollback_preserves_active_version_and_supports_manual_history_switch(
                 if version == "0.75.3" && sha256 == &sha_v3
         ));
     }
-    let pinned_even_when_builtin_newer: GuestBootDecision = store
+    let retired_when_builtin_newer: GuestBootDecision = store
         .prepare_cold_start("9.9.9", None)
-        .expect("cold start honors pinned active version");
-    assert!(matches!(
-        pinned_even_when_builtin_newer,
-        GuestBootDecision::LoadActive { ref version, ref sha256, .. }
-            if version == "0.75.3" && sha256 == &sha_v3
-    ));
+        .expect("cold start retires older active when builtin is newer");
+    assert_eq!(retired_when_builtin_newer, GuestBootDecision::UseBuiltin);
+    let _: GuestPersistenceMetadata = store
+        .record_active_with_source(
+            "0.75.3",
+            &sha_v3,
+            "",
+            GUEST_SOURCE_GITHUB,
+            "euv-dev/euv",
+            &wasm_v3,
+        )
+        .expect("restore v3 after retirement check");
     let trap_wasm: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
         trap_in_render: true,
         ..WasmGuestSpec::default()
@@ -3767,12 +3775,13 @@ fn no_auto_rollback_preserves_active_version_and_supports_manual_history_switch(
     );
     assert_eq!(
         mgr.active_runtime().map(GuestAppRuntime::get_version),
-        Some("0.75.4")
+        Some("0.75.1")
     );
+    assert!(mgr.last_error().is_some());
     let _: Vec<u8> = trap_wasm;
     let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(mgr));
     let mut ctrl: ReleaseUpdateController =
-        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.75.3".to_string());
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.75.0".to_string());
     ctrl.set_download_dir(temp_dir.clone());
     ctrl.bind_guest_hot_swap(Rc::clone(&mgr_rc));
     let switched: ReleaseUpdateSnapshot = ctrl
@@ -3795,7 +3804,7 @@ fn no_auto_rollback_preserves_active_version_and_supports_manual_history_switch(
         )
         .expect("commit switched v1");
     let after_cold: GuestBootDecision = store
-        .prepare_cold_start_with_policy("0.75.3", None, false)
+        .prepare_cold_start_with_policy("0.75.0", None, false)
         .expect("cold start after manual switch");
     assert!(matches!(
         after_cold,
@@ -4082,6 +4091,7 @@ fn guest_persistence_version_history_controller_sync_and_v1_compat_coverage() {
         active_signature: String::new(),
         active_source: String::new(),
         active_source_url: String::new(),
+        installed_host_version: String::new(),
         boot_attempts: 0,
         health_confirmed: true,
         lkg_version: Some("0.75.0".to_string()),
@@ -4434,4 +4444,930 @@ fn guest_pointer_event_decodes_legacy_wire_without_raw_delta_tail() {
     let decoded_legacy: GuestHostEvent =
         GuestHostEventCodec::decode(&legacy_wire).expect("decode legacy pointer without has_raw");
     assert_eq!(decoded_legacy, plain_ev);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn red_bug6_native_upgrade_retires_and_traps_recover_with_default_auto_rollback() {
+    let default_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+    assert!(!default_cfg.get_auto_rollback());
+    let temp_dir: PathBuf = make_temp_persistence_dir("red_bug6_retire_trap");
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(&temp_dir);
+    let wasm_v1: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 4,
+        ..WasmGuestSpec::default()
+    });
+    let sha_v1: String = sha256_hex(&wasm_v1);
+    let _: GuestPersistenceMetadata = store
+        .record_active("0.75.0", &sha_v1, "", &wasm_v1)
+        .expect("record v1");
+    let retired: GuestBootDecision = store
+        .prepare_cold_start_with_policy("0.76.0", None, false)
+        .expect("native upgrade must retire older guest regardless of auto_rollback");
+    assert_eq!(retired, GuestBootDecision::UseBuiltin);
+    assert!(!store.active_wasm_path().exists());
+    let _: GuestPersistenceMetadata = store
+        .record_active("0.75.0", &sha_v1, "", &wasm_v1)
+        .expect("re-record v1");
+    store.confirm_healthy(&sha_v1).expect("confirm v1");
+    let trap_init_wasm: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        trap_in_init: true,
+        ..WasmGuestSpec::default()
+    });
+    let trap_init_sha: String = sha256_hex(&trap_init_wasm);
+    let _: GuestPersistenceMetadata = store
+        .record_active("0.75.1", &trap_init_sha, "", &trap_init_wasm)
+        .expect("record trap init v2");
+    let mut boot_mgr: GuestHotSwapManager =
+        GuestHotSwapManager::new(GuestRuntimeConfig::default()).with_persistence(store.clone());
+    let boot_dec: GuestBootDecision = boot_mgr
+        .boot_from_persistence("0.74.0", &sample_host_init("0.75.1"), || {
+            Box::new(NoopGuestHostBridge::new())
+        })
+        .expect("boot_from_persistence must recover from init trap even with default auto_rollback=false");
+    assert!(matches!(
+        boot_dec,
+        GuestBootDecision::LoadLkg { ref version, .. } if version == "0.75.0"
+    ));
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(240, 160).set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(app_cfg).expect("headless trap app");
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = current_context();
+        ctx.view(
+            Style::default()
+                .width(Length::Number(240.0))
+                .height(Length::Number(160.0))
+                .background(Color::rgb(20, 30, 40)),
+        )
+    });
+    let trap_render_wasm: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        trap_in_render: true,
+        ..WasmGuestSpec::default()
+    });
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(GuestHotSwapManager::new(
+        GuestRuntimeConfig::default(),
+    )));
+    mgr_rc
+        .borrow_mut()
+        .load_initial(
+            trap_render_wasm,
+            "0.75.2".to_string(),
+            None,
+            None,
+            &app.build_guest_host_init("0.75.2"),
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("load trapping guest");
+    app.enable_guest_hot_swap(Rc::clone(&mgr_rc));
+    let stats: FrameStats = app.step_frame().expect("step frame recovers to native");
+    assert!(!app.is_guest_hot_swap_active());
+    assert!(mgr_rc.borrow().last_error().is_some());
+    assert!(stats.get_pixels_shaded() > 0);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn red_bug10_and_bug16_lkg_hmac_enforcement_commit_atomicity_and_lkg_env_replay() {
+    let temp_dir: PathBuf = make_temp_persistence_dir("red_bug10_lkg_hmac");
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(&temp_dir);
+    let key: Vec<u8> = b"euv-test-hmac-key".to_vec();
+    let lkg_wasm: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 2,
+        ..WasmGuestSpec::default()
+    });
+    let lkg_sha: String = sha256_hex(&lkg_wasm);
+    let _: GuestPersistenceMetadata = store
+        .record_active("1.1.0", &lkg_sha, "forged-bad-sig", &lkg_wasm)
+        .expect("record unsigned lkg");
+    store.confirm_healthy(&lkg_sha).expect("confirm lkg");
+    let bad_active_wasm: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        trap_in_init: true,
+        ..WasmGuestSpec::default()
+    });
+    let bad_active_sha: String = sha256_hex(&bad_active_wasm);
+    let bad_active_sig: String = sign_release_payload(&bad_active_wasm, &key);
+    let _: GuestPersistenceMetadata = store
+        .record_active("1.2.0", &bad_active_sha, &bad_active_sig, &bad_active_wasm)
+        .expect("record active");
+    let mut cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+    let _: &mut GuestRuntimeConfig = cfg.set_auto_rollback(true);
+    let mut mgr: GuestHotSwapManager = GuestHotSwapManager::new(cfg)
+        .with_persistence(store.clone())
+        .with_signature_key(key.clone());
+    let dec: GuestBootDecision = mgr
+        .boot_from_persistence("1.0.0", &sample_host_init("1.2.0"), || {
+            Box::new(NoopGuestHostBridge::new())
+        })
+        .expect("boot_from_persistence must reject forged LKG and fall back to builtin");
+    assert_eq!(dec, GuestBootDecision::UseBuiltin);
+    assert!(mgr.active_runtime().is_none());
+    let cold_dec: GuestBootDecision = store
+        .prepare_cold_start_with_policy("1.0.0", Some(&key), true)
+        .expect("cold start rejects forged LKG");
+    assert_eq!(cold_dec, GuestBootDecision::UseBuiltin);
+    let bad_persist_file: PathBuf = temp_dir.join("not-a-directory");
+    fs::write(&bad_persist_file, b"blocker").expect("write blocker file");
+    let blocked_store: GuestPersistenceStore = GuestPersistenceStore::new(&bad_persist_file);
+    let v1_wasm: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 6,
+        ..WasmGuestSpec::default()
+    });
+    let v2_wasm: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 12,
+        ..WasmGuestSpec::default()
+    });
+    let mut atom_mgr: GuestHotSwapManager = GuestHotSwapManager::new(GuestRuntimeConfig::default());
+    atom_mgr
+        .load_initial(
+            v1_wasm,
+            "1.0.0".to_string(),
+            None,
+            None,
+            &sample_host_init("1.0.0"),
+            Box::new(NoopGuestHostBridge::new()),
+        )
+        .expect("load v1");
+    let mut blocked_mgr: GuestHotSwapManager = atom_mgr.with_persistence(blocked_store);
+    blocked_mgr
+        .stage_wasm_bytes_async(v2_wasm, "1.1.0".to_string(), None, None)
+        .expect("stage v2");
+    for _ in 0..200 {
+        if blocked_mgr.poll_staged().unwrap_or(false) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+    let commit_res: Result<DisplayList, GuestRuntimeError> = blocked_mgr.commit_staged_swap(
+        &sample_host_init("1.1.0"),
+        Box::new(NoopGuestHostBridge::new()),
+        Size::new(200.0, 120.0),
+        1.0,
+    );
+    assert!(commit_res.is_err());
+    assert_eq!(
+        blocked_mgr
+            .active_runtime()
+            .map(GuestAppRuntime::get_version),
+        Some("1.0.0")
+    );
+    let lkg_v1: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 2,
+        ..WasmGuestSpec::default()
+    });
+    let lkg_v2: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 4,
+        ..WasmGuestSpec::default()
+    });
+    let mut env_mgr: GuestHotSwapManager = GuestHotSwapManager::new(GuestRuntimeConfig::default());
+    env_mgr
+        .load_initial(
+            lkg_v1,
+            "1.0.0".to_string(),
+            None,
+            None,
+            &sample_host_init("1.0.0"),
+            Box::new(NoopGuestHostBridge::new()),
+        )
+        .expect("load env v1");
+    let v1_events_before: u32 = env_mgr
+        .handle_event(&GuestHostEvent::System(SystemEvent::Appear))
+        .expect("v1 appear");
+    env_mgr
+        .stage_wasm_bytes_async(lkg_v2, "1.1.0".to_string(), None, None)
+        .expect("stage env v2");
+    for _ in 0..200 {
+        if env_mgr.poll_staged().unwrap_or(false) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+    let _: DisplayList = env_mgr
+        .commit_staged_swap(
+            &sample_host_init("1.1.0"),
+            Box::new(NoopGuestHostBridge::new()),
+            Size::new(400.0, 300.0),
+            2.0,
+        )
+        .expect("commit env v2");
+    let _: u32 = env_mgr
+        .handle_event(&GuestHostEvent::Window(WindowEvent::SafeAreaChanged(
+            WindowId::new(1),
+            SafeAreaInsets::new(44.0, 0.0, 34.0, 0.0),
+        )))
+        .expect("safe area on v2");
+    let _: u32 = env_mgr
+        .handle_event(&GuestHostEvent::System(SystemEvent::ThemeChanged(
+            ThemeMode::Dark,
+        )))
+        .expect("theme on v2");
+    env_mgr
+        .rollback_to_lkg("env-replay-test")
+        .expect("rollback to v1");
+    let v1_events_after: u32 = env_mgr
+        .handle_event(&GuestHostEvent::System(SystemEvent::Appear))
+        .expect("v1 appear after rollback");
+    assert!(v1_events_after >= v1_events_before + 4);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn core_ime_contract_native_and_guest_context_rect_delete_replace_and_swap_generation() {
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 300).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("headless ime app");
+    assert_eq!(app.guest_swap_generation(), 0);
+    assert!(app.active_ime_context().is_none());
+    assert!(app.active_ime_cursor_rect().is_none());
+    let _: bool = app.get_context().set_keyboard_visible(true);
+    let _: bool = app.get_context().set_keyboard_height(280.0);
+    let host_init: GuestHostInit = app.build_guest_host_init("1.0.0");
+    assert!(host_init.get_keyboard_visible());
+    assert!((host_init.get_keyboard_height() - 280.0).abs() < 0.01);
+    let decoded_default: GuestHostInit =
+        GuestHostInit::decode_json(b"{\"viewport_width\":320,\"viewport_height\":200,\"scale_factor\":1,\"safe_area\":[0,0,0,0],\"dark_mode\":false,\"platform_name\":\"ios\",\"locale\":\"en-US\",\"app_version\":\"1.0.0\",\"host_version\":\"0.78.5\",\"unix_time_ms\":1,\"capabilities\":[]}")
+            .expect("decode legacy GuestHostInit json without keyboard fields");
+    assert!(!decoded_default.get_keyboard_visible());
+    assert_eq!(decoded_default.get_keyboard_height(), 0.0);
+    let input_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let pass_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let input_slot: Rc<Cell<NodeId>> = Rc::clone(&input_cell);
+    let pass_slot: Rc<Cell<NodeId>> = Rc::clone(&pass_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(400.0))
+                .height(Length::Number(300.0)),
+        );
+        let inp: NodeId = ctx.input(
+            InputNodeState::text("helo😀"),
+            Style::default()
+                .width(Length::Number(240.0))
+                .height(Length::Number(36.0)),
+        );
+        let mut pass_state: InputNodeState = InputNodeState::text("secret");
+        let _: &mut InputNodeState = pass_state.set_password(true);
+        let pass: NodeId = ctx.input(
+            pass_state,
+            Style::default()
+                .width(Length::Number(240.0))
+                .height(Length::Number(36.0)),
+        );
+        input_slot.set(inp);
+        pass_slot.set(pass);
+        ctx.append(root, inp);
+        ctx.append(root, pass);
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("layout native inputs");
+    let inp_id: NodeId = input_cell.get();
+    let pass_id: NodeId = pass_cell.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(inp_id));
+        },
+        (),
+    );
+    assert_eq!(app.active_ime_context(), Some(("helo😀".to_string(), 6, 0)));
+    assert!(app.active_ime_cursor_rect().is_some());
+    app.active_ime_delete_surrounding_utf16(2, 0);
+    assert_eq!(app.active_ime_context(), Some(("helo".to_string(), 4, 0)));
+    app.active_ime_replace_utf16(0, 4, "hello");
+    assert_eq!(app.active_ime_context(), Some(("hello".to_string(), 5, 0)));
+    app.active_ime_replace_utf16(2, 3, "");
+    assert_eq!(app.active_ime_context(), Some(("he".to_string(), 2, 0)));
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(pass_id));
+        },
+        (),
+    );
+    assert_eq!(app.active_ime_context(), Some((String::new(), 0, 0)));
+    app.active_ime_delete_surrounding_utf16(1, 0);
+    let pass_after: String = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(pass_id)
+                .and_then(|n: &SceneNode| match n.get_kind() {
+                    NodeKind::Input(s) => Some(s.get_value().clone()),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        },
+        String::new(),
+    );
+    assert_eq!(pass_after, "secre");
+    let wasm_v1: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 2,
+        ..WasmGuestSpec::default()
+    });
+    let wasm_v2: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 8,
+        ..WasmGuestSpec::default()
+    });
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(GuestHotSwapManager::new(
+        GuestRuntimeConfig::default(),
+    )));
+    app.enable_guest_hot_swap(Rc::clone(&mgr_rc));
+    assert_eq!(app.guest_swap_generation(), 0);
+    mgr_rc
+        .borrow_mut()
+        .load_initial(
+            wasm_v1,
+            "1.0.0".to_string(),
+            None,
+            None,
+            &host_init,
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("activate guest v1");
+    assert_eq!(app.guest_swap_generation(), 1);
+    let mut ime_payload: Vec<u8> = Vec::new();
+    let encoded_text: &[u8] = "helo😀".as_bytes();
+    ime_payload.push(APP_GUEST_WIN_CMD_IME_CONTEXT);
+    ime_payload.extend_from_slice(&(6u32).to_le_bytes());
+    ime_payload.extend_from_slice(&(0u32).to_le_bytes());
+    ime_payload.extend_from_slice(&(encoded_text.len() as u32).to_le_bytes());
+    ime_payload.extend_from_slice(encoded_text);
+    {
+        let mut mgr_guard: RefMut<'_, GuestHotSwapManager> = mgr_rc.borrow_mut();
+        let rt: &mut GuestAppRuntime = mgr_guard.active_runtime_mut().expect("active rt");
+        let _: Option<()> = rt.with_bridge_mut(|bridge: &mut dyn GuestHostBridge| {
+            assert_eq!(bridge.push_window_command(&ime_payload), 0);
+            bridge.set_ime_rect(Rect::new(24.0, 48.0, 2.0, 20.0));
+        });
+    }
+    assert_eq!(app.active_ime_context(), Some(("helo😀".to_string(), 6, 0)));
+    assert_eq!(
+        app.active_ime_cursor_rect(),
+        Some(Rect::new(24.0, 48.0, 2.0, 20.0))
+    );
+    app.active_ime_delete_surrounding_utf16(2, 0);
+    app.active_ime_replace_utf16(0, 4, "hello");
+    {
+        let mut mgr_guard: RefMut<'_, GuestHotSwapManager> = mgr_rc.borrow_mut();
+        let rt: &mut GuestAppRuntime = mgr_guard.active_runtime_mut().expect("active rt");
+        let _: Option<()> = rt.with_bridge_mut(|bridge: &mut dyn GuestHostBridge| {
+            bridge.set_ime_rect(Rect::default());
+        });
+    }
+    assert!(app.active_ime_context().is_none());
+    assert!(app.active_ime_cursor_rect().is_none());
+    mgr_rc
+        .borrow_mut()
+        .stage_wasm_bytes_async(wasm_v2, "1.1.0".to_string(), None, None)
+        .expect("stage guest v2");
+    for _ in 0..200 {
+        if mgr_rc.borrow_mut().poll_staged().unwrap_or(false) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+    let _: FrameStats = app.step_frame().expect("swap v1 -> v2");
+    assert_eq!(app.guest_swap_generation(), 2);
+    mgr_rc
+        .borrow_mut()
+        .rollback_to_lkg("manual-gen-check")
+        .expect("rollback v2 -> v1");
+    assert_eq!(app.guest_swap_generation(), 3);
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.78.0".to_string());
+    ctrl.bind_guest_hot_swap(Rc::clone(&mgr_rc));
+    ctrl.clear_app_wasm();
+    assert_eq!(app.guest_swap_generation(), 4);
+}
+
+#[test]
+fn proxy_dev_sequence_version_persists_across_same_host_cold_restart_and_retires_on_host_upgrade() {
+    let dir: PathBuf = make_temp_persistence_dir("proxy_dev_cold_restart");
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(&dir);
+    let wasm: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec::default());
+    let sha: String = sha256_hex(&wasm);
+    let meta: GuestPersistenceMetadata = store
+        .record_active_with_source_and_host(
+            "0.0.1",
+            &sha,
+            "",
+            (GUEST_SOURCE_PROXY, "http://127.0.0.1:8787", "0.78.5"),
+            &wasm,
+        )
+        .expect("record proxy active");
+    assert_eq!(meta.get_installed_host_version(), "0.78.5");
+    let same_host: GuestBootDecision = store
+        .prepare_cold_start_with_policy("0.78.5", None, false)
+        .expect("same host cold start");
+    assert!(
+        matches!(same_host, GuestBootDecision::LoadActive { ref version, .. } if version == "0.0.1"),
+        "proxy dev sequence 0.0.1 must survive cold restart on same host 0.78.5, got {same_host:?}"
+    );
+    let upgraded_host: GuestBootDecision = store
+        .prepare_cold_start_with_policy("0.78.6", None, false)
+        .expect("upgraded host cold start");
+    assert_eq!(upgraded_host, GuestBootDecision::UseBuiltin);
+    let _: GuestPersistenceMetadata = store
+        .record_active_with_source_and_host(
+            "0.78.5",
+            &sha,
+            "",
+            (GUEST_SOURCE_GITHUB, "euv-dev/euv", "0.78.4"),
+            &wasm,
+        )
+        .expect("record github active");
+    let github_retired: GuestBootDecision = store
+        .prepare_cold_start_with_policy("0.78.5", None, false)
+        .expect("github retired on equal builtin");
+    assert_eq!(github_retired, GuestBootDecision::UseBuiltin);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn native_and_guest_ime_context_delete_and_replace_utf16_full_branch_matrix() {
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("create headless app");
+    assert!(app.active_ime_context().is_none());
+    assert!(app.active_ime_cursor_rect().is_none());
+    app.active_ime_delete_surrounding_utf16(0, 0);
+    app.active_ime_delete_surrounding_utf16(1, 0);
+    app.active_ime_replace_utf16(0, 1, "x");
+
+    let mut plain_id: NodeId = NodeId::default();
+    let mut disabled_id: NodeId = NodeId::default();
+    let mut password_id: NodeId = NodeId::default();
+    let mut view_id: NodeId = NodeId::default();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let root: NodeId = tree.create_view(Style::default());
+            view_id = tree.create_view(Style::default());
+            let mut plain_st: InputNodeState = InputNodeState::default();
+            let _: &mut InputNodeState = plain_st
+                .set_value("ab😀cd".to_string())
+                .set_caret(6)
+                .set_selection_anchor(Some(2));
+            let mut disabled_st: InputNodeState = InputNodeState::default();
+            let _: &mut InputNodeState = disabled_st
+                .set_value("locked".to_string())
+                .set_disabled(true);
+            let mut password_st: InputNodeState = InputNodeState::default();
+            let _: &mut InputNodeState = password_st
+                .set_value("secret".to_string())
+                .set_password(true)
+                .set_caret(6);
+            plain_id = tree.create_input(plain_st, Style::default());
+            disabled_id = tree.create_input(disabled_st, Style::default());
+            password_id = tree.create_input(password_st, Style::default());
+            tree.append_child(root, view_id);
+            tree.append_child(root, plain_id);
+            tree.append_child(root, disabled_id);
+            tree.append_child(root, password_id);
+            tree.set_root(root);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().expect("layout frame");
+
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: &mut FocusManager = tree.get_mut_focus().set_focused(Some(view_id));
+        },
+        (),
+    );
+    assert!(app.active_ime_context().is_none());
+    assert!(app.active_ime_cursor_rect().is_none());
+    app.active_ime_replace_utf16(0, 1, "z");
+
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: &mut FocusManager = tree.get_mut_focus().set_focused(Some(disabled_id));
+        },
+        (),
+    );
+    assert!(app.active_ime_context().is_none());
+    assert!(app.active_ime_cursor_rect().is_none());
+    app.active_ime_delete_surrounding_utf16(1, 0);
+    app.active_ime_replace_utf16(0, 1, "z");
+
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: &mut FocusManager = tree.get_mut_focus().set_focused(Some(password_id));
+        },
+        (),
+    );
+    assert_eq!(app.active_ime_context(), Some((String::new(), 0, 0)));
+    app.active_ime_delete_surrounding_utf16(1, 0);
+    app.active_ime_replace_utf16(0, 1, "z");
+
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: &mut FocusManager = tree.get_mut_focus().set_focused(Some(plain_id));
+        },
+        (),
+    );
+    assert_eq!(app.active_ime_context(), Some(("ab😀cd".to_string(), 2, 2)));
+    assert!(app.active_ime_cursor_rect().is_some());
+    app.active_ime_delete_surrounding_utf16(1, 0);
+    app.active_ime_replace_utf16(1, 1, "");
+    app.active_ime_replace_utf16(1, 0, "");
+    app.active_ime_replace_utf16(0, 1, "XY");
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(plain_id)
+                && let NodeKind::Input(st) = node.get_mut_kind()
+            {
+                let _: &mut InputNodeState = st
+                    .set_value("ab😀cd".to_string())
+                    .set_caret(6)
+                    .set_selection_anchor(None);
+            }
+        },
+        (),
+    );
+    app.active_ime_delete_surrounding_utf16(2, 1);
+
+    let mut min_bridge: MinimalDefaultBridge = MinimalDefaultBridge;
+    assert!(!min_bridge.has_pending_host_events());
+    assert!(min_bridge.active_ime_context().is_none());
+    assert!(min_bridge.active_ime_cursor_rect().is_none());
+    assert!(min_bridge.drain_pending_ime_context().is_none());
+
+    let wasm_v1: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec::default());
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(GuestHotSwapManager::new(
+        GuestRuntimeConfig::default(),
+    )));
+    app.enable_guest_hot_swap(Rc::clone(&mgr_rc));
+    mgr_rc
+        .borrow_mut()
+        .load_initial(
+            wasm_v1,
+            "1.0.0".to_string(),
+            None,
+            None,
+            &app.build_guest_host_init("1.0.0"),
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("load guest");
+
+    let push_ctx: fn(&Rc<RefCell<GuestHotSwapManager>>, &str, u32, u32) =
+        |mgr: &Rc<RefCell<GuestHotSwapManager>>, text: &str, start: u32, len: u32| {
+            let mut payload: Vec<u8> = Vec::new();
+            payload.push(APP_GUEST_WIN_CMD_IME_CONTEXT);
+            payload.extend_from_slice(&start.to_le_bytes());
+            payload.extend_from_slice(&len.to_le_bytes());
+            payload.extend_from_slice(&(text.len() as u32).to_le_bytes());
+            payload.extend_from_slice(text.as_bytes());
+            let mut guard: RefMut<'_, GuestHotSwapManager> = mgr.borrow_mut();
+            let rt: &mut GuestAppRuntime = guard.active_runtime_mut().expect("active rt");
+            let _: Option<()> = rt.with_bridge_mut(|bridge: &mut dyn GuestHostBridge| {
+                assert_eq!(bridge.push_window_command(&payload), 0);
+            });
+        };
+
+    push_ctx(&mgr_rc, "", 0, 0);
+    app.active_ime_delete_surrounding_utf16(2, 1);
+
+    push_ctx(&mgr_rc, "hello😀world", 5, 2);
+    app.active_ime_replace_utf16(5, 2, "");
+    app.active_ime_replace_utf16(5, 2, "!");
+    app.active_ime_replace_utf16(1, 2, "X");
+    app.active_ime_replace_utf16(8, 2, "Y");
+
+    push_ctx(&mgr_rc, "hello😀world", 5, 0);
+    app.active_ime_replace_utf16(1, 2, "L");
+    app.active_ime_replace_utf16(8, 2, "R");
+    app.active_ime_delete_surrounding_utf16(2, 2);
+
+    let mut hide_payload: Vec<u8> = Vec::new();
+    hide_payload.push(APP_GUEST_WIN_CMD_NATIVE_ACTION);
+    let kind_b: &[u8] = NATIVE_ACTION_IME.as_bytes();
+    let arg1_b: &[u8] = IME_ACTION_HIDE.as_bytes();
+    hide_payload.extend_from_slice(&(kind_b.len() as u32).to_le_bytes());
+    hide_payload.extend_from_slice(kind_b);
+    hide_payload.extend_from_slice(&(arg1_b.len() as u32).to_le_bytes());
+    hide_payload.extend_from_slice(arg1_b);
+    hide_payload.extend_from_slice(&(0u32).to_le_bytes());
+    {
+        let mut guard: RefMut<'_, GuestHotSwapManager> = mgr_rc.borrow_mut();
+        let rt: &mut GuestAppRuntime = guard.active_runtime_mut().expect("active rt");
+        let _: Option<()> = rt.with_bridge_mut(|bridge: &mut dyn GuestHostBridge| {
+            assert_eq!(bridge.push_window_command(&hide_payload), 0);
+        });
+    }
+    assert!(app.active_ime_context().is_none());
+    assert!(app.active_ime_cursor_rect().is_none());
+}
+
+#[test]
+fn guest_trap_recovery_lkg_rollback_native_fallback_and_cold_lkg_failure() {
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("create app");
+    let mut rt_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+    let _: &mut GuestRuntimeConfig = rt_cfg.set_auto_rollback(true);
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> =
+        Rc::new(RefCell::new(GuestHotSwapManager::new(rt_cfg.clone())));
+    app.enable_guest_hot_swap(Rc::clone(&mgr_rc));
+    let good_wasm: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec::default());
+    let event_trap_spec: WasmGuestSpec = WasmGuestSpec {
+        trap_in_event: true,
+        extra_padding: 11,
+        ..Default::default()
+    };
+    let event_trap_wasm: Vec<u8> = build_guest_wasm_module(&event_trap_spec);
+    let tick_trap_spec: WasmGuestSpec = WasmGuestSpec {
+        trap_in_tick: true,
+        extra_padding: 13,
+        ..Default::default()
+    };
+    let tick_trap_wasm: Vec<u8> = build_guest_wasm_module(&tick_trap_spec);
+    let render_trap_spec: WasmGuestSpec = WasmGuestSpec {
+        trap_in_render: true,
+        extra_padding: 17,
+        ..Default::default()
+    };
+    let render_trap_wasm: Vec<u8> = build_guest_wasm_module(&render_trap_spec);
+
+    let init: GuestHostInit = app.build_guest_host_init("1.0.0");
+    mgr_rc
+        .borrow_mut()
+        .load_initial(
+            good_wasm.clone(),
+            "1.0.0".to_string(),
+            None,
+            None,
+            &init,
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("load good lkg");
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: Result<u32, GuestRuntimeError> =
+        mgr_rc
+            .borrow_mut()
+            .handle_event(&GuestHostEvent::Window(WindowEvent::Resized(
+                wid, 640, 480, 2.0,
+            )));
+    let _: Result<u32, GuestRuntimeError> =
+        mgr_rc
+            .borrow_mut()
+            .handle_event(&GuestHostEvent::Window(WindowEvent::Resized(
+                wid,
+                640,
+                480,
+                f32::NAN,
+            )));
+    let _: Result<u32, GuestRuntimeError> =
+        mgr_rc
+            .borrow_mut()
+            .handle_event(&GuestHostEvent::Window(WindowEvent::SafeAreaChanged(
+                wid,
+                SafeAreaInsets::new(12.0, 4.0, 20.0, 4.0),
+            )));
+    let _: Result<u32, GuestRuntimeError> =
+        mgr_rc
+            .borrow_mut()
+            .handle_event(&GuestHostEvent::System(SystemEvent::ThemeChanged(
+                ThemeMode::Dark,
+            )));
+
+    let stage_and_commit: fn(&mut App, &Rc<RefCell<GuestHotSwapManager>>, Vec<u8>, &str) =
+        |app_ref: &mut App, mgr: &Rc<RefCell<GuestHotSwapManager>>, bytes: Vec<u8>, ver: &str| {
+            mgr.borrow_mut()
+                .stage_wasm_bytes_async(bytes, ver.to_string(), None, None)
+                .expect("stage candidate");
+            for _ in 0..200 {
+                if mgr.borrow_mut().poll_staged().unwrap_or(false) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            let _: FrameStats = app_ref.step_frame().expect("commit swap");
+        };
+
+    stage_and_commit(&mut app, &mgr_rc, event_trap_wasm.clone(), "1.1.0");
+    app.dispatch_window_event(WindowEvent::Focused(wid, true));
+    assert!(app.is_guest_hot_swap_active());
+    assert!(matches!(
+        mgr_rc.borrow().get_state(),
+        GuestHotSwapState::RolledBack { version, .. } if version == "1.0.0"
+    ));
+
+    stage_and_commit(&mut app, &mgr_rc, tick_trap_wasm.clone(), "1.2.0");
+    let _: FrameStats = app.step_frame().expect("tick trap rolls back to lkg");
+    assert!(app.is_guest_hot_swap_active());
+    assert!(matches!(
+        mgr_rc.borrow().get_state(),
+        GuestHotSwapState::Active { version, .. } if version == "1.0.0"
+    ));
+    assert!(mgr_rc.borrow().last_error().is_some());
+
+    let render_trap_with_lkg_spec: WasmGuestSpec = WasmGuestSpec {
+        trap_in_render: true,
+        extra_padding: 19,
+        ..Default::default()
+    };
+    let render_trap_with_lkg: Vec<u8> = build_guest_wasm_module(&render_trap_with_lkg_spec);
+    let mut dummy_lkg: GuestHotSwapManager = GuestHotSwapManager::new(rt_cfg.clone());
+    dummy_lkg
+        .load_initial(
+            good_wasm.clone(),
+            "1.0.0".to_string(),
+            None,
+            None,
+            &init,
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("init dummy");
+    let mut app_render_lkg_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = app_render_lkg_cfg.set_mode(AppMode::Headless);
+    let mut app_render_lkg: App = App::new(app_render_lkg_cfg).expect("app render lkg");
+    let mgr_render_lkg: Rc<RefCell<GuestHotSwapManager>> =
+        Rc::new(RefCell::new(GuestHotSwapManager::new(rt_cfg.clone())));
+    app_render_lkg.enable_guest_hot_swap(Rc::clone(&mgr_render_lkg));
+    mgr_render_lkg
+        .borrow_mut()
+        .load_initial(
+            good_wasm.clone(),
+            "1.0.0".to_string(),
+            None,
+            None,
+            &init,
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("load good for render trap lkg");
+    let staged_bad: StagedGuestModule = StagedGuestModule::compile(
+        render_trap_with_lkg,
+        "1.3.0".to_string(),
+        None,
+        None,
+        None,
+        &HashSet::new(),
+        &rt_cfg,
+    )
+    .expect("compile render trap");
+    let mut bad_rt: GuestAppRuntime = GuestAppRuntime::instantiate(
+        &staged_bad,
+        rt_cfg.clone(),
+        Box::new(AppGuestHostBridge::new()),
+    )
+    .expect("instantiate render trap");
+    bad_rt.init(&init).expect("init render trap");
+    {
+        let mut guard: RefMut<'_, GuestHotSwapManager> = mgr_render_lkg.borrow_mut();
+        if let Some(prev) = guard.active.replace(bad_rt) {
+            guard.lkg_stack.push_front(prev);
+        }
+    }
+    let _: FrameStats = app_render_lkg
+        .step_frame()
+        .expect("render trap with warm lkg recovers to 1.0.0");
+    assert!(app_render_lkg.is_guest_hot_swap_active());
+    assert!(matches!(
+        mgr_render_lkg.borrow().get_state(),
+        GuestHotSwapState::RolledBack { version, .. } if version == "1.0.0"
+    ));
+
+    let mut no_lkg_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = no_lkg_cfg.set_mode(AppMode::Headless);
+    let mut app_no_lkg: App = App::new(no_lkg_cfg).expect("app no lkg");
+    let mgr_no_lkg: Rc<RefCell<GuestHotSwapManager>> =
+        Rc::new(RefCell::new(GuestHotSwapManager::new(rt_cfg.clone())));
+    app_no_lkg.enable_guest_hot_swap(Rc::clone(&mgr_no_lkg));
+    mgr_no_lkg
+        .borrow_mut()
+        .load_initial(
+            render_trap_wasm,
+            "2.0.0".to_string(),
+            None,
+            None,
+            &app_no_lkg.build_guest_host_init("2.0.0"),
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("load render trap without lkg");
+    let _: FrameStats = app_no_lkg
+        .step_frame()
+        .expect("render trap without lkg detaches cleanly to native");
+    assert!(!app_no_lkg.is_guest_hot_swap_active());
+
+    let dir: PathBuf = make_temp_persistence_dir("cold_lkg_boot_fail");
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(&dir);
+    let mut init_trap_spec: WasmGuestSpec = WasmGuestSpec {
+        trap_in_init: true,
+        extra_padding: 23,
+        ..Default::default()
+    };
+    let init_trap_v1: Vec<u8> = build_guest_wasm_module(&init_trap_spec);
+    init_trap_spec.extra_padding = 29;
+    let init_trap_v2: Vec<u8> = build_guest_wasm_module(&init_trap_spec);
+    let sha1: String = sha256_hex(&init_trap_v1);
+    let sha2: String = sha256_hex(&init_trap_v2);
+    let _: GuestPersistenceMetadata = store
+        .record_active("1.0.0", &sha1, "", &init_trap_v1)
+        .expect("record trapping lkg");
+    let _: GuestPersistenceMetadata = store
+        .record_active("1.1.0", &sha2, "", &init_trap_v2)
+        .expect("record trapping active");
+    let mut cold_mgr: GuestHotSwapManager =
+        GuestHotSwapManager::new(rt_cfg.clone()).with_persistence(store);
+    let boot: GuestBootDecision = cold_mgr
+        .boot_from_persistence("0.5.0", &init, || Box::new(AppGuestHostBridge::new()))
+        .expect("cold restore double-fault falls back to builtin");
+    assert_eq!(boot, GuestBootDecision::UseBuiltin);
+    assert!(cold_mgr.active_runtime().is_none());
+
+    let empty_store_dir: PathBuf = make_temp_persistence_dir("empty_meta_set_active");
+    let empty_store: GuestPersistenceStore = GuestPersistenceStore::new(&empty_store_dir);
+    empty_store
+        .set_active_version_without_quarantine("1.0.0", "deadbeef", "", "local", "")
+        .expect("empty metadata set_active returns Ok(())");
+
+    let lkg_fail_dir: PathBuf = make_temp_persistence_dir("direct_load_lkg_boot_fail");
+    let lkg_fail_store: GuestPersistenceStore = GuestPersistenceStore::new(&lkg_fail_dir);
+    let _: GuestPersistenceMetadata = lkg_fail_store
+        .record_active("1.0.0", &sha1, "", &init_trap_v1)
+        .expect("record lkg trap");
+    let _: GuestPersistenceMetadata = lkg_fail_store
+        .record_active("1.1.0", &sha2, "", &init_trap_v2)
+        .expect("record active");
+    for _ in 0..GUEST_MAX_BOOT_ATTEMPTS {
+        let _: GuestBootDecision = lkg_fail_store
+            .prepare_cold_start_with_policy("0.5.0", None, true)
+            .expect("increment boot attempts");
+    }
+    let mut lkg_fail_mgr: GuestHotSwapManager =
+        GuestHotSwapManager::new(rt_cfg.clone()).with_persistence(lkg_fail_store);
+    let lkg_fail_boot: GuestBootDecision = lkg_fail_mgr
+        .boot_from_persistence("0.5.0", &init, || Box::new(AppGuestHostBridge::new()))
+        .expect("direct LoadLkg trap falls back to builtin");
+    assert_eq!(lkg_fail_boot, GuestBootDecision::UseBuiltin);
+
+    let mut async_ev_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = async_ev_cfg.set_mode(AppMode::Headless);
+    let mut async_app: App = App::new(async_ev_cfg).expect("async event trap app");
+    let async_mgr: Rc<RefCell<GuestHotSwapManager>> =
+        Rc::new(RefCell::new(GuestHotSwapManager::new(rt_cfg.clone())));
+    async_app.enable_guest_hot_swap(Rc::clone(&async_mgr));
+    async_mgr
+        .borrow_mut()
+        .load_initial(
+            good_wasm.clone(),
+            "1.0.0".to_string(),
+            None,
+            None,
+            &init,
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("load good lkg for async trap");
+    stage_and_commit(&mut async_app, &async_mgr, event_trap_wasm.clone(), "1.1.0");
+    {
+        let mut g: RefMut<'_, GuestHotSwapManager> = async_mgr.borrow_mut();
+        let rt: &mut GuestAppRuntime = g.active_runtime_mut().expect("active");
+        let _: Option<()> = rt.with_bridge_mut(|b: &mut dyn GuestHostBridge| {
+            let _: u64 = b.http_start(b"bad-scheme");
+        });
+    }
+    let _: FrameStats = async_app
+        .step_frame()
+        .expect("async host event trap rolls back to warm lkg");
+    assert!(async_app.is_guest_hot_swap_active());
+
+    let mut async_nolkg_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = async_nolkg_cfg.set_mode(AppMode::Headless);
+    let mut async_nolkg: App = App::new(async_nolkg_cfg).expect("async no lkg app");
+    let async_nolkg_mgr: Rc<RefCell<GuestHotSwapManager>> =
+        Rc::new(RefCell::new(GuestHotSwapManager::new(rt_cfg)));
+    async_nolkg.enable_guest_hot_swap(Rc::clone(&async_nolkg_mgr));
+    async_nolkg_mgr
+        .borrow_mut()
+        .load_initial(
+            event_trap_wasm,
+            "1.1.0".to_string(),
+            None,
+            None,
+            &init,
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("load event trap without lkg");
+    {
+        let mut g: RefMut<'_, GuestHotSwapManager> = async_nolkg_mgr.borrow_mut();
+        let rt: &mut GuestAppRuntime = g.active_runtime_mut().expect("active");
+        let _: Option<()> = rt.with_bridge_mut(|b: &mut dyn GuestHostBridge| {
+            let _: u64 = b.http_start(b"bad-scheme");
+        });
+    }
+    let _: FrameStats = async_nolkg
+        .step_frame()
+        .expect("async host event trap without lkg detaches to native");
+    assert!(!async_nolkg.is_guest_hot_swap_active());
+
+    let _: Result<(), io::Error> = fs::remove_dir_all(&empty_store_dir);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&lkg_fail_dir);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }

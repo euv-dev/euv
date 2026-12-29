@@ -456,6 +456,7 @@ impl App {
             native_state_restore: None,
             last_guest_envelope: None,
             guest_needs_redraw: false,
+            last_guest_was_active: false,
             guest_http_handler: None,
             guest_updater_handler: None,
             last_a11y_tree: None,
@@ -12592,6 +12593,18 @@ impl App {
     /// - `&Self` - Mutable application reference.
     /// - `Rc<RefCell<GuestHotSwapManager>>` - Shared hot-swap manager orchestrating guest compilation, swap, and rollback.
     pub fn enable_guest_hot_swap(&mut self, manager: Rc<RefCell<GuestHotSwapManager>>) {
+        let restore_opt: Option<NativeStateRestoreHook> = {
+            let Self {
+                native_state_restore,
+                ..
+            } = self;
+            native_state_restore.clone()
+        };
+        if let Ok(mut guard) = manager.try_borrow_mut()
+            && restore_opt.is_some()
+        {
+            guard.set_native_state_restore(restore_opt);
+        }
         let has_pending: bool = manager
             .try_borrow()
             .map(|guard: Ref<'_, GuestHotSwapManager>| {
@@ -12691,13 +12704,22 @@ impl App {
         snapshot: NativeStateSnapshotHook,
         restore: NativeStateRestoreHook,
     ) {
-        let Self {
-            native_state_snapshot,
-            native_state_restore,
-            ..
-        } = self;
-        *native_state_snapshot = Some(snapshot);
-        *native_state_restore = Some(restore);
+        let mgr_opt: Option<Rc<RefCell<GuestHotSwapManager>>> = {
+            let Self {
+                guest_hot_swap,
+                native_state_snapshot,
+                native_state_restore,
+                ..
+            } = self;
+            *native_state_snapshot = Some(snapshot);
+            *native_state_restore = Some(restore.clone());
+            guest_hot_swap.clone()
+        };
+        if let Some(mgr_rc) = mgr_opt
+            && let Ok(mut mgr) = mgr_rc.try_borrow_mut()
+        {
+            mgr.set_native_state_restore(Some(restore));
+        }
     }
 
     /// Returns `true` when a Full-App WASM guest instance is currently active and driving frames.
@@ -12715,6 +12737,429 @@ impl App {
             .as_ref()
             .and_then(|cell: &Rc<RefCell<GuestHotSwapManager>>| cell.try_borrow().ok())
             .is_some_and(|guard: Ref<'_, GuestHotSwapManager>| guard.active_runtime().is_some())
+    }
+
+    /// Returns the monotonic generation counter incremented on every guest activation, Guest v1 to v2 swap, LKG rollback, and guest detach.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Monotonic guest swap generation counter (`0` when no guest has been activated).
+    #[must_use]
+    pub fn guest_swap_generation(&self) -> u64 {
+        let Self { guest_hot_swap, .. } = self;
+        guest_hot_swap
+            .as_ref()
+            .and_then(|cell: &Rc<RefCell<GuestHotSwapManager>>| cell.try_borrow().ok())
+            .map(|guard: Ref<'_, GuestHotSwapManager>| guard.swap_generation())
+            .unwrap_or(0)
+    }
+
+    /// Returns the active IME text buffer and UTF-16 selection `(text, sel_utf16_start, sel_utf16_len)` for either the active guest WASM input or native focused `NodeKind::Input`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(String, usize, usize)>` - Active UTF-16 IME context (`Some(("", 0, 0))` for password inputs), or `None` when no non-disabled input is focused.
+    #[must_use]
+    pub fn active_ime_context(&self) -> Option<(String, usize, usize)> {
+        if self.is_guest_hot_swap_active() {
+            let Self { guest_hot_swap, .. } = self;
+            return guest_hot_swap
+                .as_ref()
+                .and_then(|cell: &Rc<RefCell<GuestHotSwapManager>>| cell.try_borrow().ok())
+                .and_then(|guard: Ref<'_, GuestHotSwapManager>| guard.active_bridge_ime_context());
+        }
+        self.get_scene().with_read(
+            |tree: &SceneTree| -> Option<(String, usize, usize)> {
+                let fid: NodeId = tree.get_focus().focused_node()?;
+                let node: &SceneNode = tree.get_node(fid)?;
+                let NodeKind::Input(state) = node.get_kind() else {
+                    return None;
+                };
+                if state.get_disabled() {
+                    return None;
+                }
+                if state.get_password() {
+                    return Some((String::new(), 0, 0));
+                }
+                let value: &str = state.get_value().as_str();
+                let mut caret_b: usize = state.get_caret().min(value.len());
+                while caret_b > 0 && !value.is_char_boundary(caret_b) {
+                    caret_b -= 1;
+                }
+                let mut anchor_b: usize = state
+                    .get_selection_anchor()
+                    .unwrap_or(caret_b)
+                    .min(value.len());
+                while anchor_b > 0 && !value.is_char_boundary(anchor_b) {
+                    anchor_b -= 1;
+                }
+                let start_b: usize = caret_b.min(anchor_b);
+                let end_b: usize = caret_b.max(anchor_b);
+                let start_u16: usize = value[..start_b].chars().map(char::len_utf16).sum();
+                let len_u16: usize = value[start_b..end_b].chars().map(char::len_utf16).sum();
+                Some((value.to_string(), start_u16, len_u16))
+            },
+            None,
+        )
+    }
+
+    /// Returns the active IME caret cursor rectangle in logical window coordinates for either the active guest WASM input or native focused `NodeKind::Input`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Active logical IME cursor rectangle, or `None` when no non-disabled input is focused.
+    #[must_use]
+    pub fn active_ime_cursor_rect(&self) -> Option<Rect> {
+        if self.is_guest_hot_swap_active() {
+            let Self { guest_hot_swap, .. } = self;
+            return guest_hot_swap
+                .as_ref()
+                .and_then(|cell: &Rc<RefCell<GuestHotSwapManager>>| cell.try_borrow().ok())
+                .and_then(|guard: Ref<'_, GuestHotSwapManager>| {
+                    guard.active_bridge_ime_cursor_rect()
+                });
+        }
+        self.get_scene().with_read(
+            |tree: &SceneTree| -> Option<Rect> {
+                let fid: NodeId = tree.get_focus().focused_node()?;
+                let node: &SceneNode = tree.get_node(fid)?;
+                let NodeKind::Input(state) = node.get_kind() else {
+                    return None;
+                };
+                if state.get_disabled() {
+                    return None;
+                }
+                tree.input_caret_screen_rect(fid)
+            },
+            None,
+        )
+    }
+
+    /// Computes grapheme-aligned `(backspaces, deletes)` counts for a surrounding UTF-16 delete request around `(sel_start_u16, sel_len_u16)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Active UTF-8 input text buffer.
+    /// - `usize` - UTF-16 selection or caret start offset.
+    /// - `usize` - UTF-16 selection length (`0` when collapsed).
+    /// - `usize` - Requested UTF-16 code units to delete before the caret.
+    /// - `usize` - Requested UTF-16 code units to delete after the caret.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, usize)` - Grapheme-aligned `(backspaces, deletes)` key press counts.
+    #[must_use]
+    fn compute_surrounding_delete_counts(
+        value: &str,
+        sel_start_u16: usize,
+        sel_len_u16: usize,
+        before_utf16: usize,
+        after_utf16: usize,
+    ) -> (usize, usize) {
+        if sel_len_u16 > 0 {
+            return (1, 0);
+        }
+        let mut clamped_caret: usize =
+            GlyphKey::utf16_offset_to_utf8_byte(value, sel_start_u16).min(value.len());
+        while clamped_caret > 0 && !value.is_char_boundary(clamped_caret) {
+            clamped_caret -= 1;
+        }
+        let mut before_clusters: usize = 0;
+        if before_utf16 > 0 && clamped_caret > 0 {
+            let mut cluster_units: Vec<usize> = Vec::new();
+            let mut pos: usize = 0;
+            while pos < clamped_caret {
+                let next: usize = GlyphKey::next_grapheme_boundary(value, pos);
+                if next <= pos {
+                    break;
+                }
+                let slice_end: usize = next.min(clamped_caret);
+                let units: usize = value[pos..slice_end].chars().map(char::len_utf16).sum();
+                cluster_units.push(units);
+                pos = next;
+            }
+            let mut acc_units: usize = 0;
+            for units in cluster_units.into_iter().rev() {
+                if acc_units >= before_utf16 {
+                    break;
+                }
+                acc_units = acc_units.saturating_add(units);
+                before_clusters = before_clusters.saturating_add(1);
+            }
+        }
+        let mut after_clusters: usize = 0;
+        if after_utf16 > 0 && clamped_caret < value.len() {
+            let mut pos: usize = clamped_caret;
+            let mut acc_units: usize = 0;
+            while pos < value.len() && acc_units < after_utf16 {
+                let next: usize = GlyphKey::next_grapheme_boundary(value, pos);
+                if next <= pos {
+                    break;
+                }
+                let units: usize = value[pos..next].chars().map(char::len_utf16).sum();
+                acc_units = acc_units.saturating_add(units);
+                after_clusters = after_clusters.saturating_add(1);
+                pos = next;
+            }
+        }
+        (before_clusters, after_clusters)
+    }
+
+    /// Counts extended grapheme clusters within the UTF-8 byte slice `value[start_b..end_b]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 text.
+    /// - `usize` - Start byte offset.
+    /// - `usize` - Exclusive end byte offset.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of grapheme clusters spanning `[start_b, end_b)`.
+    #[must_use]
+    fn count_grapheme_clusters(value: &str, start_b: usize, end_b: usize) -> usize {
+        let lo: usize = start_b.min(end_b).min(value.len());
+        let hi: usize = start_b.max(end_b).min(value.len());
+        let mut pos: usize = lo;
+        let mut count: usize = 0;
+        while pos < hi {
+            let next: usize = GlyphKey::next_grapheme_boundary(value, pos);
+            if next <= pos {
+                break;
+            }
+            count = count.saturating_add(1);
+            pos = next.min(hi);
+        }
+        count
+    }
+
+    /// Dispatches a synthetic `KeyDown` and `KeyUp` pair for `code` with `modifiers` through `App::dispatch_window_event`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `WindowId` - Target host window handle.
+    /// - `KeyCode` - Logical key code to press and release.
+    /// - `Modifiers` - Active modifier state.
+    fn dispatch_synthetic_key_tap(&mut self, wid: WindowId, code: KeyCode, modifiers: Modifiers) {
+        self.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(code, modifiers, false),
+        ));
+        self.dispatch_window_event(WindowEvent::KeyUp(
+            wid,
+            KeyEvent::new(code, modifiers, false),
+        ));
+    }
+
+    /// Deletes grapheme-aligned surrounding UTF-16 text around the active caret or selection across both native and active guest WASM inputs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `usize` - Number of UTF-16 code units to delete immediately before the caret.
+    /// - `usize` - Number of UTF-16 code units to delete immediately after the caret.
+    pub fn active_ime_delete_surrounding_utf16(&mut self, before_utf16: usize, after_utf16: usize) {
+        if before_utf16 == 0 && after_utf16 == 0 {
+            return;
+        }
+        let guest_active: bool = self.is_guest_hot_swap_active();
+        let (backspaces, deletes): (usize, usize) = if !guest_active {
+            let native_password_ctx: Option<(String, usize, usize)> = self.get_scene().with_read(
+                |tree: &SceneTree| -> Option<(String, usize, usize)> {
+                    let fid: NodeId = tree.get_focus().focused_node()?;
+                    let node: &SceneNode = tree.get_node(fid)?;
+                    let NodeKind::Input(state) = node.get_kind() else {
+                        return None;
+                    };
+                    if state.get_disabled() || !state.get_password() {
+                        return None;
+                    }
+                    let val: &str = state.get_value().as_str();
+                    let caret_b: usize = state.get_caret().min(val.len());
+                    let anchor_b: usize = state
+                        .get_selection_anchor()
+                        .unwrap_or(caret_b)
+                        .min(val.len());
+                    let start_b: usize = caret_b.min(anchor_b);
+                    let end_b: usize = caret_b.max(anchor_b);
+                    Some((
+                        val.to_string(),
+                        val[..start_b].chars().map(char::len_utf16).sum(),
+                        val[start_b..end_b].chars().map(char::len_utf16).sum(),
+                    ))
+                },
+                None,
+            );
+            let Some((value, sel_start, sel_len)) =
+                native_password_ctx.or_else(|| self.active_ime_context())
+            else {
+                return;
+            };
+            Self::compute_surrounding_delete_counts(
+                &value,
+                sel_start,
+                sel_len,
+                before_utf16,
+                after_utf16,
+            )
+        } else {
+            let Some((value, sel_start, sel_len)) = self.active_ime_context() else {
+                return;
+            };
+            if value.is_empty() && sel_len == 0 {
+                (before_utf16.min(64), after_utf16.min(64))
+            } else {
+                Self::compute_surrounding_delete_counts(
+                    &value,
+                    sel_start,
+                    sel_len,
+                    before_utf16,
+                    after_utf16,
+                )
+            }
+        };
+        let wid: WindowId = self.get_window_state().get_id();
+        let mods: Modifiers = Modifiers::default();
+        for _ in 0..backspaces {
+            self.dispatch_synthetic_key_tap(wid, KeyCode::Backspace, mods);
+        }
+        for _ in 0..deletes {
+            self.dispatch_synthetic_key_tap(wid, KeyCode::Delete, mods);
+        }
+    }
+
+    /// Replaces the UTF-16 range `[start_utf16, start_utf16 + len_utf16)` with `replacement` across both native and active guest WASM inputs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `usize` - Starting UTF-16 code unit offset of the range to replace.
+    /// - `usize` - UTF-16 code unit length of the range to replace.
+    /// - `&str` - UTF-8 replacement string (empty deletes the range cleanly).
+    pub fn active_ime_replace_utf16(
+        &mut self,
+        start_utf16: usize,
+        len_utf16: usize,
+        replacement: &str,
+    ) {
+        let wid: WindowId = self.get_window_state().get_id();
+        let mods: Modifiers = Modifiers::default();
+        if !self.is_guest_hot_swap_active() {
+            let end_u16: usize = start_utf16.saturating_add(len_utf16);
+            let (applied, has_sel): (bool, bool) = self.get_scene().with_write(
+                |tree: &mut SceneTree| -> (bool, bool) {
+                    let Some(fid) = tree.get_focus().focused_node() else {
+                        return (false, false);
+                    };
+                    let Some(node) = tree.get_node_mut(fid) else {
+                        return (false, false);
+                    };
+                    let NodeKind::Input(state) = node.get_mut_kind() else {
+                        return (false, false);
+                    };
+                    if state.get_disabled() || state.get_password() {
+                        return (false, false);
+                    }
+                    let (start_b, end_b): (usize, usize) = {
+                        let value: &str = state.get_value().as_str();
+                        (
+                            GlyphKey::utf16_offset_to_utf8_byte(value, start_utf16),
+                            GlyphKey::utf16_offset_to_utf8_byte(value, end_u16),
+                        )
+                    };
+                    let _: &mut InputNodeState = state.set_selection_anchor(if start_b != end_b {
+                        Some(start_b)
+                    } else {
+                        None
+                    });
+                    let _: &mut InputNodeState = state.set_caret(end_b);
+                    state.clamp_caret();
+                    (true, start_b != end_b)
+                },
+                (false, false),
+            );
+            if !applied {
+                return;
+            }
+            if replacement.is_empty() {
+                if has_sel {
+                    self.dispatch_synthetic_key_tap(wid, KeyCode::Backspace, mods);
+                }
+            } else {
+                self.dispatch_window_event(WindowEvent::Ime(
+                    wid,
+                    ImeEvent::Commit(replacement.to_string()),
+                ));
+            }
+            return;
+        }
+        let Some((value, cur_sel_start_u16, cur_sel_len_u16)) = self.active_ime_context() else {
+            return;
+        };
+        let end_u16: usize = start_utf16.saturating_add(len_utf16);
+        let start_b: usize = GlyphKey::utf16_offset_to_utf8_byte(&value, start_utf16);
+        let end_b: usize = GlyphKey::utf16_offset_to_utf8_byte(&value, end_u16);
+        let cur_start_b: usize = GlyphKey::utf16_offset_to_utf8_byte(&value, cur_sel_start_u16);
+        let cur_end_b: usize = GlyphKey::utf16_offset_to_utf8_byte(
+            &value,
+            cur_sel_start_u16.saturating_add(cur_sel_len_u16),
+        );
+        if cur_sel_len_u16 > 0 && cur_start_b == start_b && cur_end_b == end_b {
+            if replacement.is_empty() {
+                self.dispatch_synthetic_key_tap(wid, KeyCode::Backspace, mods);
+            } else {
+                self.dispatch_window_event(WindowEvent::Ime(
+                    wid,
+                    ImeEvent::Commit(replacement.to_string()),
+                ));
+            }
+            return;
+        }
+        let cur_b: usize = if cur_sel_len_u16 > 0 {
+            if start_b <= cur_start_b {
+                self.dispatch_synthetic_key_tap(wid, KeyCode::ArrowLeft, mods);
+                cur_start_b
+            } else {
+                self.dispatch_synthetic_key_tap(wid, KeyCode::ArrowRight, mods);
+                cur_end_b
+            }
+        } else {
+            cur_start_b
+        };
+        if start_b < cur_b {
+            let left_steps: usize = Self::count_grapheme_clusters(&value, start_b, cur_b);
+            for _ in 0..left_steps {
+                self.dispatch_synthetic_key_tap(wid, KeyCode::ArrowLeft, mods);
+            }
+        } else if start_b > cur_b {
+            let right_steps: usize = Self::count_grapheme_clusters(&value, cur_b, start_b);
+            for _ in 0..right_steps {
+                self.dispatch_synthetic_key_tap(wid, KeyCode::ArrowRight, mods);
+            }
+        }
+        let del_steps: usize = Self::count_grapheme_clusters(&value, start_b, end_b);
+        for _ in 0..del_steps {
+            self.dispatch_synthetic_key_tap(wid, KeyCode::Delete, mods);
+        }
+        if !replacement.is_empty() {
+            self.dispatch_window_event(WindowEvent::Ime(
+                wid,
+                ImeEvent::Commit(replacement.to_string()),
+            ));
+        }
     }
 
     /// Resolves a normalized BCP-47 host locale tag from the live `Context` locale signal or host OS environment variables.
@@ -12787,6 +13232,8 @@ impl App {
         let ws: WindowState = self.get_window_state();
         let safe: SafeAreaInsets = self.get_context().safe_area();
         let dark: bool = self.get_context().theme_mode() == ThemeMode::Dark;
+        let kb_visible: bool = self.get_context().keyboard_visible();
+        let kb_height: f32 = self.get_context().keyboard_height();
         let ctx_locale: String = self.get_context().locale();
         let resolved_locale: String = Self::resolve_guest_host_locale(&ctx_locale);
         let plat_name: &str = match self.platform_kind() {
@@ -12817,6 +13264,8 @@ impl App {
         init.set_platform_name(plat_name.to_string());
         init.set_host_arch(host_target.get_arch().clone());
         init.set_host_is_simulator(host_target.get_is_simulator());
+        init.set_keyboard_visible(kb_visible);
+        init.set_keyboard_height(kb_height);
         init.set_locale(resolved_locale);
         init.set_app_version(app_version.to_string());
         init.set_host_version(GUEST_HOST_RUNTIME_VERSION.to_string());
@@ -12848,7 +13297,9 @@ impl App {
                 guard.is_staging()
                     || guard.has_staged_ready()
                     || (guard.active_runtime().is_some()
-                        && (*guest_needs_redraw || !guard.is_health_confirmed()))
+                        && (*guest_needs_redraw
+                            || !guard.is_health_confirmed()
+                            || guard.has_pending_bridge_host_events()))
             })
             .unwrap_or(false)
     }
@@ -12868,26 +13319,37 @@ impl App {
             return;
         };
         let mut fell_back_to_native: bool = false;
+        let mut rolled_back_to_lkg: bool = false;
         let mut mark_redraw: bool = false;
         if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
             if mgr.has_staged_ready() {
                 mgr.push_event(event);
                 mark_redraw = true;
             } else if mgr.active_runtime().is_some() {
+                let swap_gen_before: u64 = mgr.swap_generation();
                 match mgr.handle_event(&event) {
                     Ok(_) => {
                         mark_redraw = true;
                     }
-                    Err(_) => {
-                        if mgr.get_config().get_auto_rollback() {
-                            if mgr.active_runtime().is_some() {
-                                Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
-                            }
+                    Err(err) => {
+                        if mgr.active_runtime().is_some()
+                            && mgr.swap_generation() != swap_gen_before
+                        {
+                            rolled_back_to_lkg = true;
+                            mark_redraw = true;
+                        } else {
+                            let err_msg: String = err.to_string();
+                            Self::detach_trapped_guest(&mut mgr, &err_msg);
                             fell_back_to_native = true;
                         }
                     }
                 }
             }
+        }
+        if rolled_back_to_lkg {
+            let wid: WindowId = self.get_window_state().get_id();
+            self.sync_ime_context_if_changed(wid, "", 0, 0);
+            self.set_last_ime_context_sig((0, 0, 0));
         }
         if mark_redraw {
             self.drain_active_guest_bridge_commands(&mgr_rc);
@@ -12906,6 +13368,11 @@ impl App {
     /// - `&mut GuestHotSwapManager` - Mutable guest hot-swap manager.
     /// - `&str` - Diagnostic fallback reason string.
     fn detach_trapped_guest(mgr: &mut GuestHotSwapManager, reason: &str) {
+        let diag: String = if reason.trim().is_empty() {
+            GUEST_FALLBACK_REASON_TRAP.to_string()
+        } else {
+            reason.to_string()
+        };
         if let Some(mut faulty) = mgr.active.take() {
             let bad_sha: String = faulty.get_sha256().to_string();
             faulty.shutdown();
@@ -12914,12 +13381,17 @@ impl App {
                 let _: Result<GuestPersistenceMetadata, GuestRuntimeError> =
                     store.quarantine_and_rollback(&bad_sha);
             }
+            for item in mgr.version_history.iter_mut() {
+                item.set_active(false);
+            }
             mgr.healthy_frames = 0;
             mgr.health_confirmed = false;
+            mgr.last_error = Some(diag.clone());
+            mgr.bump_swap_generation();
             mgr.state = GuestHotSwapState::RolledBack {
                 version: GUEST_HOST_RUNTIME_VERSION.to_string(),
                 sha256: String::new(),
-                reason: reason.to_string(),
+                reason: diag,
             };
         }
     }
@@ -12930,6 +13402,10 @@ impl App {
     ///
     /// - `&Self` - Mutable application reference.
     fn restore_native_state_after_guest_exit(&mut self) {
+        let wid: WindowId = self.get_window_state().get_id();
+        self.sync_ime_context_if_changed(wid, "", 0, 0);
+        self.set_last_ime_context_sig((0, 0, 0));
+        self.set_last_guest_was_active(false);
         let restore_pair: Option<(NativeStateRestoreHook, GuestSwapEnvelope)> = {
             let Self {
                 native_state_restore,
@@ -13081,9 +13557,15 @@ impl App {
                 guest_health_confirmed = mgr.is_health_confirmed();
                 let async_events: Vec<GuestHostEvent> = mgr.drain_bridge_host_events();
                 for host_ev in async_events.into_iter() {
-                    if mgr.handle_event(&host_ev).is_err() {
-                        if mgr.get_config().get_auto_rollback() {
-                            Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
+                    let swap_gen_before: u64 = mgr.swap_generation();
+                    if let Err(err) = mgr.handle_event(&host_ev) {
+                        if mgr.active_runtime().is_some()
+                            && mgr.swap_generation() != swap_gen_before
+                        {
+                            guest_tick_render = true;
+                        } else {
+                            let err_msg: String = err.to_string();
+                            Self::detach_trapped_guest(&mut mgr, &err_msg);
                             guest_is_active = false;
                             need_native_restore = true;
                         }
@@ -13093,14 +13575,20 @@ impl App {
                 }
             }
             if guest_is_active && swapped_display_list.is_none() {
+                let swap_gen_before: u64 = mgr.swap_generation();
                 match mgr.tick(now_ns, dt_ns) {
                     Ok(outcome) => {
                         guest_tick_render = guest_tick_render || outcome.needs_render();
                         guest_tick_animating = outcome.is_animating();
                     }
-                    Err(_) => {
-                        if mgr.get_config().get_auto_rollback() {
-                            Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
+                    Err(err) => {
+                        if mgr.active_runtime().is_some()
+                            && mgr.swap_generation() != swap_gen_before
+                        {
+                            guest_tick_render = true;
+                        } else {
+                            let err_msg: String = err.to_string();
+                            Self::detach_trapped_guest(&mut mgr, &err_msg);
                             guest_is_active = false;
                             need_native_restore = true;
                         }
@@ -13108,7 +13596,13 @@ impl App {
                 }
             }
         }
+        if swapped_display_list.is_some() {
+            let wid: WindowId = self.get_window_state().get_id();
+            self.sync_ime_context_if_changed(wid, "", 0, 0);
+            self.set_last_ime_context_sig((0, 0, 0));
+        }
         if guest_is_active {
+            self.set_last_guest_was_active(true);
             self.drain_active_guest_bridge_commands(&mgr_rc);
         }
         if need_native_restore {
@@ -13116,6 +13610,13 @@ impl App {
             return Ok(None);
         }
         if !guest_is_active {
+            if self.get_last_guest_was_active() {
+                let wid: WindowId = self.get_window_state().get_id();
+                self.sync_ime_context_if_changed(wid, "", 0, 0);
+                self.set_last_ime_context_sig((0, 0, 0));
+                self.set_last_guest_was_active(false);
+                self.set_pending_full_damage(FullRedrawReason::Forced);
+            }
             self.set_guest_needs_redraw(false);
             return Ok(None);
         }
@@ -13179,6 +13680,10 @@ impl App {
             skipped.set_pixels_shaded(0);
             return Ok(Some(skipped));
         }
+        let swap_gen_before_render: u64 = mgr_rc
+            .try_borrow()
+            .map(|mgr: Ref<'_, GuestHotSwapManager>| mgr.swap_generation())
+            .unwrap_or(0);
         let render_result: Result<bool, GuestRuntimeError> = {
             let Self { renderer, .. } = self;
             if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
@@ -13249,23 +13754,32 @@ impl App {
                 skipped.set_pixels_shaded(0);
                 Ok(Some(skipped))
             }
-            Err(_) => {
-                let auto_rb: bool = mgr_rc
+            Err(err) => {
+                let recovered_lkg: bool = mgr_rc
                     .try_borrow()
-                    .map(|mgr: Ref<'_, GuestHotSwapManager>| mgr.get_config().get_auto_rollback())
+                    .map(|mgr: Ref<'_, GuestHotSwapManager>| {
+                        mgr.active_runtime().is_some()
+                            && mgr.swap_generation() != swap_gen_before_render
+                    })
                     .unwrap_or(false);
-                if auto_rb {
-                    if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
-                        Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
-                    }
-                    self.restore_native_state_after_guest_exit();
-                    return Ok(None);
+                if recovered_lkg {
+                    let wid: WindowId = self.get_window_state().get_id();
+                    self.sync_ime_context_if_changed(wid, "", 0, 0);
+                    self.set_last_ime_context_sig((0, 0, 0));
+                    self.set_guest_needs_redraw(true);
+                    notify_frame_needed();
+                    let mut skipped: FrameStats = self.get_renderer().get_last_stats();
+                    skipped.set_submit_outcome(FrameSubmitOutcome::SkippedNoDamage);
+                    skipped.set_draw_commands(0);
+                    skipped.set_pixels_shaded(0);
+                    return Ok(Some(skipped));
                 }
-                let mut skipped: FrameStats = self.get_renderer().get_last_stats();
-                skipped.set_submit_outcome(FrameSubmitOutcome::SkippedNoDamage);
-                skipped.set_draw_commands(0);
-                skipped.set_pixels_shaded(0);
-                Ok(Some(skipped))
+                let err_msg: String = err.to_string();
+                if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
+                    Self::detach_trapped_guest(&mut mgr, &err_msg);
+                }
+                self.restore_native_state_after_guest_exit();
+                Ok(None)
             }
         }
     }
@@ -13277,17 +13791,28 @@ impl App {
     /// - `&Self` - Mutable application reference.
     /// - `&Rc<RefCell<GuestHotSwapManager>>` - Shared guest hot-swap manager handle.
     fn drain_active_guest_bridge_commands(&mut self, mgr_rc: &Rc<RefCell<GuestHotSwapManager>>) {
-        let (bridge_cmds, updater_cmds): (Vec<WindowCommand>, Vec<GuestUpdaterCommand>) = mgr_rc
+        let (bridge_cmds, updater_cmds, ime_update): GuestBridgeDrainBatch = mgr_rc
             .try_borrow_mut()
             .map(|mut mgr: RefMut<'_, GuestHotSwapManager>| {
                 (
                     mgr.drain_bridge_window_commands(),
                     mgr.drain_bridge_updater_commands(),
+                    mgr.drain_bridge_ime_context(),
                 )
             })
             .unwrap_or_default();
+        let host_wid: WindowId = self.get_window_state().get_id();
+        if let Some(next_ime) = ime_update {
+            match next_ime {
+                Some((text, sel_start, sel_len)) => {
+                    self.sync_ime_context_if_changed(host_wid, &text, sel_start, sel_len);
+                }
+                None => {
+                    self.sync_ime_context_if_changed(host_wid, "", 0, 0);
+                }
+            }
+        }
         if !bridge_cmds.is_empty() {
-            let host_wid: WindowId = self.get_window_state().get_id();
             for cmd in bridge_cmds.into_iter() {
                 self.queue_window_command(Self::rebind_window_command_id(cmd, host_wid));
             }
@@ -13928,7 +14453,10 @@ impl AppGuestHostBridge {
             scale_factor: safe_scale,
             storage,
             next_async_op_id: 1,
-            active_http_requests: HashMap::new(),
+            active_http_requests: Arc::new(RwLock::new(HashMap::new())),
+            guest_ime_context: Arc::new(RwLock::new(None)),
+            guest_ime_rect: Arc::new(RwLock::new(None)),
+            pending_ime_context: Arc::new(RwLock::new(None)),
             pending_host_events: Arc::new(RwLock::new(Vec::new())),
             pending_window_commands: Arc::new(RwLock::new(Vec::new())),
             pending_updater_commands: Arc::new(RwLock::new(Vec::new())),
@@ -14599,6 +15127,29 @@ impl GuestHostBridge for AppGuestHostBridge {
     /// - `Rect` - Active logical IME composition rectangle (empty rect hides IME).
     fn set_ime_rect(&mut self, rect: Rect) {
         let enabled: bool = rect.get_width() > 0.0 || rect.get_height() > 0.0;
+        {
+            let Self {
+                guest_ime_context,
+                guest_ime_rect,
+                pending_ime_context,
+                ..
+            } = self;
+            if enabled {
+                if let Some(mut guard) = SafeSync::rwlock_write(guest_ime_rect) {
+                    *guard = Some(rect);
+                }
+            } else {
+                if let Some(mut guard) = SafeSync::rwlock_write(guest_ime_rect) {
+                    *guard = None;
+                }
+                if let Some(mut guard) = SafeSync::rwlock_write(guest_ime_context) {
+                    *guard = None;
+                }
+                if let Some(mut guard) = SafeSync::rwlock_write(pending_ime_context) {
+                    *guard = Some(None);
+                }
+            }
+        }
         self.push_window_cmd(WindowCommand::SetIme(WindowId::new(1), enabled, rect));
     }
 
@@ -14625,10 +15176,39 @@ impl GuestHostBridge for AppGuestHostBridge {
             return 0;
         }
         if let Some((kind, arg1, arg2)) = Self::decode_native_action_command(payload) {
+            if kind == NATIVE_ACTION_IME && arg1 == IME_ACTION_HIDE {
+                let Self {
+                    guest_ime_context,
+                    guest_ime_rect,
+                    pending_ime_context,
+                    ..
+                } = self;
+                if let Some(mut guard) = SafeSync::rwlock_write(guest_ime_rect) {
+                    *guard = None;
+                }
+                if let Some(mut guard) = SafeSync::rwlock_write(guest_ime_context) {
+                    *guard = None;
+                }
+                if let Some(mut guard) = SafeSync::rwlock_write(pending_ime_context) {
+                    *guard = Some(None);
+                }
+            }
             let _: bool = dispatch_native_action(&kind, &arg1, &arg2);
             return 0;
         }
-        if Self::decode_ime_context_command(payload).is_some() {
+        if let Some((text, sel_start, sel_len)) = Self::decode_ime_context_command(payload) {
+            let Self {
+                guest_ime_context,
+                pending_ime_context,
+                ..
+            } = self;
+            if let Some(mut guard) = SafeSync::rwlock_write(guest_ime_context) {
+                *guard = Some((text.clone(), sel_start, sel_len));
+            }
+            if let Some(mut guard) = SafeSync::rwlock_write(pending_ime_context) {
+                *guard = Some(Some((text, sel_start, sel_len)));
+            }
+            notify_frame_needed();
             return 0;
         }
         let Some(cmd) = Self::decode_window_command(payload) else {
@@ -14718,40 +15298,96 @@ impl GuestHostBridge for AppGuestHostBridge {
         };
         let req_id: u64 = self.alloc_async_op_id();
         let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-        let (queue, custom_handler): (
-            Arc<RwLock<Vec<GuestHostEvent>>>,
-            Option<ReleaseHttpHandler>,
-        ) = {
+        let (active_map, queue, custom_handler): GuestHttpStartContext = {
             let Self {
                 active_http_requests,
                 pending_host_events,
                 http_handler,
                 ..
             } = self;
-            let _: Option<Arc<AtomicBool>> =
-                active_http_requests.insert(req_id, Arc::clone(&cancel_flag));
-            (Arc::clone(pending_host_events), http_handler.clone())
+            if let Some(mut guard) = SafeSync::rwlock_write(active_http_requests) {
+                let _: Option<Arc<AtomicBool>> = guard.insert(req_id, Arc::clone(&cancel_flag));
+            }
+            (
+                Arc::clone(active_http_requests),
+                Arc::clone(pending_host_events),
+                http_handler.clone(),
+            )
         };
-        if let Some(handler) = custom_handler {
-            let result: Result<Vec<u8>, String> =
-                handler(&url, None, &|_: u64, _: u64| {}, &cancel_flag);
-            let event: GuestHostEvent = match result {
-                Ok(chunk) if !cancel_flag.load(Ordering::Acquire) => GuestHostEvent::HttpChunk {
-                    request_id: req_id,
-                    status: 200,
-                    headers_json: String::new(),
-                    chunk,
-                    done: true,
-                },
-                Ok(_) => GuestHostEvent::HttpError {
+        let resolved_handler: Option<ReleaseHttpHandler> = custom_handler.or_else(|| {
+            safe_rwlock_read(&EXTERNAL_RELEASE_HTTP_HANDLER)
+                .and_then(|guard: RwLockReadGuard<'_, Option<ReleaseHttpHandler>>| guard.clone())
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(handler) = resolved_handler {
+            let cancel_worker: Arc<AtomicBool> = Arc::clone(&cancel_flag);
+            let queue_worker: Arc<RwLock<Vec<GuestHostEvent>>> = Arc::clone(&queue);
+            let active_worker: Arc<RwLock<HashMap<u64, Arc<AtomicBool>>>> = Arc::clone(&active_map);
+            let _handle: JoinHandle<()> = spawn(move || {
+                let event: GuestHostEvent = if cancel_worker.load(Ordering::Acquire) {
+                    GuestHostEvent::HttpError {
+                        request_id: req_id,
+                        message: APP_GUEST_HTTP_ERR_CANCELLED.to_string(),
+                    }
+                } else {
+                    match handler(&url, None, &|_: u64, _: u64| {}, &cancel_worker) {
+                        Ok(chunk) if !cancel_worker.load(Ordering::Acquire) => {
+                            GuestHostEvent::HttpChunk {
+                                request_id: req_id,
+                                status: 200,
+                                headers_json: String::new(),
+                                chunk,
+                                done: true,
+                            }
+                        }
+                        Ok(_) => GuestHostEvent::HttpError {
+                            request_id: req_id,
+                            message: APP_GUEST_HTTP_ERR_CANCELLED.to_string(),
+                        },
+                        Err(message) => GuestHostEvent::HttpError {
+                            request_id: req_id,
+                            message,
+                        },
+                    }
+                };
+                if let Some(mut guard) = SafeSync::rwlock_write(&active_worker) {
+                    let _: Option<Arc<AtomicBool>> = guard.remove(&req_id);
+                }
+                Self::push_host_event(&queue_worker, event);
+            });
+            return req_id;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(handler) = resolved_handler {
+            let event: GuestHostEvent = if cancel_flag.load(Ordering::Acquire) {
+                GuestHostEvent::HttpError {
                     request_id: req_id,
                     message: APP_GUEST_HTTP_ERR_CANCELLED.to_string(),
-                },
-                Err(message) => GuestHostEvent::HttpError {
-                    request_id: req_id,
-                    message,
-                },
+                }
+            } else {
+                match handler(&url, None, &|_: u64, _: u64| {}, &cancel_flag) {
+                    Ok(chunk) if !cancel_flag.load(Ordering::Acquire) => {
+                        GuestHostEvent::HttpChunk {
+                            request_id: req_id,
+                            status: 200,
+                            headers_json: String::new(),
+                            chunk,
+                            done: true,
+                        }
+                    }
+                    Ok(_) => GuestHostEvent::HttpError {
+                        request_id: req_id,
+                        message: APP_GUEST_HTTP_ERR_CANCELLED.to_string(),
+                    },
+                    Err(message) => GuestHostEvent::HttpError {
+                        request_id: req_id,
+                        message,
+                    },
+                }
             };
+            if let Some(mut guard) = SafeSync::rwlock_write(&active_map) {
+                let _: Option<Arc<AtomicBool>> = guard.remove(&req_id);
+            }
             Self::push_host_event(&queue, event);
             return req_id;
         }
@@ -14759,8 +15395,12 @@ impl GuestHostBridge for AppGuestHostBridge {
         {
             let cancel_worker: Arc<AtomicBool> = Arc::clone(&cancel_flag);
             let queue_worker: Arc<RwLock<Vec<GuestHostEvent>>> = Arc::clone(&queue);
+            let active_worker: Arc<RwLock<HashMap<u64, Arc<AtomicBool>>>> = Arc::clone(&active_map);
             let _handle: JoinHandle<()> = spawn(move || {
                 if cancel_worker.load(Ordering::Acquire) {
+                    if let Some(mut guard) = SafeSync::rwlock_write(&active_worker) {
+                        let _: Option<Arc<AtomicBool>> = guard.remove(&req_id);
+                    }
                     Self::push_host_event(
                         &queue_worker,
                         GuestHostEvent::HttpError {
@@ -14770,58 +15410,101 @@ impl GuestHostBridge for AppGuestHostBridge {
                     );
                     return;
                 }
+                let seq: u64 = CURL_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+                let stamp: u64 = Self::current_unix_ms();
+                let tmp_path: PathBuf = env::temp_dir().join(format!(
+                    "{APP_GUEST_HTTP_TMP_PREFIX}-{stamp}-{req_id}-{seq}{APP_GUEST_HTTP_TMP_EXT}"
+                ));
+                let tmp_str: String = tmp_path.to_string_lossy().into_owned();
                 let spawn_res: Result<Child, io::Error> = Command::new(APP_GUEST_HTTP_CURL_BIN)
                     .args([
                         APP_GUEST_HTTP_CURL_FLAG_SILENT_FAIL,
                         APP_GUEST_HTTP_CURL_FLAG_MAX_TIME,
                         APP_GUEST_HTTP_CURL_MAX_TIME_SECS,
+                        APP_GUEST_HTTP_CURL_FLAG_OUTPUT,
+                        tmp_str.as_str(),
                         url.as_str(),
                     ])
                     .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
+                    .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .spawn();
                 let event: GuestHostEvent = match spawn_res {
-                    Ok(mut child) => {
-                        let mut body: Vec<u8> = Vec::new();
-                        if let Some(mut stdout_pipe) = child.stdout.take() {
-                            let _: Result<usize, io::Error> = stdout_pipe.read_to_end(&mut body);
+                    Ok(mut child) => loop {
+                        if cancel_worker.load(Ordering::Acquire) {
+                            let _: io::Result<()> = child.kill();
+                            let _: io::Result<ExitStatus> = child.wait();
+                            let _: io::Result<()> = fs::remove_file(&tmp_path);
+                            break GuestHostEvent::HttpError {
+                                request_id: req_id,
+                                message: APP_GUEST_HTTP_ERR_CANCELLED.to_string(),
+                            };
                         }
-                        let wait_res: Result<ExitStatus, io::Error> = child.wait();
-                        match wait_res {
-                            Ok(_) if cancel_worker.load(Ordering::Acquire) => {
-                                GuestHostEvent::HttpError {
-                                    request_id: req_id,
-                                    message: APP_GUEST_HTTP_ERR_CANCELLED.to_string(),
+                        match child.try_wait() {
+                            Ok(Some(status)) => {
+                                let body_res: io::Result<Vec<u8>> = fs::read(&tmp_path);
+                                let _: io::Result<()> = fs::remove_file(&tmp_path);
+                                if cancel_worker.load(Ordering::Acquire) {
+                                    break GuestHostEvent::HttpError {
+                                        request_id: req_id,
+                                        message: APP_GUEST_HTTP_ERR_CANCELLED.to_string(),
+                                    };
                                 }
+                                if status.success() {
+                                    match body_res {
+                                        Ok(chunk) => {
+                                            break GuestHostEvent::HttpChunk {
+                                                request_id: req_id,
+                                                status: 200,
+                                                headers_json: String::new(),
+                                                chunk,
+                                                done: true,
+                                            };
+                                        }
+                                        Err(err) => {
+                                            break GuestHostEvent::HttpError {
+                                                request_id: req_id,
+                                                message: err.to_string(),
+                                            };
+                                        }
+                                    }
+                                }
+                                break GuestHostEvent::HttpError {
+                                    request_id: req_id,
+                                    message: APP_GUEST_HTTP_ERR_CURL_STATUS.to_string(),
+                                };
                             }
-                            Ok(status) if status.success() => GuestHostEvent::HttpChunk {
-                                request_id: req_id,
-                                status: 200,
-                                headers_json: String::new(),
-                                chunk: body,
-                                done: true,
-                            },
-                            Ok(_) => GuestHostEvent::HttpError {
-                                request_id: req_id,
-                                message: APP_GUEST_HTTP_ERR_CURL_STATUS.to_string(),
-                            },
-                            Err(err) => GuestHostEvent::HttpError {
-                                request_id: req_id,
-                                message: err.to_string(),
-                            },
+                            Ok(None) => sleep(Duration::from_millis(20)),
+                            Err(err) => {
+                                let _: io::Result<()> = child.kill();
+                                let _: io::Result<ExitStatus> = child.wait();
+                                let _: io::Result<()> = fs::remove_file(&tmp_path);
+                                break GuestHostEvent::HttpError {
+                                    request_id: req_id,
+                                    message: err.to_string(),
+                                };
+                            }
+                        }
+                    },
+                    Err(err) => {
+                        let _: io::Result<()> = fs::remove_file(&tmp_path);
+                        GuestHostEvent::HttpError {
+                            request_id: req_id,
+                            message: err.to_string(),
                         }
                     }
-                    Err(err) => GuestHostEvent::HttpError {
-                        request_id: req_id,
-                        message: err.to_string(),
-                    },
                 };
+                if let Some(mut guard) = SafeSync::rwlock_write(&active_worker) {
+                    let _: Option<Arc<AtomicBool>> = guard.remove(&req_id);
+                }
                 Self::push_host_event(&queue_worker, event);
             });
         }
         #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         {
+            if let Some(mut guard) = SafeSync::rwlock_write(&active_map) {
+                let _: Option<Arc<AtomicBool>> = guard.remove(&req_id);
+            }
             Self::push_host_event(
                 &queue,
                 GuestHostEvent::HttpError {
@@ -14844,7 +15527,9 @@ impl GuestHostBridge for AppGuestHostBridge {
             active_http_requests,
             ..
         } = self;
-        if let Some(flag) = active_http_requests.remove(&req_id) {
+        if let Some(mut guard) = SafeSync::rwlock_write(active_http_requests)
+            && let Some(flag) = guard.remove(&req_id)
+        {
             flag.store(true, Ordering::Release);
         }
     }
@@ -15172,6 +15857,76 @@ impl GuestHostBridge for AppGuestHostBridge {
         SafeSync::rwlock_write(pending_updater_commands)
             .map(|mut guard: RwLockWriteGuard<'_, Vec<GuestUpdaterCommand>>| take(&mut *guard))
             .unwrap_or_default()
+    }
+
+    /// Returns `true` when asynchronous host events are queued awaiting delivery to the guest.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether pending asynchronous host events exist.
+    fn has_pending_host_events(&self) -> bool {
+        let Self {
+            pending_host_events,
+            ..
+        } = self;
+        SafeSync::rwlock_read(pending_host_events)
+            .map(|guard: RwLockReadGuard<'_, Vec<GuestHostEvent>>| !guard.is_empty())
+            .unwrap_or(false)
+    }
+
+    /// Returns the latest cached guest UTF-16 IME context `(text, sel_utf16_start, sel_utf16_len)`, if active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(String, usize, usize)>` - Active guest IME context when present.
+    fn active_ime_context(&self) -> Option<(String, usize, usize)> {
+        let Self {
+            guest_ime_context, ..
+        } = self;
+        SafeSync::rwlock_read(guest_ime_context)
+            .and_then(|guard: RwLockReadGuard<'_, Option<(String, usize, usize)>>| guard.clone())
+    }
+
+    /// Returns the latest cached guest logical IME cursor rectangle, if active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Active guest IME cursor rectangle when present.
+    fn active_ime_cursor_rect(&self) -> Option<Rect> {
+        let Self { guest_ime_rect, .. } = self;
+        SafeSync::rwlock_read(guest_ime_rect)
+            .and_then(|guard: RwLockReadGuard<'_, Option<Rect>>| *guard)
+    }
+
+    /// Drains the latest pending guest IME context update for host platform synchronization.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Option<(String, usize, usize)>>` - Pending IME context transition, if any.
+    fn drain_pending_ime_context(&mut self) -> Option<Option<(String, usize, usize)>> {
+        let Self {
+            pending_ime_context,
+            ..
+        } = self;
+        SafeSync::rwlock_write(pending_ime_context).and_then(
+            |mut guard: RwLockWriteGuard<'_, Option<Option<(String, usize, usize)>>>| guard.take(),
+        )
     }
 }
 

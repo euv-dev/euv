@@ -1113,7 +1113,7 @@ pub(crate) fn mount_dynamic_page_slot_card(state: &ShowcaseState, tokens: ThemeT
 /// # Returns
 ///
 /// - `String` - Decoded UTF-8 parameter string.
-fn decode_hot_update_query_value(raw: &str) -> String {
+pub(crate) fn decode_hot_update_query_value(raw: &str) -> String {
     let bytes: &[u8] = raw.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut idx: usize = 0;
@@ -1153,7 +1153,7 @@ pub(crate) fn bootstrap_showcase_hot_updates(hub: &DynamicUpdateHub) {
         if !has_server_env && !has_cache_dir {
             return;
         }
-        let client_cfg: UpdateClientConfig = env_cfg.to_client_config(
+        let client_cfg: UpdateClientConfig = env_cfg.to_full_app_client_config(
             DYNAMIC_PROXY_PROJECT.to_string(),
             WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
         );
@@ -1212,6 +1212,21 @@ pub(crate) fn apply_hot_update_deep_link(hub: &DynamicUpdateHub, query: &str) ->
             open_dynamic = val == "1" || val.eq_ignore_ascii_case(DEEP_LINK_TRUE_VALUE);
         }
     }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        let _: &DynamicUpdateHub = hub;
+        let cmd: GuestUpdaterCommand = match server {
+            Some(srv) if srv.is_empty() => GuestUpdaterCommand::DisconnectProxy,
+            Some(srv) => GuestUpdaterCommand::ConnectProxy {
+                server_url: srv,
+                proxy_url: proxy.unwrap_or_default(),
+                channel,
+            },
+            None => GuestUpdaterCommand::PullProxy,
+        };
+        let _: bool = GuestSdkHost::host_send_updater_command(&cmd);
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     if let Some(srv) = server {
         if srv.is_empty() {
             hub.disconnect_hot_updates();
@@ -1221,13 +1236,13 @@ pub(crate) fn apply_hot_update_deep_link(hub: &DynamicUpdateHub, query: &str) ->
             HotUpdateProxyConfig::new(srv, proxy, None, channel, true, DEFAULT_POLL_FALLBACK_SECS);
         let _: &mut HotUpdateProxyConfig =
             cfg.set_cache_dir(env_cfg.cache_dir_path().map(Path::to_path_buf));
-        let client_cfg: UpdateClientConfig = cfg.to_client_config(
+        let client_cfg: UpdateClientConfig = cfg.to_full_app_client_config(
             DYNAMIC_PROXY_PROJECT.to_string(),
             WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
         );
         let _: Result<(), DynamicReleaseError> = hub.connect_hot_updates(client_cfg);
     } else if !hub.is_hot_updates_connected() {
-        let client_cfg: UpdateClientConfig = env_cfg.to_client_config(
+        let client_cfg: UpdateClientConfig = env_cfg.to_full_app_client_config(
             DYNAMIC_PROXY_PROJECT.to_string(),
             WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
         );
@@ -1358,7 +1373,7 @@ fn spawn_web_hot_update_pull(
         let web_base: String = cfg.effective_web_base_url();
         let channel: String = cfg.get_channel().clone();
         let manifest_url: String = format!(
-            "{web_base}/v1/projects/{DYNAMIC_PROXY_PROJECT}/channels/{channel}/manifest?protocol={DYNAMIC_PROTOCOL_VERSION_V1}&abi={DYNAMIC_HOST_ABI_V1}&mode={WEB_OTA_MODE_QUERY}"
+            "{web_base}/v1/projects/{DYNAMIC_PROXY_PROJECT}/channels/{channel}/manifest?protocol={DYNAMIC_PROTOCOL_VERSION_V1}&abi={GUEST_APP_ABI_VERSION}&mode={WEB_OTA_MODE_QUERY}"
         );
         let manifest_json: String = match fetch_web_text(&manifest_url).await {
             Ok(text) => text,
@@ -1410,7 +1425,7 @@ fn spawn_web_hot_update_pull(
                 }
             }
         }
-        let client_cfg: UpdateClientConfig = cfg.to_client_config(
+        let client_cfg: UpdateClientConfig = cfg.to_full_app_client_config(
             DYNAMIC_PROXY_PROJECT.to_string(),
             WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
         );
@@ -1542,7 +1557,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                 DEFAULT_POLL_FALLBACK_SECS,
             );
             let _: &mut HotUpdateProxyConfig = config_spec.set_cache_dir(cache_pull.clone());
-            let client_cfg: UpdateClientConfig = config_spec.to_client_config(
+            let client_cfg: UpdateClientConfig = config_spec.to_full_app_client_config(
                 DYNAMIC_PROXY_PROJECT.to_string(),
                 WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
             );
@@ -1726,7 +1741,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             let _: &mut HotUpdateProxyConfig = config_spec_primary.set_cache_dir(cache_cb.clone());
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let client_cfg: UpdateClientConfig = config_spec_primary.to_client_config(
+                let client_cfg: UpdateClientConfig = config_spec_primary.to_full_app_client_config(
                     DYNAMIC_PROXY_PROJECT.to_string(),
                     WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
                 );
@@ -1746,7 +1761,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             {
                 let web_base: String = config_spec_primary.effective_web_base_url();
                 let events_url: String = format!(
-                    "{web_base}/v1/projects/{DYNAMIC_PROXY_PROJECT}/channels/{ch_cb}/events?protocol={DYNAMIC_PROTOCOL_VERSION_V1}&abi={DYNAMIC_HOST_ABI_V1}&mode={WEB_OTA_MODE_QUERY}"
+                    "{web_base}/v1/projects/{DYNAMIC_PROXY_PROJECT}/channels/{ch_cb}/events?protocol={DYNAMIC_PROTOCOL_VERSION_V1}&abi={GUEST_APP_ABI_VERSION}&mode={WEB_OTA_MODE_QUERY}"
                 );
                 match EventSource::new(&events_url) {
                     Ok(es) => {

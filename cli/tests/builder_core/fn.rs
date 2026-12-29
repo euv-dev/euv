@@ -2679,3 +2679,121 @@ fn validate_guest_wasm_bytes_rejects_init_trap_render_trap_and_empty_render() {
     let empty_err: io::Error = validate_guest_wasm_bytes(&empty_dl_wasm, "0.75.1").unwrap_err();
     assert_eq!(empty_err.kind(), ErrorKind::InvalidData);
 }
+
+#[test]
+fn guest_wasm_internalizes_dead_bindgen_imports_pure_rust_without_wasm_opt() {
+    let push_test_wasm_str: fn(&mut Vec<u8>, &str) = |out: &mut Vec<u8>, s: &str| {
+        push_test_wasm_leb_u32(out, s.len() as u32);
+        out.extend_from_slice(s.as_bytes());
+    };
+    let polluted: Vec<u8> = build_polluted_bindgen_guest_wasm();
+    let (stripped, changed_exp): (Vec<u8>, bool) = strip_non_abi_guest_wasm_exports(&polluted);
+    assert!(changed_exp);
+    let (stubbed, changed_stub): (Vec<u8>, bool) = stub_dead_wasm_bindgen_callers(&stripped);
+    assert!(changed_stub);
+    let (internalized, changed_imp): (Vec<u8>, bool) =
+        internalize_dead_wasm_bindgen_imports(&stubbed);
+    assert!(changed_imp);
+    let (again, changed_again): (Vec<u8>, bool) =
+        internalize_dead_wasm_bindgen_imports(&internalized);
+    assert!(!changed_again && again == internalized);
+    let (abi_ver, sha, exports): (u32, String, Vec<String>) =
+        validate_guest_wasm_bytes(&internalized, "0.78.6")
+            .expect("pure-Rust internalized guest wasm must pass ABI v2 without wasm-opt");
+    assert_eq!(abi_ver, GUEST_APP_ABI_VERSION);
+    assert!(!sha.is_empty());
+    assert_eq!(exports.len(), 11);
+
+    let temp_dir: PathBuf = make_temp_test_dir("guest-pure-rust-no-wasm-opt");
+    let polluted_path: PathBuf = temp_dir.join("polluted.wasm");
+    let out_path: PathBuf = temp_dir.join("clean-no-opt.wasm");
+    fs::write(&polluted_path, &polluted).unwrap();
+    let mut cfg: GuestWasmBuildConfig = GuestWasmBuildConfig::default();
+    let _: &mut GuestWasmBuildConfig = cfg
+        .set_manifest_dir(temp_dir.clone())
+        .set_input_wasm(Some(polluted_path))
+        .set_out_path(Some(out_path.clone()))
+        .set_version("0.78.6".to_string())
+        .set_skip_wasm_opt(true);
+    let report: GuestWasmBuildReport = build_guest_wasm_app(&cfg)
+        .expect("build-guest with --skip-wasm-opt must succeed via pure-Rust import pruning");
+    assert_eq!(report.get_abi_version(), GUEST_APP_ABI_VERSION);
+    assert!(!report.get_wasm_opt_applied());
+    let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+
+    let mut rich: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    let type_sec: [u8; 5] = [0x01, 0x60, 0x00, 0x00, 0x00];
+    push_test_wasm_section(&mut rich, 1, &type_sec[..4]);
+    let mut imp_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut imp_sec, 5);
+    push_test_wasm_str(&mut imp_sec, "euv_host");
+    push_test_wasm_str(&mut imp_sec, "log");
+    imp_sec.extend_from_slice(&[0x00, 0x00]);
+    push_test_wasm_str(&mut imp_sec, "__wbindgen_externref_xform__");
+    push_test_wasm_str(&mut imp_sec, "__wbindgen_externref_statics_end");
+    imp_sec.extend_from_slice(&[0x00, 0x00]);
+    push_test_wasm_str(&mut imp_sec, "env");
+    push_test_wasm_str(&mut imp_sec, "tbl");
+    imp_sec.extend_from_slice(&[0x01, 0x70, 0x01, 0x01, 0x04]);
+    push_test_wasm_str(&mut imp_sec, "env");
+    push_test_wasm_str(&mut imp_sec, "mem");
+    imp_sec.extend_from_slice(&[0x02, 0x01, 0x01, 0x02]);
+    push_test_wasm_str(&mut imp_sec, "env");
+    push_test_wasm_str(&mut imp_sec, "glob");
+    imp_sec.extend_from_slice(&[0x03, 0x7f, 0x00]);
+    push_test_wasm_section(&mut rich, 2, &imp_sec);
+    push_test_wasm_section(&mut rich, 3, &[0x01, 0x00]);
+    let glob_sec: [u8; 6] = [0x01, 0x70, 0x00, 0xd2, 0x02, 0x0b];
+    push_test_wasm_section(&mut rich, 6, &glob_sec);
+    let mut exp_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut exp_sec, 2);
+    push_test_wasm_export(&mut exp_sec, "euv_app_init", 0x00, 2);
+    push_test_wasm_export(&mut exp_sec, "memory", 0x02, 0);
+    push_test_wasm_section(&mut rich, 7, &exp_sec);
+    push_test_wasm_section(&mut rich, 8, &[0x02]);
+    let elem_sec: Vec<u8> = vec![
+        0x08, 0x00, 0x41, 0x00, 0x0b, 0x01, 0x02, 0x01, 0x00, 0x01, 0x02, 0x02, 0x00, 0x41, 0x00,
+        0x0b, 0x00, 0x01, 0x02, 0x03, 0x00, 0x01, 0x02, 0x04, 0x41, 0x00, 0x0b, 0x01, 0xd2, 0x02,
+        0x0b, 0x05, 0x70, 0x01, 0xd2, 0x02, 0x0b, 0x06, 0x00, 0x41, 0x00, 0x0b, 0x70, 0x01, 0xd2,
+        0x02, 0x0b, 0x07, 0x70, 0x01, 0xd2, 0x02, 0x0b,
+    ];
+    push_test_wasm_section(&mut rich, 9, &elem_sec);
+    let mut code_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut code_sec, 1);
+    let rich_body: Vec<u8> = vec![
+        0x01, 0x01, 0x7f, 0x02, 0x40, 0x03, 0x00, 0x0c, 0x00, 0x0b, 0x0b, 0x0e, 0x01, 0x00, 0x00,
+        0x10, 0x00, 0x10, 0x02, 0x11, 0x00, 0x00, 0x1c, 0x01, 0x7f, 0x20, 0x00, 0x28, 0x02, 0x00,
+        0x3f, 0x00, 0x41, 0x80, 0x01, 0x42, 0x00, 0x43, 0x00, 0x00, 0x00, 0x00, 0x44, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xd0, 0x70, 0xd2, 0x02, 0xfc, 0x08, 0x00, 0x00, 0xfc,
+        0x09, 0x00, 0xfc, 0x00, 0xfd, 0x00, 0x02, 0x00, 0xfd, 0x54, 0x02, 0x00, 0x00, 0xfd, 0x5c,
+        0x02, 0x00, 0xfd, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0xfd, 0x15, 0x00, 0xfd, 0x0f, 0xfe, 0x03, 0x00, 0xfe, 0x10,
+        0x02, 0x00, 0x0b,
+    ];
+    push_test_wasm_leb_u32(&mut code_sec, rich_body.len() as u32);
+    code_sec.extend_from_slice(&rich_body);
+    push_test_wasm_section(&mut rich, 10, &code_sec);
+    let mut name_custom: Vec<u8> = Vec::new();
+    push_test_wasm_str(&mut name_custom, "name");
+    name_custom.extend_from_slice(&[0x01, 0x00]);
+    push_test_wasm_section(&mut rich, 0, &name_custom);
+    let mut bindgen_custom: Vec<u8> = Vec::new();
+    push_test_wasm_str(&mut bindgen_custom, "__wasm_bindgen_unstable");
+    bindgen_custom.push(0x00);
+    push_test_wasm_section(&mut rich, 0, &bindgen_custom);
+    let mut prod_custom: Vec<u8> = Vec::new();
+    push_test_wasm_str(&mut prod_custom, "producers");
+    prod_custom.push(0x00);
+    push_test_wasm_section(&mut rich, 0, &prod_custom);
+
+    let (rich_out, rich_changed): (Vec<u8>, bool) = internalize_dead_wasm_bindgen_imports(&rich);
+    assert!(rich_changed);
+    assert!(rich_out.windows(9).any(|w: &[u8]| w == b"producers"));
+    assert!(
+        !rich_out
+            .windows(23)
+            .any(|w: &[u8]| w == b"__wasm_bindgen_unstable")
+    );
+    let (_, bad_hdr): (Vec<u8>, bool) = internalize_dead_wasm_bindgen_imports(&[0x00, 0x01]);
+    assert!(!bad_hdr);
+}

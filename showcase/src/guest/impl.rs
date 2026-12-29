@@ -453,6 +453,123 @@ impl ExampleGuestApp {
             let _: bool = st.get_release_update_snapshot().set(rel);
         }
     }
+    /// Parses a `euv://hot-update?...` deep-link URI into a host-delegated `GuestUpdaterCommand` and whether `/dynamic` should be opened.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw incoming deep-link URI string.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(GuestUpdaterCommand, bool)>` - Updater command and navigation flag for hot-update links, or `None` for non-hot-update URIs.
+    pub(crate) fn parse_deep_link_updater_command(
+        raw_uri: &str,
+    ) -> Option<(GuestUpdaterCommand, bool)> {
+        let stripped: &str = raw_uri
+            .trim()
+            .strip_prefix(DEEP_LINK_SCHEME_PREFIX)
+            .unwrap_or(raw_uri.trim());
+        let without_fragment: &str = stripped.split('#').next().unwrap_or("");
+        let (path_part, query_part): (&str, &str) = without_fragment
+            .split_once('?')
+            .unwrap_or((without_fragment, ""));
+        let host_seg: &str = path_part.trim_matches('/');
+        if !host_seg.eq_ignore_ascii_case(DEEP_LINK_HOT_UPDATE_HOST) {
+            return None;
+        }
+        let mut server: Option<String> = None;
+        let mut proxy: String = String::new();
+        let mut channel: String = DEFAULT_HOT_UPDATE_CHANNEL.to_string();
+        let mut open_dynamic: bool = query_part.trim().is_empty();
+        for pair in query_part.split('&') {
+            let Some((raw_k, raw_v)) = pair.split_once('=') else {
+                continue;
+            };
+            let key: &str = raw_k.trim();
+            let val: String = decode_hot_update_query_value(raw_v.trim());
+            if key == DEEP_LINK_PARAM_SERVER {
+                let trimmed: &str = val.trim();
+                server = Some(trimmed.to_string());
+            } else if key == DEEP_LINK_PARAM_PROXY {
+                proxy = val.trim().to_string();
+            } else if key == DEEP_LINK_PARAM_CHANNEL && !val.trim().is_empty() {
+                channel = val.trim().to_string();
+            } else if key == DEEP_LINK_PARAM_OPEN {
+                open_dynamic = val == "1" || val.eq_ignore_ascii_case(DEEP_LINK_TRUE_VALUE);
+            }
+        }
+        let cmd: GuestUpdaterCommand = match server {
+            Some(srv) if srv.is_empty() => GuestUpdaterCommand::DisconnectProxy,
+            Some(srv) => GuestUpdaterCommand::ConnectProxy {
+                server_url: srv,
+                proxy_url: proxy,
+                channel,
+            },
+            None => GuestUpdaterCommand::PullProxy,
+        };
+        Some((cmd, open_dynamic))
+    }
+
+    /// Handles an incoming `euv://` deep-link inside the active guest, delegating `euv://hot-update` commands to the host shell and routing standard showcase pages directly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable guest application reference.
+    /// - `&str` - Raw incoming deep-link URI string.
+    ///
+    /// # Returns
+    ///
+    /// - `(bool, bool)` - `(skip_app_dispatch, force_dirty)` indicating whether guest `App` dispatch should be bypassed and whether a re-render is needed.
+    fn handle_guest_deep_link(&mut self, raw_uri: &str) -> (bool, bool) {
+        if let Some((cmd, open_dynamic)) = Self::parse_deep_link_updater_command(raw_uri) {
+            let _: bool = GuestSdkHost::host_send_updater_command(&cmd);
+            if open_dynamic {
+                let Self {
+                    showcase_state,
+                    state,
+                    ..
+                } = self;
+                if let Some(st) = showcase_state.as_ref() {
+                    let _: bool = st.get_route().set_if_changed(ROUTE_DYNAMIC.to_string());
+                }
+                let _: &mut ShowcaseHotSwapStateV1 = state.set_route(ROUTE_DYNAMIC.to_string());
+            }
+            return (true, open_dynamic);
+        }
+        let stripped: &str = raw_uri
+            .trim()
+            .strip_prefix(DEEP_LINK_SCHEME_PREFIX)
+            .unwrap_or(raw_uri.trim());
+        let path_part: &str = stripped
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .split('?')
+            .next()
+            .unwrap_or("")
+            .trim_matches('/');
+        let candidate: String = if path_part.is_empty() {
+            ROUTE_OVERVIEW.to_string()
+        } else {
+            format!("/{path_part}")
+        };
+        if SHOWCASE_ROUTES
+            .iter()
+            .any(|spec: &ShowcaseRouteSpec| spec.get_path() == candidate.as_str())
+        {
+            let Self {
+                showcase_state,
+                state,
+                ..
+            } = self;
+            if let Some(st) = showcase_state.as_ref() {
+                let _: bool = st.get_route().set_if_changed(candidate.clone());
+            }
+            let _: &mut ShowcaseHotSwapStateV1 = state.set_route(candidate);
+            return (false, true);
+        }
+        (false, false)
+    }
 }
 
 /// `GuestApp` ABI v2 lifecycle, event dispatch, display-list rendering, and state handoff implementation for `ExampleGuestApp`.
@@ -536,6 +653,7 @@ impl GuestApp for ExampleGuestApp {
         let next_events: u64 = self.get_event_count().saturating_add(1);
         let _: &mut Self = self.set_event_count(next_events);
         let mut force_dirty: bool = false;
+        let mut skip_app_dispatch: bool = false;
         match &event {
             GuestHostEvent::Window(win_ev) => match win_ev {
                 WindowEvent::Resized(_, width, height, scale) => {
@@ -554,6 +672,15 @@ impl GuestApp for ExampleGuestApp {
                 }
                 WindowEvent::RedrawRequested(_) => {
                     force_dirty = true;
+                }
+                WindowEvent::DeepLink(deep_link) => {
+                    let raw_uri: String = deep_link.get_raw_url().clone();
+                    let (skip_dispatch, dirty): (bool, bool) =
+                        self.handle_guest_deep_link(&raw_uri);
+                    skip_app_dispatch = skip_dispatch;
+                    if dirty {
+                        force_dirty = true;
+                    }
                 }
                 _ => {}
             },
@@ -589,38 +716,11 @@ impl GuestApp for ExampleGuestApp {
                     force_dirty = true;
                 }
                 SystemEvent::DeepLink(raw_uri) => {
-                    let stripped: &str = raw_uri
-                        .trim()
-                        .strip_prefix(DEEP_LINK_SCHEME_PREFIX)
-                        .unwrap_or(raw_uri.trim());
-                    let path_part: &str = stripped
-                        .split('#')
-                        .next()
-                        .unwrap_or("")
-                        .split('?')
-                        .next()
-                        .unwrap_or("")
-                        .trim_matches('/');
-                    let candidate: String = if path_part.is_empty() {
-                        ROUTE_OVERVIEW.to_string()
-                    } else if path_part.eq_ignore_ascii_case(DEEP_LINK_HOT_UPDATE_HOST) {
-                        ROUTE_DYNAMIC.to_string()
-                    } else {
-                        format!("/{path_part}")
-                    };
-                    if SHOWCASE_ROUTES
-                        .iter()
-                        .any(|spec: &ShowcaseRouteSpec| spec.get_path() == candidate.as_str())
-                    {
-                        let Self {
-                            showcase_state,
-                            state,
-                            ..
-                        } = self;
-                        if let Some(st) = showcase_state.as_ref() {
-                            let _: bool = st.get_route().set_if_changed(candidate.clone());
-                        }
-                        let _: &mut ShowcaseHotSwapStateV1 = state.set_route(candidate);
+                    let uri_owned: String = raw_uri.clone();
+                    let (skip_dispatch, dirty): (bool, bool) =
+                        self.handle_guest_deep_link(&uri_owned);
+                    skip_app_dispatch = skip_dispatch;
+                    if dirty {
                         force_dirty = true;
                     }
                 }
@@ -689,7 +789,9 @@ impl GuestApp for ExampleGuestApp {
             }
             _ => {}
         }
-        let dispatched_dirty: bool = {
+        let dispatched_dirty: bool = if skip_app_dispatch {
+            false
+        } else {
             let Self { app, .. } = self;
             app.as_mut()
                 .is_some_and(|real_app: &mut Box<App>| real_app.dispatch_guest_host_event(&event))

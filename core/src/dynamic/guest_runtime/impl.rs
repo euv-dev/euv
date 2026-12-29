@@ -521,10 +521,49 @@ impl GuestPersistenceStore {
         source_url: &str,
         wasm_bytes: &[u8],
     ) -> Result<GuestPersistenceMetadata, GuestRuntimeError> {
+        self.record_active_with_source_and_host(
+            version,
+            sha256,
+            signature,
+            (source, source_url, ""),
+            wasm_bytes,
+        )
+    }
+
+    /// Atomically persists a verified guest WebAssembly module with source, origin URL, and installing native host version.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Store reference.
+    /// - `&str` - Version string of the guest module.
+    /// - `&str` - Verified lowercase SHA-256 hex digest.
+    /// - `&str` - Verified HMAC-SHA256 release signature (empty if unsigned).
+    /// - `(&str, &str, &str)` - Source tag, originating repository slug or proxy URL, and active native host binary version.
+    /// - `&[u8]` - Raw WebAssembly binary bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<GuestPersistenceMetadata, GuestRuntimeError>` - Updated persisted metadata.
+    pub(crate) fn record_active_with_source_and_host(
+        &self,
+        version: &str,
+        sha256: &str,
+        signature: &str,
+        origin: (&str, &str, &str),
+        wasm_bytes: &[u8],
+    ) -> Result<GuestPersistenceMetadata, GuestRuntimeError> {
+        let (source, source_url, host_version): (&str, &str, &str) = origin;
         #[cfg(target_arch = "wasm32")]
         {
-            let _: (&Self, &str, &str, &str, &str, &str, &[u8]) = (
-                self, version, sha256, signature, source, source_url, wasm_bytes,
+            let _: (&Self, &str, &str, &str, &str, &str, &str, &[u8]) = (
+                self,
+                version,
+                sha256,
+                signature,
+                source,
+                source_url,
+                host_version,
+                wasm_bytes,
             );
             Err(GuestRuntimeError::UnsupportedPlatform)
         }
@@ -539,6 +578,7 @@ impl GuestPersistenceStore {
                 source.trim().to_string()
             };
             let normalized_url: String = source_url.trim().to_string();
+            let normalized_host_ver: String = host_version.trim().to_string();
             let installed_at_ms: u64 = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|dur: Duration| dur.as_millis() as u64)
@@ -577,6 +617,9 @@ impl GuestPersistenceStore {
             }
             meta.active_source = normalized_source.clone();
             meta.active_source_url = normalized_url.clone();
+            if !normalized_host_ver.is_empty() || !same_active {
+                meta.installed_host_version = normalized_host_ver;
+            }
             if !same_active {
                 meta.boot_attempts = 0;
                 meta.health_confirmed = false;
@@ -586,18 +629,17 @@ impl GuestPersistenceStore {
             for item in meta.history.iter_mut() {
                 item.active = false;
             }
-            meta.history.insert(
-                0,
-                GuestVersionHistoryEntry::new(
-                    version.to_string(),
-                    sha256.to_string(),
-                    normalized_source,
-                    normalized_url,
-                    wasm_bytes.len() as u64,
-                    installed_at_ms,
-                    true,
-                ),
+            let mut entry: GuestVersionHistoryEntry = GuestVersionHistoryEntry::new(
+                version.to_string(),
+                sha256.to_string(),
+                normalized_source,
+                normalized_url,
+                wasm_bytes.len() as u64,
+                installed_at_ms,
+                true,
             );
+            let _: &mut GuestVersionHistoryEntry = entry.set_signature(signature.to_string());
+            meta.history.insert(0, entry);
             if meta.history.len() > GUEST_VERSION_HISTORY_CAP {
                 meta.history.truncate(GUEST_VERSION_HISTORY_CAP);
             }
@@ -667,7 +709,7 @@ impl GuestPersistenceStore {
                 } else {
                     meta.active_source.clone()
                 };
-                entries.push(GuestVersionHistoryEntry::new(
+                let mut entry: GuestVersionHistoryEntry = GuestVersionHistoryEntry::new(
                     meta.active_version.clone(),
                     meta.active_sha256.clone(),
                     src,
@@ -675,7 +717,10 @@ impl GuestPersistenceStore {
                     size_bytes,
                     0,
                     true,
-                ));
+                );
+                let _: &mut GuestVersionHistoryEntry =
+                    entry.set_signature(meta.active_signature.clone());
+                entries.push(entry);
             } else {
                 for entry in entries.iter_mut() {
                     entry.active = !active_sha.is_empty() && entry.sha256 == active_sha;
@@ -742,6 +787,57 @@ impl GuestPersistenceStore {
                 }
             }
             Ok(None)
+        }
+    }
+
+    /// Switches the persisted active hot-app selection to an already-installed version without quarantining or reordering history entries.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Store reference.
+    /// - `&str` - Restored application version string.
+    /// - `&str` - Verified lowercase SHA-256 hex digest of the restored version.
+    /// - `&str` - Optional verified release HMAC-SHA256 signature.
+    /// - `&str` - Download source tag (`"github"`, `"proxy"`, or `"local"`).
+    /// - `&str` - Originating repository slug or proxy server URL.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), GuestRuntimeError>` - Persistence update result.
+    pub(crate) fn set_active_version_without_quarantine(
+        &self,
+        version: &str,
+        sha256: &str,
+        signature: &str,
+        source: &str,
+        source_url: &str,
+    ) -> Result<(), GuestRuntimeError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: (&Self, &str, &str, &str, &str, &str) =
+                (self, version, sha256, signature, source, source_url);
+            Ok(())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(mut meta) = self.load_metadata()? else {
+                return Ok(());
+            };
+            if let Some((_, bytes)) = self.load_version_bytes(sha256)? {
+                Self::write_file_atomic(&self.active_wasm_path(), &bytes)?;
+            }
+            meta.active_version = version.to_string();
+            meta.active_sha256 = sha256.to_string();
+            meta.active_signature = signature.to_string();
+            meta.active_source = source.to_string();
+            meta.active_source_url = source_url.to_string();
+            meta.boot_attempts = 0;
+            meta.health_confirmed = true;
+            for item in meta.history.iter_mut() {
+                item.active = !sha256.is_empty() && item.sha256 == sha256;
+            }
+            self.save_metadata(&meta)?;
+            Ok(())
         }
     }
 
@@ -911,10 +1007,11 @@ impl GuestPersistenceStore {
             if meta.active_version.is_empty() || meta.active_sha256.is_empty() {
                 return Ok(GuestBootDecision::UseBuiltin);
             }
-            if auto_rollback && Self::is_version_at_least(builtin_version, &meta.active_version) {
+            if Self::should_retire_for_builtin(&meta, builtin_version) {
                 meta.active_version.clear();
                 meta.active_sha256.clear();
                 meta.active_signature.clear();
+                meta.installed_host_version.clear();
                 meta.boot_attempts = 0;
                 meta.health_confirmed = false;
                 let active_path: PathBuf = self.active_wasm_path();
@@ -972,23 +1069,52 @@ impl GuestPersistenceStore {
             let updated: GuestPersistenceMetadata = self.quarantine_and_rollback(&bad_sha256)?;
             if !updated.active_version.is_empty()
                 && !updated.active_sha256.is_empty()
-                && !Self::is_version_at_least(builtin_version, &updated.active_version)
+                && !Self::should_retire_for_builtin(&updated, builtin_version)
                 && let Ok(lkg_bytes) = fs::read(self.active_wasm_path())
                 && constant_time_eq(
                     sha256_hex(&lkg_bytes).as_bytes(),
                     updated.active_sha256.as_bytes(),
                 )
             {
-                return Ok(GuestBootDecision::LoadLkg {
-                    version: updated.active_version,
-                    sha256: updated.active_sha256,
-                    signature: updated.active_signature,
-                    wasm_bytes: lkg_bytes,
-                    quarantined_sha256: Some(bad_sha256),
-                });
+                let lkg_sig_ok: bool = match verify_key {
+                    Some(key) => {
+                        verify_release_signature(&lkg_bytes, &updated.active_signature, key)
+                    }
+                    None => true,
+                };
+                if lkg_sig_ok {
+                    return Ok(GuestBootDecision::LoadLkg {
+                        version: updated.active_version,
+                        sha256: updated.active_sha256,
+                        signature: updated.active_signature,
+                        wasm_bytes: lkg_bytes,
+                        quarantined_sha256: Some(bad_sha256),
+                    });
+                }
             }
             Ok(GuestBootDecision::UseBuiltin)
         }
+    }
+
+    /// Evaluates whether a persisted guest entry should be retired in favor of the compiled-in `builtin_version`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&GuestPersistenceMetadata` - Persisted guest metadata.
+    /// - `&str` - Compiled-in native binary version.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the persisted guest is superseded by the compiled-in native binary.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    fn should_retire_for_builtin(meta: &GuestPersistenceMetadata, builtin_version: &str) -> bool {
+        if meta.active_source == GUEST_SOURCE_PROXY {
+            let installed: &str = meta.installed_host_version.trim();
+            let current: &str = builtin_version.trim();
+            return !installed.is_empty() && !current.is_empty() && installed != current;
+        }
+        Self::is_version_at_least(builtin_version, &meta.active_version)
     }
 
     /// Evaluates cold-start boot policy preserving the pinned active version without automatic version rollback.
@@ -2229,6 +2355,7 @@ impl GuestAppRuntime {
             Ok(Self {
                 version: staged.version.clone(),
                 sha256: staged.sha256.clone(),
+                signature: staged.signature.clone(),
                 source: staged.source.clone(),
                 source_url: staged.source_url.clone(),
                 config,
@@ -2315,6 +2442,7 @@ impl GuestAppRuntime {
             Ok(Self {
                 version: staged.version.clone(),
                 sha256: staged.sha256.clone(),
+                signature: staged.signature.clone(),
                 source: staged.source.clone(),
                 source_url: staged.source_url.clone(),
                 config,
@@ -3151,6 +3279,39 @@ impl GuestAppRuntime {
         }
     }
 
+    /// Executes a read-only closure against the live `GuestHostBridge` attached to this runtime.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Runtime reference.
+    /// - `F` - Closure receiving `&dyn GuestHostBridge`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<R>` - Return value of `visit`, or `None` on targets without a host runtime bridge.
+    pub(crate) fn with_bridge<R, F>(&self, visit: F) -> Option<R>
+    where
+        F: FnOnce(&dyn GuestHostBridge) -> R,
+    {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { store, .. } = self;
+            let bridge: &dyn GuestHostBridge = store.data().bridge.as_ref();
+            Some(visit(bridge))
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            let Self { web_bridge, .. } = self;
+            let guard: Ref<'_, Box<dyn GuestHostBridge>> = web_bridge.try_borrow().ok()?;
+            Some(visit(guard.as_ref()))
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: (&Self, F) = (self, visit);
+            None
+        }
+    }
+
     /// Invokes `visit` with a mutable reference to this runtime's bound `GuestHostBridge`.
     ///
     /// # Arguments
@@ -3219,10 +3380,153 @@ impl GuestHotSwapManager {
             last_init: None,
             last_viewport: Size::new(0.0, 0.0),
             last_scale_factor: 1.0,
+            last_safe_area: [0.0; 4],
+            last_dark_mode: false,
+            swap_generation: 0,
+            native_state_restore: None,
+            last_native_envelope: None,
             version_history: Vec::new(),
             version_blobs: HashMap::new(),
             last_error: None,
         }
+    }
+
+    /// Returns the monotonic guest swap generation counter incremented on every activation, swap, rollback, and detach.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Current monotonic guest swap generation.
+    #[must_use]
+    pub fn swap_generation(&self) -> u64 {
+        let Self {
+            swap_generation, ..
+        } = self;
+        *swap_generation
+    }
+
+    /// Increments the monotonic guest swap generation counter.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    pub(crate) fn bump_swap_generation(&mut self) {
+        let Self {
+            swap_generation, ..
+        } = self;
+        *swap_generation = swap_generation.saturating_add(1);
+    }
+
+    /// Cancels any in-flight background compilation job and discards any staged module awaiting commit.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    pub(crate) fn cancel_staging(&mut self) {
+        {
+            let Self {
+                staged,
+                #[cfg(not(target_arch = "wasm32"))]
+                staging_rx,
+                #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+                web_staging_result,
+                ..
+            } = self;
+            let _: Option<StagedGuestModule> = staged.take();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                *staging_rx = None;
+            }
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+            {
+                *web_staging_result = None;
+            }
+        }
+        self.sync_active_state();
+    }
+
+    /// Registers or clears the native state restore callback invoked when detaching back to built-in native UI.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    /// - `Option<NativeStateRestoreHook>` - Optional native restore hook.
+    pub(crate) fn set_native_state_restore(&mut self, hook: Option<NativeStateRestoreHook>) {
+        let Self {
+            native_state_restore,
+            ..
+        } = self;
+        *native_state_restore = hook;
+    }
+
+    /// Returns the registered native restore hook paired with the fallback envelope when present.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(NativeStateRestoreHook, Option<GuestSwapEnvelope>)>` - Restore callback and cached fallback envelope.
+    #[must_use]
+    pub(crate) fn native_state_restore_pair(
+        &self,
+    ) -> Option<(NativeStateRestoreHook, Option<GuestSwapEnvelope>)> {
+        let Self {
+            native_state_restore,
+            last_native_envelope,
+            ..
+        } = self;
+        native_state_restore
+            .clone()
+            .map(|cb: NativeStateRestoreHook| (cb, last_native_envelope.clone()))
+    }
+
+    /// Signs a SHA-256-verified artifact payload with this manager's configured HMAC key, if one is installed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    /// - `&[u8]` - Already SHA-256-verified raw WebAssembly payload bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Computed HMAC-SHA256 release signature when `signature_key` is configured.
+    #[must_use]
+    pub(crate) fn sign_verified_payload_if_keyed(&self, bytes: &[u8]) -> Option<String> {
+        let Self { signature_key, .. } = self;
+        signature_key
+            .as_deref()
+            .map(|key: &[u8]| sign_release_payload(bytes, key))
+    }
+
+    /// Verifies a proxy `ReleaseManifest` against this manager's HMAC key (if configured) and derives the verified blob signature.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    /// - `&ReleaseManifest` - Signed release manifest carrying the guest artifact.
+    /// - `&[u8]` - Verified guest WebAssembly payload bytes matching the manifest digest.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<String>, GuestRuntimeError>` - Verified blob signature when keyed, `Ok(None)` when unkeyed, or `InvalidSignature` on mismatch.
+    pub(crate) fn verify_manifest_and_sign_blob(
+        &self,
+        manifest: &ReleaseManifest,
+        blob_bytes: &[u8],
+    ) -> Result<Option<String>, GuestRuntimeError> {
+        let Self { signature_key, .. } = self;
+        let Some(key) = signature_key.as_deref() else {
+            return Ok(None);
+        };
+        if manifest.verify_signature(key).is_err() {
+            return Err(GuestRuntimeError::InvalidSignature);
+        }
+        Ok(Some(sign_release_payload(blob_bytes, key)))
     }
 
     /// Attaches an atomic disk persistence store and imports any previously quarantined digests and version history.
@@ -3486,6 +3790,85 @@ impl GuestHotSwapManager {
             .unwrap_or_default()
     }
 
+    /// Returns `true` when the active guest host bridge has completed asynchronous events awaiting delivery.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether pending host events exist on the active guest bridge.
+    #[must_use]
+    pub(crate) fn has_pending_bridge_host_events(&self) -> bool {
+        let Self { active, .. } = self;
+        active
+            .as_ref()
+            .and_then(|runtime: &GuestAppRuntime| {
+                runtime.with_bridge(GuestHostBridge::has_pending_host_events)
+            })
+            .unwrap_or(false)
+    }
+
+    /// Returns the active guest's cached UTF-16 IME context `(text, sel_utf16_start, sel_utf16_len)`, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(String, usize, usize)>` - Cached guest IME context when active.
+    #[must_use]
+    pub(crate) fn active_bridge_ime_context(&self) -> Option<(String, usize, usize)> {
+        let Self { active, .. } = self;
+        active
+            .as_ref()
+            .and_then(|runtime: &GuestAppRuntime| {
+                runtime.with_bridge(GuestHostBridge::active_ime_context)
+            })
+            .flatten()
+    }
+
+    /// Returns the active guest's cached logical IME cursor rectangle, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Cached guest IME cursor rectangle when active.
+    #[must_use]
+    pub(crate) fn active_bridge_ime_cursor_rect(&self) -> Option<Rect> {
+        let Self { active, .. } = self;
+        active
+            .as_ref()
+            .and_then(|runtime: &GuestAppRuntime| {
+                runtime.with_bridge(GuestHostBridge::active_ime_cursor_rect)
+            })
+            .flatten()
+    }
+
+    /// Drains any pending guest IME context synchronization update from the active guest host bridge.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Option<(String, usize, usize)>>` - Pending IME context transition, if any.
+    pub(crate) fn drain_bridge_ime_context(&mut self) -> Option<Option<(String, usize, usize)>> {
+        let Self { active, .. } = self;
+        active
+            .as_mut()
+            .and_then(|runtime: &mut GuestAppRuntime| {
+                runtime.with_bridge_mut(GuestHostBridge::drain_pending_ime_context)
+            })
+            .flatten()
+    }
+
     /// Returns the ordered installed version history (newest first) merged from disk persistence and in-memory history.
     ///
     /// # Arguments
@@ -3601,18 +3984,17 @@ impl GuestHotSwapManager {
         for item in version_history.iter_mut() {
             item.active = false;
         }
-        version_history.insert(
-            0,
-            GuestVersionHistoryEntry::new(
-                staged.version.clone(),
-                staged.sha256.clone(),
-                src,
-                staged.source_url.clone(),
-                staged.wasm_bytes.len() as u64,
-                installed_at_ms,
-                true,
-            ),
+        let mut entry: GuestVersionHistoryEntry = GuestVersionHistoryEntry::new(
+            staged.version.clone(),
+            staged.sha256.clone(),
+            src,
+            staged.source_url.clone(),
+            staged.wasm_bytes.len() as u64,
+            installed_at_ms,
+            true,
         );
+        let _: &mut GuestVersionHistoryEntry = entry.set_signature(staged.signature.clone());
+        version_history.insert(0, entry);
         if version_history.len() > GUEST_VERSION_HISTORY_CAP {
             let dropped: Vec<GuestVersionHistoryEntry> =
                 version_history.drain(GUEST_VERSION_HISTORY_CAP..).collect();
@@ -3692,11 +4074,28 @@ impl GuestHotSwapManager {
         } else {
             entry.version.clone()
         };
+        let sig_opt: Option<String> = if !entry.signature.is_empty() {
+            Some(entry.signature.clone())
+        } else {
+            let Self { persistence, .. } = self;
+            persistence
+                .as_ref()
+                .and_then(|store: &GuestPersistenceStore| store.load_metadata().ok().flatten())
+                .and_then(|meta: GuestPersistenceMetadata| {
+                    if meta.active_sha256 == target_sha && !meta.active_signature.is_empty() {
+                        Some(meta.active_signature)
+                    } else if meta.lkg_sha256.as_deref() == Some(target_sha.as_str()) {
+                        meta.lkg_signature.filter(|sig: &String| !sig.is_empty())
+                    } else {
+                        None
+                    }
+                })
+        };
         self.stage_wasm_bytes_async_with_source(
             wasm_bytes,
             ver_label,
             Some(target_sha),
-            None,
+            sig_opt,
             entry.source.clone(),
             entry.source_url.clone(),
         )?;
@@ -3877,6 +4276,7 @@ impl GuestHotSwapManager {
     /// - `&Self` - Mutable manager reference.
     /// - `GuestHostEvent` - Event envelope to retain for post-swap replay.
     pub fn push_event(&mut self, event: GuestHostEvent) {
+        self.track_host_env_from_event(&event);
         let Self {
             config,
             event_buffer,
@@ -3887,6 +4287,51 @@ impl GuestHotSwapManager {
             let _: Option<GuestHostEvent> = event_buffer.pop_front();
         }
         event_buffer.push_back(event);
+    }
+
+    /// Updates cached host viewport, scale, safe-area, and theme values from an incoming `GuestHostEvent` so warm LKG rollbacks receive fresh environment state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    /// - `&GuestHostEvent` - Incoming host event envelope.
+    fn track_host_env_from_event(&mut self, event: &GuestHostEvent) {
+        let Self {
+            last_viewport,
+            last_scale_factor,
+            last_safe_area,
+            last_dark_mode,
+            ..
+        } = self;
+        match event {
+            GuestHostEvent::Window(WindowEvent::Resized(_, phys_w, phys_h, scale)) => {
+                let eff_scale: f32 = if scale.is_finite() && *scale > 0.0 {
+                    scale.clamp(0.25, 16.0)
+                } else if last_scale_factor.is_finite() && *last_scale_factor > 0.0 {
+                    last_scale_factor.clamp(0.25, 16.0)
+                } else {
+                    1.0
+                };
+                *last_scale_factor = eff_scale;
+                if *phys_w > 0 && *phys_h > 0 {
+                    *last_viewport =
+                        Size::new((*phys_w as f32) / eff_scale, (*phys_h as f32) / eff_scale);
+                }
+            }
+            GuestHostEvent::Window(WindowEvent::SafeAreaChanged(_, insets)) => {
+                *last_safe_area = [
+                    insets.get_top(),
+                    insets.get_right(),
+                    insets.get_bottom(),
+                    insets.get_left(),
+                ];
+            }
+            GuestHostEvent::Window(WindowEvent::ThemeChanged(_, mode))
+            | GuestHostEvent::System(SystemEvent::ThemeChanged(mode)) => {
+                *last_dark_mode = *mode == ThemeMode::Dark;
+            }
+            _ => {}
+        }
     }
 
     /// Restores `self.state` to reflect the currently active guest instance (or `Idle` when none is loaded).
@@ -3946,6 +4391,11 @@ impl GuestHotSwapManager {
                 healthy_frames,
                 health_confirmed,
                 last_init,
+                last_viewport,
+                last_scale_factor,
+                last_safe_area,
+                last_dark_mode,
+                swap_generation,
                 ..
             } = self;
             let compiled: StagedGuestModule = StagedGuestModule::compile(
@@ -3961,12 +4411,15 @@ impl GuestHotSwapManager {
                 GuestAppRuntime::instantiate(&compiled, config.clone(), bridge)?;
             runtime.init(init)?;
             if let Some(store) = persistence {
-                let _: GuestPersistenceMetadata = store.record_active_with_source(
+                let _: GuestPersistenceMetadata = store.record_active_with_source_and_host(
                     &compiled.version,
                     &compiled.sha256,
                     &compiled.signature,
-                    &compiled.source,
-                    &compiled.source_url,
+                    (
+                        &compiled.source,
+                        &compiled.source_url,
+                        init.get_host_version(),
+                    ),
                     &compiled.wasm_bytes,
                 )?;
             }
@@ -3974,6 +4427,15 @@ impl GuestHotSwapManager {
             *healthy_frames = 0;
             *health_confirmed = false;
             *last_init = Some(init.clone());
+            if init.get_viewport_width() > 0.0 && init.get_viewport_height() > 0.0 {
+                *last_viewport = Size::new(init.get_viewport_width(), init.get_viewport_height());
+            }
+            if init.get_scale_factor() > 0.0 {
+                *last_scale_factor = init.get_scale_factor();
+            }
+            *last_safe_area = init.get_safe_area();
+            *last_dark_mode = init.get_dark_mode();
+            *swap_generation = swap_generation.saturating_add(1);
             compiled
         };
         {
@@ -4317,11 +4779,18 @@ impl GuestHotSwapManager {
                 None => return Err(GuestRuntimeError::NoStagedModule),
             }
         };
-        let snapshot: Option<GuestSwapEnvelope> = {
+        let snapshot_res: Result<Option<GuestSwapEnvelope>, GuestRuntimeError> = {
             let Self { active, .. } = self;
             match active.as_mut() {
-                Some(old_runtime) => Some(old_runtime.snapshot_state()?),
-                None => initial_snapshot.cloned(),
+                Some(old_runtime) => old_runtime.snapshot_state().map(Some),
+                None => Ok(initial_snapshot.cloned()),
+            }
+        };
+        let snapshot: Option<GuestSwapEnvelope> = match snapshot_res {
+            Ok(env) => env,
+            Err(err) => {
+                self.record_failure(&err);
+                return Err(err);
             }
         };
         let next_config: GuestRuntimeConfig = self.get_config().clone();
@@ -4367,6 +4836,27 @@ impl GuestHotSwapManager {
             self.record_failure(&err);
             return Err(err);
         }
+        let persist_err: Option<GuestRuntimeError> = {
+            let Self { persistence, .. } = self;
+            if let Some(store) = persistence {
+                store
+                    .record_active_with_source_and_host(
+                        &staged.version,
+                        &staged.sha256,
+                        &staged.signature,
+                        (&staged.source, &staged.source_url, init.get_host_version()),
+                        &staged.wasm_bytes,
+                    )
+                    .err()
+            } else {
+                None
+            }
+        };
+        if let Some(err) = persist_err {
+            next.shutdown();
+            self.record_failure(&err);
+            return Err(err);
+        }
         {
             let Self {
                 active,
@@ -4377,10 +4867,17 @@ impl GuestHotSwapManager {
                 last_init,
                 last_viewport,
                 last_scale_factor,
+                last_safe_area,
+                last_dark_mode,
+                swap_generation,
+                last_native_envelope,
                 last_error,
                 ..
             } = self;
             event_buffer.clear();
+            if active.is_none() && initial_snapshot.is_some() {
+                *last_native_envelope = initial_snapshot.cloned();
+            }
             if let Some(old_runtime) = active.replace(next) {
                 lkg_stack.push_front(old_runtime);
                 while lkg_stack.len() > GUEST_WARM_LKG_DEPTH {
@@ -4394,21 +4891,13 @@ impl GuestHotSwapManager {
             *last_init = Some(init.clone());
             *last_viewport = dry_run_viewport;
             *last_scale_factor = dry_run_scale;
+            *last_safe_area = init.get_safe_area();
+            *last_dark_mode = init.get_dark_mode();
+            *swap_generation = swap_generation.saturating_add(1);
             *last_error = None;
         }
         self.sync_active_state();
         self.record_history_in_memory(&staged);
-        let Self { persistence, .. } = self;
-        if let Some(store) = persistence {
-            let _: GuestPersistenceMetadata = store.record_active_with_source(
-                &staged.version,
-                &staged.sha256,
-                &staged.signature,
-                &staged.source,
-                &staged.source_url,
-                &staged.wasm_bytes,
-            )?;
-        }
         Ok(dry_list)
     }
 
@@ -4441,6 +4930,131 @@ impl GuestHotSwapManager {
         )
     }
 
+    /// Immediately rolls back to the newest warm LKG instance, optionally quarantining the active digest and preserving live state and host environment.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    /// - `&str` - Diagnostic reason recorded when fault-triggered.
+    /// - `bool` - When `true`, quarantines the replaced active digest and transitions to `RolledBack`; when `false` (user-initiated), leaves hashes unquarantined and transitions cleanly to `Active`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), GuestRuntimeError>` - `Ok(())` when warm LKG restoration succeeded.
+    fn rollback_to_lkg_inner(
+        &mut self,
+        reason: &str,
+        quarantine_faulty: bool,
+    ) -> Result<(), GuestRuntimeError> {
+        let Self {
+            active,
+            lkg_stack,
+            persistence,
+            quarantined_hashes,
+            healthy_frames,
+            health_confirmed,
+            state,
+            last_viewport,
+            last_scale_factor,
+            last_safe_area,
+            last_dark_mode,
+            swap_generation,
+            version_history,
+            last_error,
+            ..
+        } = self;
+        let mut lkg: GuestAppRuntime = match lkg_stack.pop_front() {
+            Some(prev) => prev,
+            None => return Err(GuestRuntimeError::NoLkgAvailable),
+        };
+        let saved_state: Option<GuestSwapEnvelope> = if let Some(mut faulty) = active.take() {
+            let snap: Option<GuestSwapEnvelope> = faulty.snapshot_state().ok();
+            let bad_hash: String = faulty.sha256.clone();
+            faulty.shutdown();
+            if quarantine_faulty {
+                quarantined_hashes.insert(bad_hash.clone());
+                if let Some(store) = persistence {
+                    let _: Result<GuestPersistenceMetadata, GuestRuntimeError> =
+                        store.quarantine_and_rollback(&bad_hash);
+                }
+            } else if let Some(store) = persistence {
+                let _: Result<(), GuestRuntimeError> = store.set_active_version_without_quarantine(
+                    &lkg.version,
+                    &lkg.sha256,
+                    &lkg.signature,
+                    &lkg.source,
+                    &lkg.source_url,
+                );
+            }
+            snap
+        } else {
+            None
+        };
+        if let Some(envelope) = saved_state.as_ref() {
+            let _: Result<(), GuestRuntimeError> = lkg.restore_state(envelope);
+        }
+        let scale: f32 = if last_scale_factor.is_finite() && *last_scale_factor > 0.0 {
+            last_scale_factor.clamp(0.25, 16.0)
+        } else {
+            1.0
+        };
+        let _: Option<()> = lkg.with_bridge_mut(|bridge: &mut dyn GuestHostBridge| {
+            bridge.set_scale_factor(scale);
+        });
+        if last_viewport.get_width() > 0.0 && last_viewport.get_height() > 0.0 {
+            let phys_w: u32 = (last_viewport.get_width() * scale).round().max(1.0) as u32;
+            let phys_h: u32 = (last_viewport.get_height() * scale).round().max(1.0) as u32;
+            let resize_ev: GuestHostEvent = GuestHostEvent::Window(WindowEvent::Resized(
+                WindowId::new(1),
+                phys_w,
+                phys_h,
+                scale,
+            ));
+            let _: Result<u32, GuestRuntimeError> = lkg.handle_event(&resize_ev);
+        }
+        let safe_ev: GuestHostEvent = GuestHostEvent::Window(WindowEvent::SafeAreaChanged(
+            WindowId::new(1),
+            SafeAreaInsets::new(
+                last_safe_area[0],
+                last_safe_area[1],
+                last_safe_area[2],
+                last_safe_area[3],
+            ),
+        ));
+        let _: Result<u32, GuestRuntimeError> = lkg.handle_event(&safe_ev);
+        let theme_ev: GuestHostEvent =
+            GuestHostEvent::System(SystemEvent::ThemeChanged(if *last_dark_mode {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            }));
+        let _: Result<u32, GuestRuntimeError> = lkg.handle_event(&theme_ev);
+        let restored_ver: String = lkg.version.clone();
+        let restored_hash: String = lkg.sha256.clone();
+        for item in version_history.iter_mut() {
+            item.active = !restored_hash.is_empty() && item.sha256 == restored_hash;
+        }
+        *active = Some(lkg);
+        *healthy_frames = GUEST_HEALTH_CONFIRM_FRAMES;
+        *health_confirmed = true;
+        *swap_generation = swap_generation.saturating_add(1);
+        if quarantine_faulty {
+            *state = GuestHotSwapState::RolledBack {
+                version: restored_ver,
+                sha256: restored_hash,
+                reason: reason.to_string(),
+            };
+        } else {
+            *last_error = None;
+            *state = GuestHotSwapState::Active {
+                version: restored_ver,
+                sha256: restored_hash,
+                healthy_frames: GUEST_HEALTH_CONFIRM_FRAMES,
+            };
+        }
+        Ok(())
+    }
+
     /// Immediately rolls back to the newest warm LKG instance, quarantining the faulty active SHA-256 digest.
     ///
     /// # Arguments
@@ -4452,40 +5066,20 @@ impl GuestHotSwapManager {
     ///
     /// - `Result<(), GuestRuntimeError>` - `Ok(())` when warm LKG restoration succeeded.
     pub fn rollback_to_lkg(&mut self, reason: &str) -> Result<(), GuestRuntimeError> {
-        let Self {
-            active,
-            lkg_stack,
-            persistence,
-            quarantined_hashes,
-            healthy_frames,
-            health_confirmed,
-            state,
-            ..
-        } = self;
-        let lkg: GuestAppRuntime = match lkg_stack.pop_front() {
-            Some(prev) => prev,
-            None => return Err(GuestRuntimeError::NoLkgAvailable),
-        };
-        if let Some(mut faulty) = active.take() {
-            let bad_hash: String = faulty.sha256.clone();
-            faulty.shutdown();
-            quarantined_hashes.insert(bad_hash.clone());
-            if let Some(store) = persistence {
-                let _: Result<GuestPersistenceMetadata, GuestRuntimeError> =
-                    store.quarantine_and_rollback(&bad_hash);
-            }
-        }
-        let restored_ver: String = lkg.version.clone();
-        let restored_hash: String = lkg.sha256.clone();
-        *active = Some(lkg);
-        *healthy_frames = GUEST_HEALTH_CONFIRM_FRAMES;
-        *health_confirmed = true;
-        *state = GuestHotSwapState::RolledBack {
-            version: restored_ver,
-            sha256: restored_hash,
-            reason: reason.to_string(),
-        };
-        Ok(())
+        self.rollback_to_lkg_inner(reason, true)
+    }
+
+    /// Immediately rolls back to the newest warm LKG instance on user request without quarantining the previous version or recording a failure banner.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), GuestRuntimeError>` - `Ok(())` when warm LKG restoration succeeded.
+    pub(crate) fn rollback_to_lkg_user(&mut self) -> Result<(), GuestRuntimeError> {
+        self.rollback_to_lkg_inner("", false)
     }
 
     /// Returns `true` when an execution error indicates a faulty guest that warrants LKG rollback.
@@ -4520,6 +5114,7 @@ impl GuestHotSwapManager {
     ///
     /// - `Result<u32, GuestRuntimeError>` - Guest status flags, or error (after automatic LKG rollback if available).
     pub fn handle_event(&mut self, event: &GuestHostEvent) -> Result<u32, GuestRuntimeError> {
+        self.track_host_env_from_event(event);
         let result: Result<u32, GuestRuntimeError> = {
             let Self { active, .. } = self;
             let Some(active_rt) = active.as_mut() else {
@@ -4530,18 +5125,22 @@ impl GuestHotSwapManager {
         match result {
             Ok(flags) => Ok(flags),
             Err(err) => {
-                if self.get_config().get_auto_rollback()
-                    && Self::is_rollback_trigger(&err)
-                    && self.lkg_depth() > 0
-                {
-                    let _: Result<(), GuestRuntimeError> = self.rollback_to_lkg(&err.to_string());
+                if Self::is_rollback_trigger(&err) {
+                    let err_msg: String = err.to_string();
+                    {
+                        let Self { last_error, .. } = self;
+                        *last_error = Some(err_msg.clone());
+                    }
+                    if self.lkg_depth() > 0 {
+                        let _: Result<(), GuestRuntimeError> = self.rollback_to_lkg(&err_msg);
+                    }
                 }
                 Err(err)
             }
         }
     }
 
-    /// Executes `euv_app_tick` on the active guest, automatically rolling back to warm LKG only when `auto_rollback` is enabled.
+    /// Executes `euv_app_tick` on the active guest, automatically rolling back to warm LKG on trap/OOF.
     ///
     /// # Arguments
     ///
@@ -4563,11 +5162,15 @@ impl GuestHotSwapManager {
         match result {
             Ok(outcome) => Ok(outcome),
             Err(err) => {
-                if self.get_config().get_auto_rollback()
-                    && Self::is_rollback_trigger(&err)
-                    && self.lkg_depth() > 0
-                {
-                    let _: Result<(), GuestRuntimeError> = self.rollback_to_lkg(&err.to_string());
+                if Self::is_rollback_trigger(&err) {
+                    let err_msg: String = err.to_string();
+                    {
+                        let Self { last_error, .. } = self;
+                        *last_error = Some(err_msg.clone());
+                    }
+                    if self.lkg_depth() > 0 {
+                        let _: Result<(), GuestRuntimeError> = self.rollback_to_lkg(&err_msg);
+                    }
                 }
                 Err(err)
             }
@@ -4628,11 +5231,15 @@ impl GuestHotSwapManager {
                 Ok(changed)
             }
             Err(err) => {
-                if self.get_config().get_auto_rollback()
-                    && Self::is_rollback_trigger(&err)
-                    && self.lkg_depth() > 0
-                {
-                    let _: Result<(), GuestRuntimeError> = self.rollback_to_lkg(&err.to_string());
+                if Self::is_rollback_trigger(&err) {
+                    let err_msg: String = err.to_string();
+                    {
+                        let Self { last_error, .. } = self;
+                        *last_error = Some(err_msg.clone());
+                    }
+                    if self.lkg_depth() > 0 {
+                        let _: Result<(), GuestRuntimeError> = self.rollback_to_lkg(&err_msg);
+                    }
                 }
                 Err(err)
             }
@@ -4661,7 +5268,11 @@ impl GuestHotSwapManager {
         F: FnMut() -> Box<dyn GuestHostBridge>,
     {
         let auto_rollback: bool = self.get_config().get_auto_rollback();
-        let (store, decision): (GuestPersistenceStore, GuestBootDecision) = {
+        let (store, verify_key, decision): (
+            GuestPersistenceStore,
+            Option<Vec<u8>>,
+            GuestBootDecision,
+        ) = {
             let Self {
                 persistence,
                 signature_key,
@@ -4670,12 +5281,13 @@ impl GuestHotSwapManager {
             let Some(store_ref) = persistence.clone() else {
                 return Ok(GuestBootDecision::UseBuiltin);
             };
+            let key_clone: Option<Vec<u8>> = signature_key.clone();
             let boot_dec: GuestBootDecision = store_ref.prepare_cold_start_with_policy(
                 builtin_version,
-                signature_key.as_deref(),
+                key_clone.as_deref(),
                 auto_rollback,
             )?;
-            (store_ref, boot_dec)
+            (store_ref, key_clone, boot_dec)
         };
         match decision {
             GuestBootDecision::UseBuiltin => Ok(GuestBootDecision::UseBuiltin),
@@ -4697,7 +5309,7 @@ impl GuestHotSwapManager {
                             version.clone(),
                             Some(&sha256),
                             (!signature.is_empty()).then_some(signature.as_str()),
-                            None,
+                            verify_key.as_deref(),
                             quarantined_hashes,
                             config,
                         );
@@ -4726,12 +5338,31 @@ impl GuestHotSwapManager {
                                 healthy_frames,
                                 health_confirmed,
                                 last_init,
+                                last_viewport,
+                                last_scale_factor,
+                                last_safe_area,
+                                last_dark_mode,
+                                swap_generation,
+                                last_error,
                                 ..
                             } = self;
                             *active = Some(runtime);
                             *healthy_frames = 0;
                             *health_confirmed = false;
                             *last_init = Some(init.clone());
+                            if init.get_viewport_width() > 0.0 && init.get_viewport_height() > 0.0 {
+                                *last_viewport = Size::new(
+                                    init.get_viewport_width(),
+                                    init.get_viewport_height(),
+                                );
+                            }
+                            if init.get_scale_factor() > 0.0 {
+                                *last_scale_factor = init.get_scale_factor();
+                            }
+                            *last_safe_area = init.get_safe_area();
+                            *last_dark_mode = init.get_dark_mode();
+                            *swap_generation = swap_generation.saturating_add(1);
+                            *last_error = None;
                         }
                         self.sync_active_state();
                         Ok(GuestBootDecision::LoadActive {
@@ -4742,19 +5373,22 @@ impl GuestHotSwapManager {
                         })
                     }
                     Err(err) => {
-                        if !auto_rollback {
-                            return Err(err);
-                        }
                         {
                             let Self {
-                                quarantined_hashes, ..
+                                quarantined_hashes,
+                                last_error,
+                                ..
                             } = self;
+                            *last_error = Some(err.to_string());
                             quarantined_hashes.insert(sha256.clone());
                         }
                         let _: Result<GuestPersistenceMetadata, GuestRuntimeError> =
                             store.quarantine_and_rollback(&sha256);
-                        let fallback: GuestBootDecision =
-                            store.prepare_cold_start_with_policy(builtin_version, None, true)?;
+                        let fallback: GuestBootDecision = store.prepare_cold_start_with_policy(
+                            builtin_version,
+                            verify_key.as_deref(),
+                            true,
+                        )?;
                         if let GuestBootDecision::LoadActive {
                             version: lkg_ver,
                             sha256: lkg_hash,
@@ -4762,45 +5396,93 @@ impl GuestHotSwapManager {
                             wasm_bytes: lkg_bytes,
                         } = fallback
                         {
-                            {
+                            let lkg_boot: Result<GuestAppRuntime, GuestRuntimeError> = {
                                 let Self {
                                     config,
-                                    active,
                                     quarantined_hashes,
-                                    healthy_frames,
-                                    health_confirmed,
-                                    last_init,
                                     ..
                                 } = self;
-                                let staged: StagedGuestModule = StagedGuestModule::compile(
+                                StagedGuestModule::compile(
                                     lkg_bytes.clone(),
                                     lkg_ver.clone(),
                                     Some(&lkg_hash),
                                     (!lkg_sig.is_empty()).then_some(lkg_sig.as_str()),
-                                    None,
+                                    verify_key.as_deref(),
                                     quarantined_hashes,
                                     config,
-                                )?;
-                                let mut runtime: GuestAppRuntime = GuestAppRuntime::instantiate(
-                                    &staged,
-                                    config.clone(),
-                                    bridge_factory(),
-                                )?;
-                                runtime.init(init)?;
-                                *active = Some(runtime);
-                                *healthy_frames = GUEST_HEALTH_CONFIRM_FRAMES;
-                                *health_confirmed = true;
-                                *last_init = Some(init.clone());
+                                )
+                                .and_then(
+                                    |staged: StagedGuestModule| {
+                                        let mut runtime: GuestAppRuntime =
+                                            GuestAppRuntime::instantiate(
+                                                &staged,
+                                                config.clone(),
+                                                bridge_factory(),
+                                            )?;
+                                        runtime.init(init)?;
+                                        Ok(runtime)
+                                    },
+                                )
+                            };
+                            match lkg_boot {
+                                Ok(runtime) => {
+                                    {
+                                        let Self {
+                                            active,
+                                            healthy_frames,
+                                            health_confirmed,
+                                            last_init,
+                                            last_viewport,
+                                            last_scale_factor,
+                                            last_safe_area,
+                                            last_dark_mode,
+                                            swap_generation,
+                                            ..
+                                        } = self;
+                                        *active = Some(runtime);
+                                        *healthy_frames = GUEST_HEALTH_CONFIRM_FRAMES;
+                                        *health_confirmed = true;
+                                        *last_init = Some(init.clone());
+                                        if init.get_viewport_width() > 0.0
+                                            && init.get_viewport_height() > 0.0
+                                        {
+                                            *last_viewport = Size::new(
+                                                init.get_viewport_width(),
+                                                init.get_viewport_height(),
+                                            );
+                                        }
+                                        if init.get_scale_factor() > 0.0 {
+                                            *last_scale_factor = init.get_scale_factor();
+                                        }
+                                        *last_safe_area = init.get_safe_area();
+                                        *last_dark_mode = init.get_dark_mode();
+                                        *swap_generation = swap_generation.saturating_add(1);
+                                    }
+                                    self.sync_active_state();
+                                    return Ok(GuestBootDecision::LoadLkg {
+                                        version: lkg_ver,
+                                        sha256: lkg_hash,
+                                        signature: lkg_sig,
+                                        wasm_bytes: lkg_bytes,
+                                        quarantined_sha256: Some(sha256),
+                                    });
+                                }
+                                Err(lkg_err) => {
+                                    {
+                                        let Self {
+                                            quarantined_hashes,
+                                            last_error,
+                                            ..
+                                        } = self;
+                                        *last_error = Some(lkg_err.to_string());
+                                        quarantined_hashes.insert(lkg_hash.clone());
+                                    }
+                                    let _: Result<GuestPersistenceMetadata, GuestRuntimeError> =
+                                        store.quarantine_and_rollback(&lkg_hash);
+                                }
                             }
-                            self.sync_active_state();
-                            return Ok(GuestBootDecision::LoadLkg {
-                                version: lkg_ver,
-                                sha256: lkg_hash,
-                                signature: lkg_sig,
-                                wasm_bytes: lkg_bytes,
-                                quarantined_sha256: Some(sha256),
-                            });
                         }
+                        self.sync_active_state();
                         Ok(GuestBootDecision::UseBuiltin)
                     }
                 }
@@ -4812,44 +5494,91 @@ impl GuestHotSwapManager {
                 wasm_bytes,
                 quarantined_sha256,
             } => {
-                {
+                let lkg_boot: Result<GuestAppRuntime, GuestRuntimeError> = {
                     let Self {
                         config,
-                        active,
                         quarantined_hashes,
-                        healthy_frames,
-                        health_confirmed,
-                        last_init,
                         ..
                     } = self;
                     if let Some(bad_hash) = &quarantined_sha256 {
                         quarantined_hashes.insert(bad_hash.clone());
                     }
-                    let staged: StagedGuestModule = StagedGuestModule::compile(
+                    StagedGuestModule::compile(
                         wasm_bytes.clone(),
                         version.clone(),
                         Some(&sha256),
                         (!signature.is_empty()).then_some(signature.as_str()),
-                        None,
+                        verify_key.as_deref(),
                         quarantined_hashes,
                         config,
-                    )?;
-                    let mut runtime: GuestAppRuntime =
-                        GuestAppRuntime::instantiate(&staged, config.clone(), bridge_factory())?;
-                    runtime.init(init)?;
-                    *active = Some(runtime);
-                    *healthy_frames = GUEST_HEALTH_CONFIRM_FRAMES;
-                    *health_confirmed = true;
-                    *last_init = Some(init.clone());
+                    )
+                    .and_then(|staged: StagedGuestModule| {
+                        let mut runtime: GuestAppRuntime = GuestAppRuntime::instantiate(
+                            &staged,
+                            config.clone(),
+                            bridge_factory(),
+                        )?;
+                        runtime.init(init)?;
+                        Ok(runtime)
+                    })
+                };
+                match lkg_boot {
+                    Ok(runtime) => {
+                        {
+                            let Self {
+                                active,
+                                healthy_frames,
+                                health_confirmed,
+                                last_init,
+                                last_viewport,
+                                last_scale_factor,
+                                last_safe_area,
+                                last_dark_mode,
+                                swap_generation,
+                                ..
+                            } = self;
+                            *active = Some(runtime);
+                            *healthy_frames = GUEST_HEALTH_CONFIRM_FRAMES;
+                            *health_confirmed = true;
+                            *last_init = Some(init.clone());
+                            if init.get_viewport_width() > 0.0 && init.get_viewport_height() > 0.0 {
+                                *last_viewport = Size::new(
+                                    init.get_viewport_width(),
+                                    init.get_viewport_height(),
+                                );
+                            }
+                            if init.get_scale_factor() > 0.0 {
+                                *last_scale_factor = init.get_scale_factor();
+                            }
+                            *last_safe_area = init.get_safe_area();
+                            *last_dark_mode = init.get_dark_mode();
+                            *swap_generation = swap_generation.saturating_add(1);
+                        }
+                        self.sync_active_state();
+                        Ok(GuestBootDecision::LoadLkg {
+                            version,
+                            sha256,
+                            signature,
+                            wasm_bytes,
+                            quarantined_sha256,
+                        })
+                    }
+                    Err(lkg_err) => {
+                        {
+                            let Self {
+                                quarantined_hashes,
+                                last_error,
+                                ..
+                            } = self;
+                            *last_error = Some(lkg_err.to_string());
+                            quarantined_hashes.insert(sha256.clone());
+                        }
+                        let _: Result<GuestPersistenceMetadata, GuestRuntimeError> =
+                            store.quarantine_and_rollback(&sha256);
+                        self.sync_active_state();
+                        Ok(GuestBootDecision::UseBuiltin)
+                    }
                 }
-                self.sync_active_state();
-                Ok(GuestBootDecision::LoadLkg {
-                    version,
-                    sha256,
-                    signature,
-                    wasm_bytes,
-                    quarantined_sha256,
-                })
             }
         }
     }

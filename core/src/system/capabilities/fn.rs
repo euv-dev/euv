@@ -54,31 +54,34 @@ pub(crate) fn write_system_clipboard(text: &str) -> bool {
         let mut cache_guard: RwLockWriteGuard<'_, Option<String>> = cache_guard;
         *cache_guard = Some(text.to_string());
     }
-    let bridge_ok: bool =
-        dispatch_native_action(NATIVE_ACTION_CLIPBOARD, CLIPBOARD_ACTION_WRITE, text);
-    let mut accepted: bool = false;
-    #[cfg(target_os = "macos")]
-    {
-        accepted |= macos_write_pasteboard_pooled(text);
-    }
-    #[cfg(target_os = "windows")]
-    {
-        accepted |= windows_write_clipboard(text);
-    }
-    #[cfg(target_os = "linux")]
-    {
-        accepted |= linux_write_clipboard(text);
-    }
-    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-    {
-        accepted |= web_write_clipboard(text);
-    }
     #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
     {
-        accepted |= GuestSdkHost::host_clipboard_write(text);
+        GuestSdkHost::host_clipboard_write(text)
     }
-    accepted |= bridge_ok;
-    accepted
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    {
+        let bridge_ok: bool =
+            dispatch_native_action(NATIVE_ACTION_CLIPBOARD, CLIPBOARD_ACTION_WRITE, text);
+        let mut accepted: bool = false;
+        #[cfg(target_os = "macos")]
+        {
+            accepted |= macos_write_pasteboard_pooled(text);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            accepted |= windows_write_clipboard(text);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            accepted |= linux_write_clipboard(text);
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            accepted |= web_write_clipboard(text);
+        }
+        accepted |= bridge_ok;
+        accepted
+    }
 }
 
 /// Registers an optional host callback providing live OS clipboard reads on embedded or mobile runtimes.

@@ -1207,17 +1207,31 @@ impl ShowcaseState {
             Rc::new(wasm_registry.clone()),
             WasmSandboxConfig::default(),
         );
-        let guest_hot_swap: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
-            GuestHotSwapManager::new(GuestRuntimeConfig::default()),
-        ));
+        let guest_mgr: GuestHotSwapManager = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let mut mgr: GuestHotSwapManager =
+                    GuestHotSwapManager::new(GuestRuntimeConfig::default());
+                if let Ok(key_raw) = env::var(ENV_SHOWCASE_UPDATE_SIGNING_KEY) {
+                    let trimmed: &str = key_raw.trim();
+                    if !trimmed.is_empty() {
+                        mgr = mgr.with_signature_key(trimmed.as_bytes().to_vec());
+                    }
+                }
+                mgr
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                GuestHotSwapManager::new(GuestRuntimeConfig::default())
+            }
+        };
+        let guest_hot_swap: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(guest_mgr));
         let mut release_ctrl: ReleaseUpdateController = ReleaseUpdateController::new(
             SHOWCASE_RELEASE_REPO.to_string(),
             SHOWCASE_RELEASE_VERSION.to_string(),
         );
         release_ctrl.set_notification_target(SHOWCASE_UPDATE_NOTIF_TARGET.to_string());
         release_ctrl.bind_guest_hot_swap(Rc::clone(&guest_hot_swap));
-        let _: Option<ReleaseUpdateSnapshot> =
-            release_ctrl.restore_persisted_wasm(Some(&wasm_manager), RELEASE_HOT_UPDATE_SLOT);
         let _: Option<ReleaseUpdateSnapshot> = release_ctrl.restore_persisted_app_wasm();
         let release_update_snapshot: Signal<ReleaseUpdateSnapshot> =
             Signal::new(release_ctrl.snapshot());
@@ -4768,6 +4782,23 @@ impl ShowcaseState {
             GuestUpdaterCommand::DisconnectProxy => self.disconnect_hot_update_proxy(),
             GuestUpdaterCommand::PullProxy => self.pull_hot_update_proxy(),
         }
+    }
+
+    /// Returns the active Full-App guest WASM SHA-256 hex digest, or an empty string when built-in native UI is active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Active guest SHA-256 digest when swapped, or empty string.
+    #[must_use]
+    pub fn active_guest_sha256(&self) -> String {
+        if let Ok(mgr) = self.get_guest_hot_swap().try_borrow() {
+            return mgr.active_sha256().to_string();
+        }
+        String::new()
     }
 
     /// Builds a synchronized `GuestUpdaterSyncState` snapshot combining host GitHub Releases, version history, and Proxy live status.

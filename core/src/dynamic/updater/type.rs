@@ -12,3 +12,13 @@ pub type ReleaseHttpHandler = Arc<
 /// Shared browser-side event queue populated by `fetch()` `Promise` callbacks.
 #[cfg(target_arch = "wasm32")]
 pub(crate) type WebUpdateEventQueue = Rc<RefCell<Vec<ReleaseUpdateEvent>>>;
+
+/// Active warm LKG rollback metadata `(version, sha256, source, version_history)`.
+pub(crate) type WarmLkgRollbackInfo = (String, String, String, Vec<GuestVersionHistoryEntry>);
+
+/// Full-app `.wasm` rollback probe outcome `(warm_lkg_info, fallback_disk_entry, had_active_guest)`.
+pub(crate) type GuestRollbackProbe = (
+    Option<WarmLkgRollbackInfo>,
+    Option<GuestVersionHistoryEntry>,
+    bool,
+);

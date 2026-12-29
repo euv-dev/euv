@@ -230,7 +230,6 @@ pub(crate) const UPDATER_ERR_CANCELLED: &str = "download cancelled";
 pub(crate) const UPDATER_ERR_NO_ASSET: &str = "no matching release asset available for this target";
 
 /// Error message returned when a downloaded file fails SHA-256 verification.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const UPDATER_ERR_SHA256_MISMATCH: &str = "SHA-256 checksum mismatch";
 
 /// Error message returned when a native mobile host lacks a registered HTTPS transport.
@@ -371,6 +370,14 @@ pub(crate) const UPDATER_JS_METHOD_GET: &str = "get";
 /// Lowercase HTTP `Content-Length` header name queried on Web `Response.headers`.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const UPDATER_JS_HDR_CONTENT_LENGTH: &str = "content-length";
+
+/// Lowercase HTTP `Content-Encoding` header name queried on Web `Response.headers`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const UPDATER_JS_HDR_CONTENT_ENCODING: &str = "content-encoding";
+
+/// Uncompressed `Content-Encoding` header value whose `Content-Length` matches decoded body bytes.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const UPDATER_HDR_IDENTITY: &str = "identity";
 
 /// `Response.body` property name inspected for `ReadableStream` chunked progress on Web.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]

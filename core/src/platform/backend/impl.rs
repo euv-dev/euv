@@ -456,7 +456,7 @@ impl PlatformStorageHandle {
     /// # Returns
     ///
     /// - `Self` - Host-mirrored guest storage handle.
-    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
     #[must_use]
     pub(crate) fn guest_host() -> Self {
         Self {
@@ -503,10 +503,23 @@ impl PlatformStorageHandle {
                         },
                     )
                 }),
-            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
-            PlatformStorageBackend::GuestHost(cache) => safe_rwlock_read(cache).and_then(
-                |guard: RwLockReadGuard<'_, HashMap<String, String>>| guard.get(key).cloned(),
-            ),
+            #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+            PlatformStorageBackend::GuestHost(cache) => {
+                if let Some(found) =
+                    GuestSdkHost::guest_storage_get_with(key, GuestSdkHost::host_storage_op)
+                {
+                    if let Some(guard) = safe_rwlock_write(cache) {
+                        let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
+                        let _: Option<String> = guard.insert(key.to_string(), found.clone());
+                    }
+                    return Some(found);
+                }
+                if let Some(guard) = safe_rwlock_write(cache) {
+                    let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
+                    let _: Option<String> = guard.remove(key);
+                }
+                None
+            }
         }
     }
 
@@ -553,14 +566,14 @@ impl PlatformStorageHandle {
                 let _: bool = ios_user_defaults_set(key, value);
                 Ok(())
             }
-            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
             PlatformStorageBackend::GuestHost(cache) => {
                 if let Some(guard) = safe_rwlock_write(cache) {
                     let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
                     let _: Option<String> = guard.insert(key.to_string(), value.to_string());
                 }
-                let payload: Vec<u8> = encode_guest_storage_op(KV_GUEST_STORAGE_OP_SET, key, value);
-                let _: u64 = GuestSdkHost::host_storage_op(&payload);
+                let _: u64 =
+                    GuestSdkHost::guest_storage_set_with(key, value, GuestSdkHost::host_storage_op);
                 Ok(())
             }
         }
@@ -608,14 +621,14 @@ impl PlatformStorageHandle {
                 let _: bool = ios_user_defaults_remove(key);
                 Ok(())
             }
-            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
             PlatformStorageBackend::GuestHost(cache) => {
                 if let Some(guard) = safe_rwlock_write(cache) {
                     let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
                     let _: Option<String> = guard.remove(key);
                 }
-                let payload: Vec<u8> = encode_guest_storage_op(KV_GUEST_STORAGE_OP_REMOVE, key, "");
-                let _: u64 = GuestSdkHost::host_storage_op(&payload);
+                let _: Option<String> =
+                    GuestSdkHost::guest_storage_remove_with(key, GuestSdkHost::host_storage_op);
                 Ok(())
             }
         }
@@ -661,14 +674,14 @@ impl PlatformStorageHandle {
                 }
                 Ok(())
             }
-            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
             PlatformStorageBackend::GuestHost(cache) => {
                 if let Some(guard) = safe_rwlock_write(cache) {
                     let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
                     guard.clear();
                 }
-                let payload: Vec<u8> = encode_guest_storage_op(KV_GUEST_STORAGE_OP_CLEAR, "", "");
-                let _: u64 = GuestSdkHost::host_storage_op(&payload);
+                let _: u64 =
+                    GuestSdkHost::guest_storage_clear_with("", GuestSdkHost::host_storage_op);
                 Ok(())
             }
         }

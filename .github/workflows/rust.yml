@@ -148,6 +148,7 @@ jobs:
               "scripts/test/test-workspace-tests.py",
               "scripts/test/test-coverage-runner.py",
               "scripts/test/test-ui-verify.py",
+              "scripts/test/test-hot-update-e2e.py",
           ]
           def run(script):
               res = subprocess.run([sys.executable, "-B", script], check=False)
@@ -334,7 +335,7 @@ jobs:
   smoke:
     needs: [check, clippy]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: checkout
         uses: actions/checkout@v4
@@ -342,19 +343,29 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
+          targets: wasm32-unknown-unknown
       - name: reuse cargo dependencies
         uses: ./.github/actions/cache-cargo
         with:
           lane: ci-smoke
 
-      - name: run headless smoke and verify cli plans
+      - name: run headless smoke, hot-update e2e, and verify cli plans
         run: |
           set -euo pipefail
+          mkdir -p dist
           cargo build --profile cli-fast -p euv-cli
           cargo run --profile cli-fast -p euv-showcase -- --headless --software
           cargo run --profile cli-fast -p euv-docs -- --headless
           ./target/cli-fast/euv doctor
           ./target/cli-fast/euv build --target all --plan
+          python3 -B scripts/test/hot_update_e2e.py --json-out dist/hot-update-e2e.json
+      - name: upload hot-update e2e report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-hot-update-e2e
+          path: dist/hot-update-e2e.json
+          if-no-files-found: warn
 
   stress:
     needs: [check, clippy]

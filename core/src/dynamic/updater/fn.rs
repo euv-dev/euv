@@ -708,8 +708,8 @@ pub(crate) fn select_release_assets_for_version(
         }
     }
     let wasm: Option<ReleaseAsset> =
-        find_asset_by_suffix(assets, RELEASE_GUEST_WASM_SUFFIX, expected_ver)
-            .or_else(|| find_asset_by_suffix(assets, RELEASE_GUEST_WASM_GZ_SUFFIX, expected_ver))
+        find_asset_by_suffix(assets, RELEASE_GUEST_WASM_GZ_SUFFIX, expected_ver)
+            .or_else(|| find_asset_by_suffix(assets, RELEASE_GUEST_WASM_SUFFIX, expected_ver))
             .or_else(|| find_asset_by_suffix(assets, RELEASE_DYNAMIC_WASM_SUFFIX, expected_ver))
             .or_else(|| find_asset_by_suffix(assets, RELEASE_WASM_EXT, expected_ver))
             .or_else(|| find_asset_by_suffix(assets, RELEASE_WEB_WASM_TAR_SUFFIX, expected_ver));
@@ -1230,6 +1230,74 @@ pub(crate) fn fetch_url_native(
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+unsafe extern "C" {
+    /// Returns the OS process identifier of the current process.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Active POSIX process identifier.
+    fn getpid() -> i32;
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    /// Returns the OS process identifier of the current Windows process.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Active Windows process identifier.
+    fn GetCurrentProcessId() -> u32;
+}
+
+/// Returns the current operating system process identifier for collision-free temporary file naming.
+///
+/// # Returns
+///
+/// - `u32` - Process identifier (`0` if unavailable).
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+#[must_use]
+fn current_process_id() -> u32 {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        unsafe { getpid().max(0) as u32 }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        unsafe { GetCurrentProcessId() }
+    }
+}
+
+/// Returns a per-destination lock serializing concurrent downloads targeting the same `.part` and `.headers` files.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination artifact path.
+///
+/// # Returns
+///
+/// - `Arc<RwLock<()>>` - Shared lock dedicated to `dest_path`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn download_dest_lock(dest_path: &Path) -> Arc<RwLock<()>> {
+    let table: &RwLock<HashMap<PathBuf, Arc<RwLock<()>>>> =
+        DOWNLOAD_DEST_LOCKS.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Some(guard) = safe_rwlock_read(table)
+        && let Some(existing) = guard.get(dest_path)
+    {
+        return Arc::clone(existing);
+    }
+    if let Some(mut guard) = safe_rwlock_write(table) {
+        return Arc::clone(
+            guard
+                .entry(dest_path.to_path_buf())
+                .or_insert_with(|| Arc::new(RwLock::new(()))),
+        );
+    }
+    Arc::new(RwLock::new(()))
+}
+
 /// Executes a streaming `curl` transfer on desktop hosts with polling progress and immediate kill on cancel.
 ///
 /// # Arguments
@@ -1252,10 +1320,14 @@ fn curl_download_native(
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
     let stamp: u64 = context_monotonic_wall_ms();
+    let seq: u64 = CURL_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid: u32 = current_process_id();
     let (target_file, cleanup_target): (PathBuf, bool) = match dest_path {
         Some(path) => (path.to_path_buf(), false),
         None => (
-            env::temp_dir().join(format!("{RELEASE_UPDATES_DIR_NAME}-{stamp}.tmp")),
+            env::temp_dir().join(format!(
+                "{RELEASE_UPDATES_DIR_NAME}-{pid}-{stamp}-{seq}.tmp"
+            )),
             true,
         ),
     };
@@ -1334,7 +1406,7 @@ fn curl_download_native(
                 }
                 break;
             }
-            Ok(None) => sleep(Duration::from_millis(80)),
+            Ok(None) => sleep(Duration::from_millis(25)),
             Err(err) => {
                 let _: io::Result<()> = child.kill();
                 let _: io::Result<()> = fs::remove_file(&hdr_path);
@@ -1381,6 +1453,16 @@ fn web_response_content_length(resp: &Response) -> u64 {
     let Ok(get_fn) = get_val.dyn_into::<Function>() else {
         return 0;
     };
+    if let Ok(enc_val) = get_fn.call1(
+        &headers_val,
+        &JsValue::from_str(UPDATER_JS_HDR_CONTENT_ENCODING),
+    ) && let Some(enc_str) = enc_val.as_string()
+    {
+        let trimmed: &str = enc_str.trim();
+        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(UPDATER_HDR_IDENTITY) {
+            return 0;
+        }
+    }
     let Ok(len_val) = get_fn.call1(
         &headers_val,
         &JsValue::from_str(UPDATER_JS_HDR_CONTENT_LENGTH),

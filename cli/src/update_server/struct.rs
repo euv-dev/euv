@@ -86,6 +86,8 @@ pub struct UpdateStore {
 pub(crate) struct UpdateWriterLockGuard {
     /// Lockfile path removed automatically on drop.
     pub(crate) lock_path: PathBuf,
+    /// Unique owner token verified before unlinking on drop.
+    pub(crate) owner_token: String,
 }
 
 /// Summary report emitted by `euv update stage`.

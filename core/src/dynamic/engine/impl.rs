@@ -619,6 +619,16 @@ impl ReleaseTransport for HttpReleaseTransport {
                     "{ERR_HTTP_NON_OK}: HTTP {status}"
                 )));
             }
+            if range_start == 0
+                && body.starts_with(OTA_GZIP_MAGIC)
+                && !constant_time_eq(sha256_hex(&body).as_bytes(), sha256.as_bytes())
+                && let Ok(inflated) = inflate_gzip(&body)
+                && (sha256.is_empty()
+                    || constant_time_eq(sha256_hex(&inflated).as_bytes(), sha256.as_bytes())
+                    || inflated.starts_with(WASM_BINARY_MAGIC))
+            {
+                return Ok(inflated);
+            }
             Ok(body)
         }
         #[cfg(target_arch = "wasm32")]
@@ -752,20 +762,43 @@ impl DynamicUpdateHub {
                 .filter(|h: &String| !h.is_empty())
                 .unwrap_or_else(|| sha256_hex(guest_bytes.as_slice()));
             let server_url: String = self.hot_update_status().get_server_url().clone();
-            let mut mgr: RefMut<'_, GuestHotSwapManager> =
-                mgr_rc.try_borrow_mut().map_err(|_| {
-                    DynamicReleaseError::StorageError("guest hot-swap manager busy".to_string())
+            let mut mgr: RefMut<'_, GuestHotSwapManager> = mgr_rc
+                .try_borrow_mut()
+                .map_err(|_| DynamicReleaseError::StorageError(ERR_GUEST_MGR_BUSY.to_string()))?;
+            let sig_opt: Option<String> = mgr
+                .verify_manifest_and_sign_blob(manifest, guest_bytes.as_slice())
+                .map_err(|err: GuestRuntimeError| {
+                    if matches!(err, GuestRuntimeError::InvalidSignature) {
+                        DynamicReleaseError::InvalidSignature(err.to_string())
+                    } else {
+                        DynamicReleaseError::StorageError(err.to_string())
+                    }
                 })?;
-            mgr.stage_wasm_bytes_async_with_source(
+            match mgr.stage_wasm_bytes_async_with_source(
                 guest_bytes.as_ref().clone(),
                 art_ver,
                 Some(sha256),
-                None,
+                sig_opt,
                 GUEST_SOURCE_PROXY.to_string(),
                 server_url,
-            )
-            .map_err(|err: GuestRuntimeError| DynamicReleaseError::StorageError(err.to_string()))?;
-            return Ok(1);
+            ) {
+                Ok(()) => return Ok(1),
+                Err(GuestRuntimeError::AlreadyStaging) => {
+                    drop(mgr);
+                    let Self {
+                        inner,
+                        hot_update_attention,
+                        ..
+                    } = self;
+                    if let Ok(mut guard) = inner.try_borrow_mut() {
+                        guard.deferred_hot_candidate = Some(candidate.clone());
+                    }
+                    hot_update_attention.store(true, Ordering::Release);
+                    notify_frame_needed();
+                    return Ok(0);
+                }
+                Err(err) => return Err(DynamicReleaseError::StorageError(err.to_string())),
+            }
         }
         let mut pages: Vec<DynamicPageUpdate> = Vec::new();
         let mut components: Vec<DynamicComponentUpdate> = Vec::new();
@@ -1271,7 +1304,22 @@ impl DynamicUpdateHub {
                 None => guard.deferred_hot_candidate.take(),
             };
             if let Some(cand) = next_cand {
-                if !boundary.is_safe_to_swap() {
+                let has_guest_app: bool = cand
+                    .get_warmed_artifacts()
+                    .values()
+                    .any(|warmed: &WarmedArtifact| matches!(warmed, WarmedArtifact::GuestApp(_)));
+                let guest_busy: bool = has_guest_app
+                    && guard.guest_hot_swap.as_ref().is_some_and(
+                        |mgr_rc: &Rc<RefCell<GuestHotSwapManager>>| {
+                            mgr_rc
+                                .try_borrow()
+                                .map(|mgr: Ref<'_, GuestHotSwapManager>| {
+                                    mgr.is_staging() || mgr.has_staged_ready()
+                                })
+                                .unwrap_or(true)
+                        },
+                    );
+                if !boundary.is_safe_to_swap() || guest_busy {
                     guard.deferred_hot_candidate = Some(cand);
                     let mut st: HotUpdateLiveStatus = guard.hot_update_status.clone();
                     drop(guard);
@@ -1314,6 +1362,21 @@ impl DynamicUpdateHub {
             return Ok(None);
         };
         match self.apply_prepared_release_with_sandbox(&candidate, &sandbox) {
+            Ok(0) => {
+                let is_deferred: bool = inner
+                    .try_borrow()
+                    .map(|guard: Ref<'_, DynamicHubState>| guard.deferred_hot_candidate.is_some())
+                    .unwrap_or(false);
+                if is_deferred {
+                    let mut next_status: HotUpdateLiveStatus = self.hot_update_status();
+                    let _: &mut HotUpdateLiveStatus = next_status
+                        .set_sse_live(worker_live)
+                        .set_pending_safe_boundary(true);
+                    self.update_hot_update_status(next_status);
+                    return Ok(None);
+                }
+                Ok(Some(candidate))
+            }
             Ok(_) => {
                 #[cfg(not(target_arch = "wasm32"))]
                 let persist_err: String = if let Some(dir) = cache_dir.as_deref() {
@@ -1608,7 +1671,7 @@ impl UpdateWorkerHandle {
             .and_then(|guard: RwLockReadGuard<'_, Option<DynamicReleaseError>>| guard.clone())
     }
 
-    /// Signals the dedicated background `UpdateWorker` thread to stop and joins it cleanly.
+    /// Signals the dedicated background `UpdateWorker` thread to stop, aborts any active SSE child, and waits boundedly for clean exit.
     pub fn stop(&mut self) {
         let Self {
             shared,
@@ -1616,9 +1679,27 @@ impl UpdateWorkerHandle {
             worker_thread,
         } = self;
         shared.running.store(false, Ordering::Release);
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        if let Ok(mut guard) = shared.active_sse_child.try_lock()
+            && let Some(child) = guard.as_mut()
+        {
+            let _: io::Result<()> = child.kill();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(handle) = worker_thread.take() {
-            let _: Result<(), Box<dyn Any + Send>> = handle.join();
+            let deadline: Instant = Instant::now() + Duration::from_millis(OTA_STOP_JOIN_MAX_MS);
+            while !handle.is_finished() && Instant::now() < deadline {
+                #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+                if let Ok(mut guard) = shared.active_sse_child.try_lock()
+                    && let Some(child) = guard.as_mut()
+                {
+                    let _: io::Result<()> = child.kill();
+                }
+                sleep(Duration::from_millis(5));
+            }
+            if handle.is_finished() {
+                let _: Result<(), Box<dyn Any + Send>> = handle.join();
+            }
         }
     }
 }

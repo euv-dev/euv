@@ -109,6 +109,6 @@ pub(crate) enum PlatformStorageBackend {
     #[cfg(target_os = "ios")]
     AppleUserDefaults(#[debug(skip)] Arc<RwLock<HashMap<String, String>>>),
     /// Guest WASM local mirror synchronized to host persistent storage via `GuestSdkHost::host_storage_op`.
-    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
     GuestHost(#[debug(skip)] Arc<RwLock<HashMap<String, String>>>),
 }

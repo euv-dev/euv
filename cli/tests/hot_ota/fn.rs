@@ -1290,3 +1290,523 @@ fn hot_ota_hyperlane_shutdown_closes_live_sse_streams_before_runtime_teardown() 
         let _: io::Result<()> = fs::remove_dir_all(&base);
     }
 }
+
+fn raw_http_exchange_bytes(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    extra_headers: &[(&str, &str)],
+) -> Vec<u8> {
+    let mut stream: TcpStream = TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let mut req: String = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\n");
+    for (name, val) in extra_headers.iter() {
+        req.push_str(&format!("{name}: {val}\r\n"));
+    }
+    req.push_str("Connection: close\r\n\r\n");
+    stream.write_all(req.as_bytes()).unwrap();
+    stream.flush().unwrap();
+    let mut bytes: Vec<u8> = Vec::new();
+    let _: usize = stream.read_to_end(&mut bytes).unwrap();
+    bytes
+}
+
+fn split_http_head_body_bytes(response: &[u8]) -> (String, &[u8]) {
+    let marker: &[u8; 4] = b"\r\n\r\n";
+    let pos: Option<usize> = response
+        .windows(marker.len())
+        .position(|win: &[u8]| win == marker);
+    match pos {
+        Some(idx) => (
+            String::from_utf8_lossy(&response[..idx]).into_owned(),
+            &response[idx + 4..],
+        ),
+        None => (String::from_utf8_lossy(response).into_owned(), &[]),
+    }
+}
+
+#[cfg(feature = "update-server")]
+#[test]
+fn hot_ota_wildcard_bind_healthz_identity_and_preexisting_sse_urls() {
+    let base_a: PathBuf = env::temp_dir().join(format!("euv_hot_ota_wild_a_{}", process::id()));
+    let base_b: PathBuf = env::temp_dir().join(format!("euv_hot_ota_wild_b_{}", process::id()));
+    let _: io::Result<()> = fs::remove_dir_all(&base_a);
+    let _: io::Result<()> = fs::remove_dir_all(&base_b);
+    fs::create_dir_all(&base_a).unwrap();
+    fs::create_dir_all(&base_b).unwrap();
+    let key: &[u8] = b"wildcard-bind-sse-identity-key32";
+    let spec_a: Vec<u8> = to_string(&DynamicNodeSpec::text("Store A V1".to_string()))
+        .unwrap()
+        .into_bytes();
+    let spec_b: Vec<u8> = to_string(&DynamicNodeSpec::text("Store B V1".to_string()))
+        .unwrap()
+        .into_bytes();
+    let store_a: UpdateStore = UpdateStore::new(base_a.clone());
+    let store_b: UpdateStore = UpdateStore::new(base_b.clone());
+    let _: PublishReport = store_a
+        .publish_artifact_scoped(
+            "proj-a",
+            "prod",
+            (Some("/a"), Some("slot_a"), None),
+            &spec_a,
+            key,
+        )
+        .unwrap();
+    let _: PublishReport = store_b
+        .publish_artifact_scoped(
+            "proj-b",
+            "prod",
+            (Some("/b"), Some("slot_b"), None),
+            &spec_b,
+            key,
+        )
+        .unwrap();
+    let mut cfg_a: UpdateServerConfig = UpdateServerConfig::default();
+    let _: &mut UpdateServerConfig = cfg_a
+        .set_store_root(base_a.clone())
+        .set_host("0.0.0.0".to_string())
+        .set_port(0)
+        .set_heartbeat_ms(0)
+        .set_watch_poll_ms(25);
+    let mut cfg_b: UpdateServerConfig = UpdateServerConfig::default();
+    let _: &mut UpdateServerConfig = cfg_b
+        .set_store_root(base_b.clone())
+        .set_host("0.0.0.0".to_string())
+        .set_port(0)
+        .set_heartbeat_ms(0)
+        .set_watch_poll_ms(25);
+    let mut handle_a: UpdateServerHandle = start_update_server(cfg_a).unwrap();
+    let mut handle_b: UpdateServerHandle = start_update_server(cfg_b).unwrap();
+    let addr_a: SocketAddr = SocketAddr::new(
+        "127.0.0.1".parse::<IpAddr>().unwrap(),
+        handle_a.address().port(),
+    );
+    let addr_b: SocketAddr = SocketAddr::new(
+        "127.0.0.1".parse::<IpAddr>().unwrap(),
+        handle_b.address().port(),
+    );
+    let health_a_raw: String = raw_http_exchange(addr_a, "GET", "/healthz", &[]);
+    let health_b_raw: String = raw_http_exchange(addr_b, "GET", "/healthz", &[]);
+    assert!(health_a_raw.contains("200 OK"));
+    assert!(health_b_raw.contains("200 OK"));
+    let health_a: UpdateHealthResponse = from_str(split_http_body(&health_a_raw)).unwrap();
+    let health_b: UpdateHealthResponse = from_str(split_http_body(&health_b_raw)).unwrap();
+    assert!(
+        health_a
+            .get_channels()
+            .iter()
+            .any(|entry: &ChannelStatusEntry| entry.get_project() == "proj-a"),
+        "0.0.0.0 server A must serve store A, got {:?}",
+        health_a.get_channels()
+    );
+    assert!(
+        health_b
+            .get_channels()
+            .iter()
+            .any(|entry: &ChannelStatusEntry| entry.get_project() == "proj-b"),
+        "0.0.0.0 server B must serve store B, got {:?}",
+        health_b.get_channels()
+    );
+    assert!(!health_a.get_server_url().is_empty());
+    assert!(!health_a.get_advertised_urls().is_empty());
+    assert!(!health_b.get_server_url().is_empty());
+    assert_ne!(health_a.get_server_url(), health_b.get_server_url());
+    let mut replay_stream: TcpStream = TcpStream::connect(addr_a).unwrap();
+    replay_stream
+        .set_read_timeout(Some(Duration::from_millis(800)))
+        .unwrap();
+    let replay_req: &str = "GET /v1/projects/proj-a/channels/prod/events HTTP/1.1\r\nHost: localhost\r\nLast-Event-ID: 0\r\n\r\n";
+    replay_stream.write_all(replay_req.as_bytes()).unwrap();
+    replay_stream.flush().unwrap();
+    let mut replay_reader: BufReader<TcpStream> = BufReader::new(replay_stream);
+    let mut replayed_data: String = String::new();
+    for _ in 0..32 {
+        let mut line: String = String::new();
+        match replay_reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {
+                if let Some(json_part) = line.strip_prefix("data:") {
+                    replayed_data = json_part.trim().to_string();
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    drop(replay_reader);
+    assert!(
+        !replayed_data.is_empty(),
+        "expected replayed pre-existing event from Last-Event-ID: 0"
+    );
+    let replayed_event: ReleaseActivatedEvent = from_str(&replayed_data).unwrap();
+    assert!(
+        !replayed_event.get_server_url().is_empty(),
+        "replayed pre-existing SSE event must carry non-empty server_url"
+    );
+    assert!(
+        !replayed_event.get_advertised_urls().is_empty(),
+        "replayed pre-existing SSE event must carry non-empty advertised_urls"
+    );
+    let mut caught_up_stream: TcpStream = TcpStream::connect(addr_a).unwrap();
+    caught_up_stream
+        .set_read_timeout(Some(Duration::from_millis(900)))
+        .unwrap();
+    let caught_up_req: &str = "GET /v1/projects/proj-a/channels/prod/events HTTP/1.1\r\nHost: localhost\r\nLast-Event-ID: 1\r\n\r\n";
+    caught_up_stream
+        .write_all(caught_up_req.as_bytes())
+        .unwrap();
+    caught_up_stream.flush().unwrap();
+    let mut caught_up_reader: BufReader<TcpStream> = BufReader::new(caught_up_stream);
+    loop {
+        let mut line: String = String::new();
+        let n: usize = caught_up_reader.read_line(&mut line).unwrap();
+        if n == 0 || line == "\r\n" || line == "\n" {
+            break;
+        }
+    }
+    let dup_ev: SseEvent = SseEvent::new("{\"to_release\":1}".to_string())
+        .with_id("1".to_string())
+        .with_event(SSE_EVENT_RELEASE_ACTIVATED);
+    let _: Result<u64, SseError> = handle_a
+        .state()
+        .sse_hub()
+        .publish(sse_topic_for_channel("proj-a", "prod"), dup_ev);
+    let spec_a2: Vec<u8> = to_string(&DynamicNodeSpec::text("Store A V2".to_string()))
+        .unwrap()
+        .into_bytes();
+    let _: PublishReport = handle_a
+        .store()
+        .publish_artifact_scoped(
+            "proj-a",
+            "prod",
+            (Some("/a"), Some("slot_a"), None),
+            &spec_a2,
+            key,
+        )
+        .unwrap();
+    handle_a.state().sync_store_events_to_sse();
+    let mut seen_ids: Vec<String> = Vec::new();
+    let mut seen_v2_data: String = String::new();
+    for _ in 0..40 {
+        let mut line: String = String::new();
+        match caught_up_reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {
+                if let Some(id_val) = line.strip_prefix("id:") {
+                    seen_ids.push(id_val.trim().to_string());
+                } else if let Some(json_part) = line.strip_prefix("data:") {
+                    seen_v2_data = json_part.trim().to_string();
+                    if seen_ids.iter().any(|id: &String| id == "2") {
+                        break;
+                    }
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    drop(caught_up_reader);
+    assert!(
+        !seen_ids.iter().any(|id: &String| id == "1"),
+        "SSE stream initialized with Last-Event-ID: 1 must never re-deliver id=1, got {seen_ids:?}"
+    );
+    assert!(
+        seen_ids.iter().any(|id: &String| id == "2"),
+        "SSE stream must deliver new release id=2, got {seen_ids:?}"
+    );
+    let live_v2: ReleaseActivatedEvent = from_str(&seen_v2_data).unwrap();
+    assert!(!live_v2.get_server_url().is_empty());
+    handle_a.shutdown();
+    handle_b.shutdown();
+    let _: io::Result<()> = fs::remove_dir_all(&base_a);
+    let _: io::Result<()> = fs::remove_dir_all(&base_b);
+}
+
+#[cfg(feature = "update-server")]
+#[test]
+fn hot_ota_scope_distinction_409_json_escape_and_localhost_ipv4() {
+    let base: PathBuf = env::temp_dir().join(format!("euv_hot_ota_scope_esc_{}", process::id()));
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let store: UpdateStore = UpdateStore::new(base.clone());
+    let key: &[u8] = b"scope-distinction-escape-key-32b";
+    let comp_wasm: Vec<u8> = WasmSandboxConfig::build_partial_widget_wasm("Comp V1", 1, 0x2563EB);
+    let rep: PublishReport = store
+        .publish_artifact_scoped(
+            "demo",
+            "comp-only",
+            (None, Some("promo_banner"), Some(UpdateScopeArg::Component)),
+            &comp_wasm,
+            key,
+        )
+        .unwrap();
+    assert_eq!(rep.get_scope(), "component");
+    let comp_manifest: ReleaseManifest = store
+        .read_release_manifest("demo", "comp-only", 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        infer_manifest_scope(&comp_manifest, Some(UpdateScopeArg::Page)),
+        "component"
+    );
+    let mut cfg: UpdateServerConfig = UpdateServerConfig::default();
+    let _: &mut UpdateServerConfig = cfg
+        .set_store_root(base.clone())
+        .set_host("localhost".to_string())
+        .set_port(0);
+    let mut handle: UpdateServerHandle = start_update_server(cfg).unwrap();
+    assert!(
+        handle.address().is_ipv4(),
+        "localhost:0 must bind IPv4 127.0.0.1, got {}",
+        handle.address()
+    );
+    let addr: SocketAddr = handle.address();
+    let page_mismatch: String = raw_http_exchange(
+        addr,
+        "GET",
+        "/v1/projects/demo/channels/comp-only/manifest?scope=page",
+        &[],
+    );
+    assert!(
+        page_mismatch.contains("409"),
+        "component-only channel must reject ?scope=page with 409, got: {page_mismatch}"
+    );
+    let comp_match: String = raw_http_exchange(
+        addr,
+        "GET",
+        "/v1/projects/demo/channels/comp-only/manifest?scope=component",
+        &[],
+    );
+    assert!(comp_match.contains("200 OK"));
+    assert_eq!(
+        extract_header_value(&comp_match, "x-euv-update-scope").as_deref(),
+        Some("component")
+    );
+    let bad_scope: String = raw_http_exchange(
+        addr,
+        "GET",
+        "/v1/projects/demo/channels/comp-only/manifest?scope=bad%22quote&abi=1",
+        &[],
+    );
+    assert!(bad_scope.contains("409"));
+    let parsed_err: Value = from_str(split_http_body(&bad_scope))
+        .expect("409 error response must remain valid JSON when detail contains quotes");
+    assert_eq!(
+        parsed_err.get("error").and_then(Value::as_str),
+        Some("incompatible")
+    );
+    let embedded_bad: EmbeddedOtaResponse = handle_embedded_v1_ota_request(
+        &store,
+        "GET",
+        "/v1/projects/demo/channels/comp-only/manifest?scope=bad\"quote&abi=1",
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(embedded_bad.get_status_code(), 409);
+    let embedded_parsed: Value = from_str(from_utf8(embedded_bad.get_body()).unwrap())
+        .expect("embedded 409 JSON must escape quotes cleanly");
+    assert_eq!(
+        embedded_parsed.get("error").and_then(Value::as_str),
+        Some("incompatible")
+    );
+    handle.shutdown();
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+}
+
+#[cfg(feature = "update-server")]
+#[test]
+fn hot_ota_blob_gzip_negotiation_respects_identity_and_range() {
+    let base: PathBuf = env::temp_dir().join(format!("euv_hot_ota_blob_gz_{}", process::id()));
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let store: UpdateStore = UpdateStore::new(base.clone());
+    let key: &[u8] = b"blob-gzip-negotiation-key-32byte";
+    let raw_wasm: Vec<u8> = WasmSandboxConfig::build_partial_widget_wasm("Gzip Test", 1, 0x16A34A);
+    let _: PublishReport = store
+        .publish_artifact_scoped("demo", "prod", (Some("/gz"), None, None), &raw_wasm, key)
+        .unwrap();
+    let sha: String = DynamicCrypto::sha256_hex(&raw_wasm);
+    let blob_path: PathBuf = store.blob_path(&sha).unwrap();
+    let gz_path: PathBuf = PathBuf::from(format!("{}.wasm.gz", blob_path.display()));
+    let fake_gz_bytes: Vec<u8> = vec![0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff];
+    fs::write(&gz_path, &fake_gz_bytes).unwrap();
+    let mut cfg: UpdateServerConfig = UpdateServerConfig::default();
+    let _: &mut UpdateServerConfig = cfg
+        .set_store_root(base.clone())
+        .set_host("127.0.0.1".to_string())
+        .set_port(0);
+    let mut handle: UpdateServerHandle = start_update_server(cfg).unwrap();
+    let addr: SocketAddr = handle.address();
+    let gz_resp: Vec<u8> = raw_http_exchange_bytes(
+        addr,
+        "GET",
+        &format!("/v1/blobs/{sha}"),
+        &[("Accept-Encoding", "gzip, deflate")],
+    );
+    let (gz_head, gz_body): (String, &[u8]) = split_http_head_body_bytes(&gz_resp);
+    assert!(gz_head.contains("200 OK"));
+    assert_eq!(
+        extract_header_value(&gz_head, "content-encoding").as_deref(),
+        Some("gzip")
+    );
+    assert_eq!(gz_body, fake_gz_bytes.as_slice());
+    let id_resp: Vec<u8> = raw_http_exchange_bytes(
+        addr,
+        "GET",
+        &format!("/v1/blobs/{sha}"),
+        &[("Accept-Encoding", "identity")],
+    );
+    let (id_head, id_body): (String, &[u8]) = split_http_head_body_bytes(&id_resp);
+    assert!(id_head.contains("200 OK"));
+    assert!(extract_header_value(&id_head, "content-encoding").is_none());
+    assert_eq!(id_body, raw_wasm.as_slice());
+    let range_resp: Vec<u8> = raw_http_exchange_bytes(
+        addr,
+        "GET",
+        &format!("/v1/blobs/{sha}"),
+        &[("Accept-Encoding", "gzip"), ("Range", "bytes=0-3")],
+    );
+    let (range_head, range_body): (String, &[u8]) = split_http_head_body_bytes(&range_resp);
+    assert!(range_head.contains("206"));
+    assert!(extract_header_value(&range_head, "content-encoding").is_none());
+    assert_eq!(range_body, &raw_wasm[..4]);
+    handle.shutdown();
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn hot_ota_stale_writer_lock_reclaim_preserves_concurrent_fresh_owner() {
+    let base: PathBuf = env::temp_dir().join(format!("euv_hot_ota_lock_race_{}", process::id()));
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+    let store: UpdateStore = UpdateStore::new(base.clone());
+    store.init_layout().unwrap();
+    let lock_path: PathBuf = base.join(STORE_DIR_STATE).join(STORE_WRITER_LOCK_FILE);
+    fs::write(&lock_path, "pid=999999\ncreated_unix=1\n").unwrap();
+    let active_holders: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let max_concurrent: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let mut joins: Vec<JoinHandle<()>> = Vec::new();
+    for _ in 0..6 {
+        let store_clone: UpdateStore = store.clone();
+        let active_ref: Arc<AtomicUsize> = Arc::clone(&active_holders);
+        let max_ref: Arc<AtomicUsize> = Arc::clone(&max_concurrent);
+        joins.push(thread::spawn(move || {
+            let guard: UpdateWriterLockGuard = store_clone
+                .acquire_writer_lock_with_stale_secs(30)
+                .expect("acquire writer lock");
+            let now: usize = active_ref.fetch_add(1, Ordering::SeqCst) + 1;
+            let _: usize = max_ref.fetch_max(now, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(15));
+            let _: usize = active_ref.fetch_sub(1, Ordering::SeqCst);
+            drop(guard);
+        }));
+    }
+    for jh in joins.into_iter() {
+        jh.join().unwrap();
+    }
+    assert_eq!(
+        max_concurrent.load(Ordering::SeqCst),
+        1,
+        "at most one concurrent writer may hold writer.lock across stale reclaim"
+    );
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn hot_ota_wildcard_loopback_shift_gzip_quality_bind_helpers_and_gz_fallback() {
+    assert!(!accept_encoding_allows_gzip(None));
+    assert!(!accept_encoding_allows_gzip(Some("identity")));
+    assert!(!accept_encoding_allows_gzip(Some("gzip;q=0")));
+    assert!(accept_encoding_allows_gzip(Some("br, gzip;q=0.5")));
+    assert!(accept_encoding_allows_gzip(Some("gzip")));
+
+    assert!(is_addr_in_use_error_text("Address already in use"));
+    assert!(is_addr_in_use_error_text("os error EADDRINUSE"));
+    assert!(is_addr_in_use_error_text(
+        "Only one usage of each socket address is normally permitted"
+    ));
+    assert!(!is_addr_in_use_error_text("permission denied"));
+
+    let resolved_ephemeral: SocketAddr = resolve_bind_addr("localhost", 0).expect("localhost:0");
+    assert_eq!(resolved_ephemeral.ip(), IpAddr::from([127, 0, 0, 1]));
+    assert_ne!(resolved_ephemeral.port(), 0);
+    let resolved_fixed: SocketAddr = resolve_bind_addr("127.0.0.1", 18080).expect("fixed addr");
+    assert_eq!(resolved_fixed.port(), 18080);
+    assert!(resolve_bind_addr("not-a-valid-ip-host", 18080).is_err());
+
+    let base: PathBuf = env::temp_dir().join(format!("euv_hot_ota_wildcard_{}", process::id()));
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let store: UpdateStore = UpdateStore::new(base.clone());
+    store.init_layout().unwrap();
+    let key: &[u8] = b"wildcard-shift-test-key-32bytes!";
+    let raw_wasm: Vec<u8> = WasmSandboxConfig::build_partial_widget_wasm("Wildcard", 1, 0x2563EB);
+    let _: PublishReport = store
+        .publish_artifact_scoped("demo", "prod", (Some("/w"), None, None), &raw_wasm, key)
+        .unwrap();
+    let sha: String = DynamicCrypto::sha256_hex(&raw_wasm);
+    assert!(store.read_blob_gzip(&sha).unwrap().is_none());
+    let blob_path: PathBuf = store.blob_path(&sha).unwrap();
+    let gz_only: PathBuf = PathBuf::from(format!("{}.gz", blob_path.display()));
+    fs::write(&gz_only, b"gz-fallback-bytes").unwrap();
+    assert_eq!(
+        store.read_blob_gzip(&sha).unwrap().as_deref(),
+        Some(b"gz-fallback-bytes".as_slice())
+    );
+
+    let reclaim_path: PathBuf = base
+        .join(STORE_DIR_STATE)
+        .join(STORE_WRITER_RECLAIM_LOCK_FILE);
+    let lock_path: PathBuf = base.join(STORE_DIR_STATE).join(STORE_WRITER_LOCK_FILE);
+    fs::write(&lock_path, "pid=999998\ncreated_unix=1\n").unwrap();
+    fs::write(&reclaim_path, "pid=999997\ncreated_unix=1\n").unwrap();
+    let acquired: UpdateWriterLockGuard = store
+        .acquire_writer_lock_with_stale_secs(5)
+        .expect("reclaim stale reclaim lock and writer lock");
+    drop(acquired);
+
+    let loopback_blocker: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind blocker");
+    let blocked_port: u16 = loopback_blocker.local_addr().unwrap().port();
+    let mut cfg: UpdateServerConfig = UpdateServerConfig::default();
+    let _: &mut UpdateServerConfig = cfg
+        .set_store_root(base.clone())
+        .set_host("0.0.0.0".to_string())
+        .set_port(blocked_port);
+    let mut handle: UpdateServerHandle = start_update_server(cfg).expect("shift past loopback");
+    assert_ne!(handle.address().port(), blocked_port);
+    let connect_addr: SocketAddr = SocketAddr::from(([127, 0, 0, 1], handle.address().port()));
+    let health_resp: Vec<u8> = raw_http_exchange_bytes(connect_addr, "GET", "/healthz", &[]);
+    let (health_head, _): (String, &[u8]) = split_http_head_body_bytes(&health_resp);
+    assert!(health_head.contains("200 OK"));
+    let gz_304_resp: Vec<u8> = raw_http_exchange_bytes(
+        connect_addr,
+        "GET",
+        &format!("/v1/blobs/{sha}"),
+        &[
+            ("Accept-Encoding", "gzip"),
+            ("If-None-Match", &format!("\"{sha}-gzip\"")),
+        ],
+    );
+    let (gz_304_head, gz_304_body): (String, &[u8]) = split_http_head_body_bytes(&gz_304_resp);
+    assert!(gz_304_head.contains("304"));
+    assert!(gz_304_body.is_empty());
+    let gz_head_resp: Vec<u8> = raw_http_exchange_bytes(
+        connect_addr,
+        "HEAD",
+        &format!("/v1/blobs/{sha}"),
+        &[("Accept-Encoding", "gzip")],
+    );
+    let (gz_head_hdr, gz_head_body): (String, &[u8]) = split_http_head_body_bytes(&gz_head_resp);
+    assert!(gz_head_hdr.contains("200 OK"));
+    assert!(gz_head_body.is_empty());
+    let mut bad_proto_neg: ClientNegotiation = ClientNegotiation::default();
+    let _: &mut ClientNegotiation = bad_proto_neg.set_protocol_version(99);
+    let bad_proto_res: Result<ReleaseManifest, String> = store
+        .read_compatible_manifest("demo", "prod", &bad_proto_neg)
+        .expect("read manifest bad proto");
+    assert!(bad_proto_res.is_err());
+    handle.shutdown();
+    drop(loopback_blocker);
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+}

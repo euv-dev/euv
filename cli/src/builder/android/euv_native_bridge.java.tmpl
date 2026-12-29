@@ -49,6 +49,9 @@ import java.net.URI;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class EuvNativeBridge {
     private static final String CHANNEL_ID = "euv_native_alerts";
@@ -56,6 +59,15 @@ public final class EuvNativeBridge {
     private static final Object HOST_LOCK = new Object();
     private static final Object NATIVE_LOAD_LOCK = new Object();
     private static final Object GLYPH_LOCK = new Object();
+    private static final AtomicLong DOWNLOAD_ID_SEQ = new AtomicLong(1L);
+    private static final ConcurrentHashMap<Long, ActiveDownload> ACTIVE_DOWNLOADS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Object> DEST_FILE_LOCKS = new ConcurrentHashMap<>();
+
+    private static final class ActiveDownload {
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        volatile HttpURLConnection connection = null;
+        volatile Thread workerThread = null;
+    }
     private static final TextPaint GLYPH_PAINT = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
     private static final Rect GLYPH_BOUNDS = new Rect();
     private static Bitmap glyphBitmap = null;
@@ -300,11 +312,16 @@ public final class EuvNativeBridge {
                 if (!updatesDir.exists()) {
                     updatesDir.mkdirs();
                 }
+                File updatesCacheDir = new File(updatesDir, "cache");
+                if (!updatesCacheDir.exists()) {
+                    updatesCacheDir.mkdirs();
+                }
                 setEnvIfMissing("HOME", baseDir.getAbsolutePath());
                 setEnvIfMissing("XDG_CONFIG_HOME", configDir.getAbsolutePath());
                 setEnvIfMissing("XDG_DATA_HOME", dataDir.getAbsolutePath());
                 setEnvIfMissing("EUV_PREFS_PATH", new File(baseDir, "euv-prefs.json").getAbsolutePath());
                 setEnvIfMissing("EUV_UPDATES_DIR", updatesDir.getAbsolutePath());
+                setEnvIfMissing("EUV_UPDATE_CACHE_DIR", updatesCacheDir.getAbsolutePath());
             }
             if (tmpDir != null) {
                 if (!tmpDir.exists()) {
@@ -811,190 +828,262 @@ public final class EuvNativeBridge {
         }
     }
 
+    public static void cancelHttpDownload(long downloadId) {
+        if (downloadId <= 0L) {
+            return;
+        }
+        ActiveDownload entry = ACTIVE_DOWNLOADS.computeIfAbsent(downloadId, k -> new ActiveDownload());
+        entry.cancelled.set(true);
+        HttpURLConnection activeConn = entry.connection;
+        if (activeConn != null) {
+            try {
+                activeConn.disconnect();
+            } catch (Throwable ignored) {
+            }
+        }
+        Thread worker = entry.workerThread;
+        if (worker != null) {
+            worker.interrupt();
+        }
+    }
+
+    public static boolean cancelHttpDownloadForId(long downloadId) {
+        cancelHttpDownload(downloadId);
+        return true;
+    }
+
     public static byte[] httpDownloadResult(String urlStr, String destPath) {
+        return httpDownloadResultWithId(DOWNLOAD_ID_SEQ.getAndIncrement(), urlStr, destPath);
+    }
+
+    public static byte[] httpDownloadResultWithId(long downloadId, String urlStr, String destPath) {
         if (urlStr == null || urlStr.isEmpty()) {
             return encodeHttpError("empty download URL");
         }
+        ActiveDownload entry = ACTIVE_DOWNLOADS.computeIfAbsent(downloadId, k -> new ActiveDownload());
+        entry.workerThread = Thread.currentThread();
         boolean toFile = destPath != null && !destPath.isEmpty();
-        File outFile = toFile ? new File(destPath) : null;
-        File partFile = toFile ? new File(destPath + ".part") : null;
-        File totalFile = toFile ? new File(destPath + ".total") : null;
-        Proxy proxy = resolveEnvProxy();
-        String lastError = "Android HTTPS download failed for " + urlStr;
-        for (int attempt = 0; attempt < 3; attempt++) {
-            HttpURLConnection conn = null;
-            try {
-                if (toFile && outFile != null) {
-                    File parent = outFile.getParentFile();
-                    if (parent != null && !parent.exists()) {
-                        parent.mkdirs();
-                    }
+        Object destLock = toFile ? DEST_FILE_LOCKS.computeIfAbsent(destPath, k -> new Object()) : new Object();
+        try {
+            synchronized (destLock) {
+                if (entry.cancelled.get() || Thread.currentThread().isInterrupted()) {
+                    return encodeHttpError("download cancelled");
                 }
-                long resumeOffset = (toFile && partFile != null && partFile.isFile()) ? partFile.length() : 0L;
-                String currentUrl = urlStr;
-                boolean retryable = false;
-                boolean completed = false;
-                for (int hop = 0; hop < 6; hop++) {
-                    if (!(currentUrl.startsWith("https://") || currentUrl.startsWith("http://"))) {
-                        return encodeHttpError("unsupported URL scheme: " + currentUrl);
+                File outFile = toFile ? new File(destPath) : null;
+                File partFile = toFile ? new File(destPath + ".part") : null;
+                File totalFile = toFile ? new File(destPath + ".total") : null;
+                Proxy proxy = resolveEnvProxy();
+                String lastError = "Android HTTPS download failed for " + urlStr;
+                for (int attempt = 0; attempt < 3; attempt++) {
+                    if (entry.cancelled.get() || Thread.currentThread().isInterrupted()) {
+                        return encodeHttpError("download cancelled");
                     }
-                    URL parsed = new URL(currentUrl);
-                    conn = (HttpURLConnection) ((proxy != null) ? parsed.openConnection(proxy) : parsed.openConnection());
-                    conn.setInstanceFollowRedirects(false);
-                    conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(15000);
-                    conn.setRequestProperty("User-Agent", "euv-updater/1.0");
-                    conn.setRequestProperty("Accept-Encoding", "identity");
-                    boolean isApiMeta = (currentUrl.contains("api.github.com") || currentUrl.contains("/repos/"))
-                        && currentUrl.contains("/releases")
-                        && !currentUrl.contains("/releases/download/")
-                        && !currentUrl.contains("/releases/assets/");
-                    conn.setRequestProperty("Accept", isApiMeta ? "application/vnd.github+json" : "*/*");
-                    if (isApiMeta) {
-                        conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
-                    }
-                    if (toFile && resumeOffset > 0L) {
-                        conn.setRequestProperty("Range", "bytes=" + resumeOffset + "-");
-                    }
-                    int code = conn.getResponseCode();
-                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                        String loc = conn.getHeaderField("Location");
-                        conn.disconnect();
-                        conn = null;
-                        if (loc == null || loc.isEmpty()) {
-                            return encodeHttpError("HTTP " + code + " redirect missing Location header");
+                    HttpURLConnection conn = null;
+                    try {
+                        if (toFile && outFile != null) {
+                            File parent = outFile.getParentFile();
+                            if (parent != null && !parent.exists()) {
+                                parent.mkdirs();
+                            }
                         }
-                        currentUrl = new URL(parsed, loc).toString();
-                        continue;
-                    }
-                    if (code == 416 && toFile && partFile != null && resumeOffset > 0L) {
-                        partFile.delete();
-                        resumeOffset = 0L;
-                        lastError = "HTTP 416 Range Not Satisfiable";
-                        retryable = true;
-                        completed = true;
-                        break;
-                    }
-                    if (code < 200 || code >= 300) {
-                        String msg = conn.getResponseMessage();
-                        String snippet = readErrorSnippet(conn);
-                        StringBuilder detail = new StringBuilder();
-                        detail.append("HTTP ").append(code);
-                        if (msg != null && !msg.isEmpty()) {
-                            detail.append(' ').append(msg);
-                        }
-                        if (!snippet.isEmpty()) {
-                            detail.append(": ").append(snippet);
-                        }
-                        lastError = detail.toString();
-                        retryable = (code == 429 || code >= 500);
-                        completed = true;
-                        break;
-                    }
-                    if (toFile && outFile != null && partFile != null) {
-                        boolean appendMode = (code == 206 && resumeOffset > 0L);
-                        long contentLen = conn.getContentLengthLong();
-                        long totalBytes = 0L;
-                        String contentRange = conn.getHeaderField("Content-Range");
-                        if (contentRange != null) {
-                            int slashIdx = contentRange.lastIndexOf('/');
-                            if (slashIdx >= 0 && slashIdx + 1 < contentRange.length()) {
-                                try {
-                                    long parsedRangeTotal = Long.parseLong(contentRange.substring(slashIdx + 1).trim());
-                                    if (parsedRangeTotal > 0L) {
-                                        totalBytes = parsedRangeTotal;
+                        long resumeOffset = (toFile && partFile != null && partFile.isFile()) ? partFile.length() : 0L;
+                        String currentUrl = urlStr;
+                        boolean retryable = false;
+                        boolean completed = false;
+                        for (int hop = 0; hop < 6; hop++) {
+                            if (entry.cancelled.get() || Thread.currentThread().isInterrupted()) {
+                                return encodeHttpError("download cancelled");
+                            }
+                            if (!(currentUrl.startsWith("https://") || currentUrl.startsWith("http://"))) {
+                                return encodeHttpError("unsupported URL scheme: " + currentUrl);
+                            }
+                            URL parsed = new URL(currentUrl);
+                            conn = (HttpURLConnection) ((proxy != null) ? parsed.openConnection(proxy) : parsed.openConnection());
+                            entry.connection = conn;
+                            conn.setInstanceFollowRedirects(false);
+                            conn.setConnectTimeout(15000);
+                            conn.setReadTimeout(15000);
+                            conn.setRequestProperty("User-Agent", "euv-updater/1.0");
+                            conn.setRequestProperty("Accept-Encoding", "identity");
+                            boolean isApiMeta = (currentUrl.contains("api.github.com") || currentUrl.contains("/repos/"))
+                                && currentUrl.contains("/releases")
+                                && !currentUrl.contains("/releases/download/")
+                                && !currentUrl.contains("/releases/assets/");
+                            conn.setRequestProperty("Accept", isApiMeta ? "application/vnd.github+json" : "*/*");
+                            if (isApiMeta) {
+                                conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+                            }
+                            if (toFile && resumeOffset > 0L) {
+                                conn.setRequestProperty("Range", "bytes=" + resumeOffset + "-");
+                            }
+                            int code = conn.getResponseCode();
+                            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                                String loc = conn.getHeaderField("Location");
+                                entry.connection = null;
+                                conn.disconnect();
+                                conn = null;
+                                if (loc == null || loc.isEmpty()) {
+                                    return encodeHttpError("HTTP " + code + " redirect missing Location header");
+                                }
+                                currentUrl = new URL(parsed, loc).toString();
+                                continue;
+                            }
+                            if (code == 416 && toFile && partFile != null && resumeOffset > 0L) {
+                                partFile.delete();
+                                resumeOffset = 0L;
+                                lastError = "HTTP 416 Range Not Satisfiable";
+                                retryable = true;
+                                completed = true;
+                                break;
+                            }
+                            if (code < 200 || code >= 300) {
+                                String msg = conn.getResponseMessage();
+                                String snippet = readErrorSnippet(conn);
+                                StringBuilder detail = new StringBuilder();
+                                detail.append("HTTP ").append(code);
+                                if (msg != null && !msg.isEmpty()) {
+                                    detail.append(' ').append(msg);
+                                }
+                                if (!snippet.isEmpty()) {
+                                    detail.append(": ").append(snippet);
+                                }
+                                lastError = detail.toString();
+                                retryable = (code == 429 || code >= 500);
+                                completed = true;
+                                break;
+                            }
+                            if (toFile && outFile != null && partFile != null) {
+                                boolean appendMode = (code == 206 && resumeOffset > 0L);
+                                long contentLen = conn.getContentLengthLong();
+                                long totalBytes = 0L;
+                                String contentRange = conn.getHeaderField("Content-Range");
+                                if (contentRange != null) {
+                                    int slashIdx = contentRange.lastIndexOf('/');
+                                    if (slashIdx >= 0 && slashIdx + 1 < contentRange.length()) {
+                                        try {
+                                            long parsedRangeTotal = Long.parseLong(contentRange.substring(slashIdx + 1).trim());
+                                            if (parsedRangeTotal > 0L) {
+                                                totalBytes = parsedRangeTotal;
+                                            }
+                                        } catch (NumberFormatException ignored) {
+                                        }
                                     }
-                                } catch (NumberFormatException ignored) {
                                 }
-                            }
-                        }
-                        if (totalBytes <= 0L && contentLen > 0L) {
-                            totalBytes = appendMode ? (resumeOffset + contentLen) : contentLen;
-                        }
-                        if (totalBytes > 0L && totalFile != null) {
-                            try (FileOutputStream tfos = new FileOutputStream(totalFile, false)) {
-                                tfos.write(Long.toString(totalBytes).getBytes(StandardCharsets.UTF_8));
-                                tfos.flush();
-                            } catch (Throwable ignored) {
-                            }
-                        }
-                        try (InputStream in = conn.getInputStream();
-                             FileOutputStream out = new FileOutputStream(partFile, appendMode)) {
-                            byte[] buf = new byte[32768];
-                            int n;
-                            while ((n = in.read(buf)) >= 0) {
-                                out.write(buf, 0, n);
-                            }
-                            out.flush();
-                            try {
-                                out.getFD().sync();
-                            } catch (Throwable ignored) {
-                            }
-                        }
-                        if (outFile.exists()) {
-                            outFile.delete();
-                        }
-                        if (!partFile.renameTo(outFile)) {
-                            try (java.io.FileInputStream fis = new java.io.FileInputStream(partFile);
-                                 FileOutputStream fos = new FileOutputStream(outFile)) {
-                                byte[] buf = new byte[32768];
-                                int n;
-                                while ((n = fis.read(buf)) >= 0) {
-                                    fos.write(buf, 0, n);
+                                if (totalBytes <= 0L && contentLen > 0L) {
+                                    totalBytes = appendMode ? (resumeOffset + contentLen) : contentLen;
                                 }
-                                fos.flush();
+                                if (totalBytes > 0L && totalFile != null) {
+                                    try (FileOutputStream tfos = new FileOutputStream(totalFile, false)) {
+                                        tfos.write(Long.toString(totalBytes).getBytes(StandardCharsets.UTF_8));
+                                        tfos.flush();
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                                try (InputStream in = conn.getInputStream();
+                                     FileOutputStream out = new FileOutputStream(partFile, appendMode)) {
+                                    byte[] buf = new byte[32768];
+                                    int n;
+                                    while ((n = in.read(buf)) >= 0) {
+                                        if (entry.cancelled.get() || Thread.currentThread().isInterrupted()) {
+                                            out.flush();
+                                            try {
+                                                out.getFD().sync();
+                                            } catch (Throwable ignored) {
+                                            }
+                                            return encodeHttpError("download cancelled");
+                                        }
+                                        out.write(buf, 0, n);
+                                    }
+                                    out.flush();
+                                    try {
+                                        out.getFD().sync();
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                                if (entry.cancelled.get() || Thread.currentThread().isInterrupted()) {
+                                    return encodeHttpError("download cancelled");
+                                }
+                                if (outFile.exists()) {
+                                    outFile.delete();
+                                }
+                                if (!partFile.renameTo(outFile)) {
+                                    try (java.io.FileInputStream fis = new java.io.FileInputStream(partFile);
+                                         FileOutputStream fos = new FileOutputStream(outFile)) {
+                                        byte[] buf = new byte[32768];
+                                        int n;
+                                        while ((n = fis.read(buf)) >= 0) {
+                                            fos.write(buf, 0, n);
+                                        }
+                                        fos.flush();
+                                    }
+                                    partFile.delete();
+                                }
+                                if (totalFile != null && totalFile.exists()) {
+                                    totalFile.delete();
+                                }
+                                return new byte[] { 0 };
+                            } else {
+                                ByteArrayOutputStream baos = new ByteArrayOutputStream(16384);
+                                baos.write(0);
+                                try (InputStream in = conn.getInputStream()) {
+                                    byte[] buf = new byte[32768];
+                                    int n;
+                                    while ((n = in.read(buf)) >= 0) {
+                                        if (entry.cancelled.get() || Thread.currentThread().isInterrupted()) {
+                                            return encodeHttpError("download cancelled");
+                                        }
+                                        baos.write(buf, 0, n);
+                                    }
+                                }
+                                return baos.toByteArray();
                             }
-                            partFile.delete();
                         }
-                        if (totalFile != null && totalFile.exists()) {
-                            totalFile.delete();
+                        if (!completed) {
+                            return encodeHttpError("too many redirects for " + urlStr);
                         }
-                        return new byte[] { 0 };
-                    } else {
-                        ByteArrayOutputStream baos = new ByteArrayOutputStream(16384);
-                        baos.write(0);
-                        try (InputStream in = conn.getInputStream()) {
-                            byte[] buf = new byte[32768];
-                            int n;
-                            while ((n = in.read(buf)) >= 0) {
-                                baos.write(buf, 0, n);
-                            }
+                        if (!retryable || attempt >= 2) {
+                            Log.w("euv-native", "httpDownloadResult failed: " + lastError);
+                            return encodeHttpError(lastError);
                         }
-                        return baos.toByteArray();
+                    } catch (IOException err) {
+                        if (entry.cancelled.get() || Thread.currentThread().isInterrupted()) {
+                            return encodeHttpError("download cancelled");
+                        }
+                        String msg = (err.getMessage() != null && !err.getMessage().isEmpty()) ? err.getMessage() : "I/O error";
+                        lastError = err.getClass().getSimpleName() + ": " + msg;
+                        if (attempt >= 2) {
+                            Log.w("euv-native", "httpDownloadResult failed: " + lastError);
+                            return encodeHttpError(lastError);
+                        }
+                    } catch (Throwable err) {
+                        if (entry.cancelled.get() || Thread.currentThread().isInterrupted()) {
+                            return encodeHttpError("download cancelled");
+                        }
+                        String msg = (err.getMessage() != null && !err.getMessage().isEmpty()) ? err.getMessage() : "unexpected error";
+                        String detail = err.getClass().getSimpleName() + ": " + msg;
+                        Log.w("euv-native", "httpDownloadResult failed: " + detail);
+                        return encodeHttpError(detail);
+                    } finally {
+                        entry.connection = null;
+                        if (conn != null) {
+                            conn.disconnect();
+                        }
+                    }
+                    try {
+                        Thread.sleep((attempt == 0) ? 400L : 1000L);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                        return encodeHttpError("download cancelled");
                     }
                 }
-                if (!completed) {
-                    return encodeHttpError("too many redirects for " + urlStr);
-                }
-                if (!retryable || attempt >= 2) {
-                    Log.w("euv-native", "httpDownloadResult failed: " + lastError);
-                    return encodeHttpError(lastError);
-                }
-            } catch (IOException err) {
-                String msg = (err.getMessage() != null && !err.getMessage().isEmpty()) ? err.getMessage() : "I/O error";
-                lastError = err.getClass().getSimpleName() + ": " + msg;
-                if (attempt >= 2) {
-                    Log.w("euv-native", "httpDownloadResult failed: " + lastError);
-                    return encodeHttpError(lastError);
-                }
-            } catch (Throwable err) {
-                String msg = (err.getMessage() != null && !err.getMessage().isEmpty()) ? err.getMessage() : "unexpected error";
-                String detail = err.getClass().getSimpleName() + ": " + msg;
-                Log.w("euv-native", "httpDownloadResult failed: " + detail);
-                return encodeHttpError(detail);
-            } finally {
-                if (conn != null) {
-                    conn.disconnect();
-                }
+                return encodeHttpError(lastError);
             }
-            try {
-                Thread.sleep((attempt == 0) ? 400L : 1000L);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
-                return encodeHttpError("download interrupted");
-            }
+        } finally {
+            entry.connection = null;
+            entry.workerThread = null;
+            ACTIVE_DOWNLOADS.remove(downloadId);
+            Thread.interrupted();
         }
-        return encodeHttpError(lastError);
     }
 
     public static boolean httpDownload(String urlStr, String destPath) {

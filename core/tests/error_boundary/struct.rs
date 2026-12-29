@@ -20,3 +20,7 @@ pub(crate) struct EbMockGpuPlatform {
     pub(crate) gpu_mode: Rc<Cell<u8>>,
     pub(crate) fb_fail: Rc<Cell<bool>>,
 }
+
+pub(crate) struct ExternalHttpHandlerTestGuard {
+    pub(crate) _guard: RwLockWriteGuard<'static, ()>,
+}

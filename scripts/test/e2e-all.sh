@@ -7,19 +7,20 @@ source "${SCRIPT_DIR}/../env/common.sh"
 load_local_env
 
 cd "${REPO_ROOT}"
-log_info "1/6 Checking formatting & clippy..."
+log_info "1/7 Checking formatting & clippy..."
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-log_info "2/6 Running full workspace unit & E2E tests..."
+log_info "2/7 Running full workspace unit & E2E tests..."
 python3 scripts/test/test-githooks.py
+python3 scripts/test/test-hot-update-e2e.py
 python3 scripts/test/ci-parity-guard.py --repo "${REPO_ROOT}" --check all
 cargo test --workspace --all-features
 cargo test --workspace --exclude euv-cli --no-default-features
 RUSTFLAGS="-D warnings" cargo test -p euv-automation --release
 RUSTFLAGS="-D warnings" cargo test -p euv-automation --release --all-features
 
-log_info "3/6 Verifying all 8 cross-platform target triples (including Linux & Windows --tests)..."
+log_info "3/7 Verifying all 8 cross-platform target triples (including Linux & Windows --tests)..."
 for t in wasm32-unknown-unknown aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android aarch64-unknown-linux-ohos x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
   RUSTFLAGS="-D warnings" cargo check --workspace --exclude euv-cli --target "${t}"
 done
@@ -28,7 +29,7 @@ for cross_target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
 done
 RUSTFLAGS="-D warnings" cargo check -p euv-cli --all-features
 
-log_info "4/6 Proving devtools debug auto-enable and Release stripping across Native and WASM..."
+log_info "4/7 Proving devtools debug auto-enable and Release stripping across Native and WASM..."
 DEVTOOLS_MARKER_PATTERN='euv\.ai\.schema\.v1|euv\.ai\.schema\.v2|euv-verify-protocol|euv-display-snapshot|euv-event-trace|euv-runtime-telemetry|__euvAiProtocol|euv_ai_protocol_dispatch'
 cargo build -p euv-showcase --bin euv-showcase
 cargo build --release -p euv-showcase --bin euv-showcase
@@ -45,10 +46,13 @@ WASM_PANIC_MATCHES="$(strings target/wasm32-unknown-unknown/release/euv_showcase
 log_info "WASM marker scan: debug_devtools=${WASM_DEV_MATCHES}, release_devtools=${WASM_REL_MATCHES}, release_panic_forensics=${WASM_PANIC_MATCHES}"
 [ "${WASM_DEV_MATCHES}" -ge 1 ] && [ "${WASM_REL_MATCHES}" -eq 0 ] && [ "${WASM_PANIC_MATCHES}" -ge 1 ]
 
-log_info "5/6 Validating Observability Report v1 schema, catalog & fixtures..."
+log_info "5/7 Running real-artifact automated hot-update E2E suite..."
+python3 -B scripts/test/hot_update_e2e.py --json-out target/hot-update-e2e.json
+
+log_info "6/7 Validating Observability Report v1 schema, catalog & fixtures..."
 python3 benchmarks/observability/scripts/validate_report.py --self-test
 
-log_info "6/6 Running release performance benchmark & stress-matrix suite..."
+log_info "7/7 Running release performance benchmark & stress-matrix suite..."
 cargo run --release -p euv-benchmarks
 cargo run --release -p euv-benchmarks -- --stress-matrix
 log_info "All E2E checks passed."

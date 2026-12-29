@@ -100,6 +100,9 @@ pub struct ReleaseUpdateSnapshot {
     /// Monotonic numeric version of the applied dynamic WASM patch (`0` when none).
     #[get(type(copy))]
     pub(crate) wasm_version: u64,
+    /// Installed semantic version string of the currently running dynamic/full-app WASM (empty when running built-in).
+    #[serde(default)]
+    pub(crate) active_wasm_version: String,
     /// `true` when an ABI v2 Full-App Dynamic WASM hot update is staged or actively driving the host shell.
     #[get(type(copy))]
     pub(crate) full_app_wasm_active: bool,
@@ -143,6 +146,10 @@ pub struct ReleaseUpdateController {
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
     pub(crate) rx: Option<Receiver<ReleaseUpdateEvent>>,
+    /// Handle to the active or most recently cancelled native download worker thread for serialized `.part` access.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    pub(crate) download_worker: Option<JoinHandle<()>>,
     /// Web browser async fetch event queue.
     #[cfg(target_arch = "wasm32")]
     #[debug(skip)]
@@ -156,12 +163,14 @@ pub struct ReleaseUpdateController {
     /// Monotonic transfer generation counter ignoring stale callbacks across foreground resumes.
     pub(crate) download_generation: u64,
     /// Monotonic wall-clock timestamp in milliseconds when download progress was last observed.
-    pub(crate) last_progress_ms: u64,
+    pub(crate) last_progress_ms: i64,
     /// Active download kind recorded when the host application entered the background so foreground return resumes stalled or dropped transfers cleanly.
     pub(crate) backgrounded_download: Option<ReleaseUpdateKind>,
     /// Optional bound Full-App Dynamic WASM hot-swap orchestrator receiving ABI v2 payloads.
     #[debug(skip)]
     pub(crate) guest_hot_swap: Option<Rc<RefCell<GuestHotSwapManager>>>,
+    /// Pending OS notification body emitted once background ABI v2 guest compile and commit succeed.
+    pub(crate) pending_guest_ready_notify: Option<String>,
 }
 
 /// Persisted metadata for an active dynamic `.wasm` hot update stored in `active_wasm.json`.
