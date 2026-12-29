@@ -1269,7 +1269,18 @@ impl LayoutEngine {
                             child_deps |= LAYOUT_DEP_AVAIL_W;
                         }
                     }
-                    Some(measured.size)
+                    let final_text_size: Size = if text_ref.get_overflow() == TextOverflow::Wrap
+                        && !measured.unwrapped
+                        && inner_avail_w > 0.0
+                    {
+                        Size::new(
+                            measured.size.get_width().max(inner_avail_w),
+                            measured.size.get_height(),
+                        )
+                    } else {
+                        measured.size
+                    };
+                    Some(final_text_size)
                 }
             }
             NodeKind::Image(img) => {
@@ -2259,8 +2270,13 @@ impl LayoutEngine {
         }
         self.get_mut_flex_lines_scratch().truncate(lines_start);
         self.get_mut_flex_items_scratch().truncate(items_start);
+        let wrapped_main: f32 = if is_row && line_count > 1 {
+            max_main_extent.max(main_avail)
+        } else {
+            max_main_extent
+        };
         let out_size: Size = if is_row {
-            Size::new(max_main_extent, cross_cursor)
+            Size::new(wrapped_main, cross_cursor)
         } else {
             Size::new(cross_cursor, max_main_extent)
         };
@@ -2668,7 +2684,7 @@ impl LayoutEngine {
                 if !stretch_child_w && (rec.get_flags() & FLEX_ITEM_WIDTH_PERCENT) != 0 {
                     inner_avail.get_width()
                 } else if auto_cross_grow && !is_row {
-                    cross_avail
+                    (cross_avail - margin.horizontal()).max(0.0)
                 } else {
                     target_w
                 };

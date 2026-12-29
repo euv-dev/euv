@@ -1195,3 +1195,98 @@ fn blender_live_sync_server_increments_occupied_ports_and_errors_when_exhausted(
     handle.shutdown();
     drop(blocker);
 }
+
+#[cfg(feature = "update-server")]
+#[test]
+fn hot_ota_hyperlane_shutdown_closes_live_sse_streams_before_runtime_teardown() {
+    for heartbeat_ms in [50u64, 0u64] {
+        let base: PathBuf = env::temp_dir().join(format!(
+            "euv_cli_sse_shutdown_{}_{}",
+            process::id(),
+            heartbeat_ms
+        ));
+        let _: io::Result<()> = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let mut srv_cfg: UpdateServerConfig = UpdateServerConfig::default();
+        let _: &mut UpdateServerConfig = srv_cfg
+            .set_store_root(base.clone())
+            .set_host("127.0.0.1".to_string())
+            .set_port(0)
+            .set_heartbeat_ms(heartbeat_ms)
+            .set_watch_poll_ms(25);
+        let mut handle: UpdateServerHandle = start_update_server(srv_cfg).unwrap();
+        let addr: SocketAddr = handle.address();
+        let mut sse_stream: TcpStream = TcpStream::connect(addr).unwrap();
+        sse_stream
+            .set_read_timeout(Some(Duration::from_millis(400)))
+            .unwrap();
+        let req: &str =
+            "GET /v1/projects/demo/channels/dev/events HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        sse_stream.write_all(req.as_bytes()).unwrap();
+        sse_stream.flush().unwrap();
+        let mut reader: BufReader<TcpStream> = BufReader::new(sse_stream);
+        let mut header_line: String = String::new();
+        let head_len: usize = reader.read_line(&mut header_line).unwrap();
+        assert!(head_len > 0);
+        assert!(header_line.contains("200"));
+        loop {
+            let mut line: String = String::new();
+            let n: usize = reader.read_line(&mut line).unwrap();
+            if n == 0 || line == "\r\n" || line == "\n" {
+                break;
+            }
+        }
+        let stop_start: Instant = Instant::now();
+        handle.state().stop();
+        let mut eof_reached: bool = false;
+        for _ in 0..32 {
+            let mut tail: String = String::new();
+            match reader.read_line(&mut tail) {
+                Ok(0) => {
+                    eof_reached = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        ErrorKind::ConnectionReset
+                            | ErrorKind::BrokenPipe
+                            | ErrorKind::UnexpectedEof
+                    ) =>
+                {
+                    eof_reached = true;
+                    break;
+                }
+                Err(_) => break,
+            }
+        }
+        assert!(
+            eof_reached,
+            "active SSE client must observe stream close when UpdateServerState::stop() fires (heartbeat_ms={heartbeat_ms})"
+        );
+        assert!(
+            stop_start.elapsed() < Duration::from_millis(400),
+            "SSE stream took too long to terminate on state.stop() (heartbeat_ms={heartbeat_ms})"
+        );
+        let mut late_stream: TcpStream = TcpStream::connect(addr).unwrap();
+        late_stream
+            .set_read_timeout(Some(Duration::from_millis(400)))
+            .unwrap();
+        late_stream.write_all(req.as_bytes()).unwrap();
+        late_stream.flush().unwrap();
+        let mut late_buf: Vec<u8> = Vec::new();
+        let _: io::Result<usize> = late_stream.read_to_end(&mut late_buf);
+        drop(late_stream);
+        let shutdown_start: Instant = Instant::now();
+        handle.shutdown();
+        let shutdown_elapsed: Duration = shutdown_start.elapsed();
+        assert!(
+            shutdown_elapsed < Duration::from_millis(400),
+            "shutdown stalled for {:?} after SSE close (heartbeat_ms={heartbeat_ms})",
+            shutdown_elapsed
+        );
+        drop(reader);
+        let _: io::Result<()> = fs::remove_dir_all(&base);
+    }
+}

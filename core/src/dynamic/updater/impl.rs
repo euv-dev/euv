@@ -628,17 +628,24 @@ impl ReleaseUpdateController {
                     guest_hot_swap.clone()?,
                 )
             };
-            let store: GuestPersistenceStore = GuestPersistenceStore::new(download_dir);
-            let (verify_key, auto_rollback): (Option<Vec<u8>>, bool) = mgr_rc
+            let store: GuestPersistenceStore = GuestPersistenceStore::new(download_dir.clone());
+            let (verify_key, auto_rollback, already_busy): (Option<Vec<u8>>, bool, bool) = mgr_rc
                 .try_borrow()
                 .ok()
                 .map(|mgr: Ref<'_, GuestHotSwapManager>| {
+                    let busy: bool = mgr.is_staging()
+                        || mgr.has_staged_ready()
+                        || mgr.active_runtime().is_some();
                     (
                         mgr.signature_key.clone(),
                         mgr.get_config().get_auto_rollback(),
+                        busy,
                     )
                 })
-                .unwrap_or((None, false));
+                .unwrap_or((None, false, true));
+            if already_busy {
+                return None;
+            }
             let meta_source: (String, String) = store
                 .load_metadata()
                 .ok()
@@ -678,7 +685,14 @@ impl ReleaseUpdateController {
             };
             let sig_opt: Option<String> = (!signature.is_empty()).then_some(signature);
             let staged_ok: bool = if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
-                if mgr.persistence.is_none() {
+                let needs_rebind: bool = mgr
+                    .persistence
+                    .as_ref()
+                    .map(|existing: &GuestPersistenceStore| {
+                        existing.get_root_dir().as_path() != download_dir.as_path()
+                    })
+                    .unwrap_or(true);
+                if needs_rebind {
                     if let Ok(persisted_versions) = store.list_versions()
                         && mgr.version_history.is_empty()
                     {
@@ -799,6 +813,7 @@ impl ReleaseUpdateController {
             let _: Option<StagedGuestModule> = mgr.staged.take();
             mgr.healthy_frames = 0;
             mgr.health_confirmed = false;
+            mgr.last_error = None;
             mgr.state = GuestHotSwapState::Idle;
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -1644,6 +1659,25 @@ impl ReleaseUpdateController {
         if snapshot.get_active_sha256() != &active_sha {
             snapshot.set_active_sha256(active_sha.clone());
             changed = true;
+        }
+        if let Some(err_msg) = mgr.last_error() {
+            let has_active: bool = mgr.active_runtime().is_some();
+            let active_ver_u64: u64 = mgr
+                .active_runtime()
+                .map(|rt: &GuestAppRuntime| semver_to_u64(rt.get_version()))
+                .unwrap_or(0);
+            let state_changed: bool = snapshot.get_phase() != ReleaseUpdatePhase::Failed
+                || snapshot.get_error() != err_msg
+                || snapshot.get_full_app_wasm_active() != has_active
+                || snapshot.get_wasm_version() != active_ver_u64;
+            if state_changed {
+                snapshot.set_phase(ReleaseUpdatePhase::Failed);
+                snapshot.set_error(err_msg.to_string());
+                snapshot.set_full_app_wasm_active(has_active);
+                snapshot.set_wasm_version(active_ver_u64);
+                changed = true;
+            }
+            return changed;
         }
         match mgr.get_state() {
             GuestHotSwapState::Active { version, .. } => {

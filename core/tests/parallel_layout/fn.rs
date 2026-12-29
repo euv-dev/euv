@@ -881,3 +881,114 @@ fn parallel_layout_preserves_soa_coherence_across_serial_route_swap_and_resize()
     assert_rect_within_epsilon(final_home_box, Rect::default(), 0.01);
     assert_rect_within_epsilon(final_game_box, Rect::new(0.0, 0.0, 1600.0, 960.0), 0.01);
 }
+
+#[test]
+fn parallel_wrapped_flex_row_and_margined_auto_cross_match_serial_bit_exact() {
+    fn build_wrapped_parallel_scene() -> (SceneTree, Vec<NodeId>, NodeId) {
+        let mut tree: SceneTree = SceneTree::default();
+        let root_id: NodeId = tree.get_root();
+        let mut tracked: Vec<NodeId> = vec![root_id];
+        let outer: NodeId = tree.create_view(
+            Style::default()
+                .column()
+                .align(AlignItems::Start)
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0))
+                .gap(8.0),
+        );
+        tree.append_child(root_id, outer);
+        tracked.push(outer);
+        let wrap_row: NodeId = tree.create_view(
+            Style::default()
+                .row()
+                .wrap(FlexWrap::Wrap)
+                .max_width(Length::Percent(100.0))
+                .padding(Edges::all(8.0))
+                .gap(6.0),
+        );
+        tree.append_child(outer, wrap_row);
+        tracked.push(wrap_row);
+        for card_idx in 0..16usize {
+            let card: NodeId = tree.create_view(
+                Style::default()
+                    .column()
+                    .width(Length::Number(140.0))
+                    .padding(Edges::all(6.0))
+                    .margin(Edges::symmetric(0.0, 3.0))
+                    .gap(4.0),
+            );
+            tree.append_child(wrap_row, card);
+            tracked.push(card);
+            for line_idx in 0..8usize {
+                let txt: NodeId = tree.create_text(
+                    format!("Card {card_idx} line {line_idx} content"),
+                    Style::default()
+                        .font_size(12.0)
+                        .text_overflow(TextOverflow::Wrap),
+                );
+                tree.append_child(card, txt);
+                tracked.push(txt);
+            }
+        }
+        let grow_col: NodeId = tree.create_view(
+            Style::default()
+                .column()
+                .align(AlignItems::Start)
+                .width(Length::Percent(100.0))
+                .height(Length::Number(600.0))
+                .gap(4.0),
+        );
+        tree.append_child(outer, grow_col);
+        tracked.push(grow_col);
+        for slot_idx in 0..16usize {
+            let slot: NodeId = tree.create_view(
+                Style::default()
+                    .column()
+                    .flex_grow(1.0)
+                    .margin(Edges::symmetric(0.0, 4.0))
+                    .padding(Edges::all(4.0)),
+            );
+            tree.append_child(grow_col, slot);
+            tracked.push(slot);
+            for item_idx in 0..8usize {
+                let lbl: NodeId = tree.create_text(
+                    format!("Slot {slot_idx} item {item_idx}"),
+                    Style::default().font_size(12.0),
+                );
+                tree.append_child(slot, lbl);
+                tracked.push(lbl);
+            }
+        }
+        (tree, tracked, wrap_row)
+    }
+
+    let (mut serial_tree, serial_nodes, serial_wrap): (SceneTree, Vec<NodeId>, NodeId) =
+        build_wrapped_parallel_scene();
+    let (mut parallel_tree, parallel_nodes, parallel_wrap): (SceneTree, Vec<NodeId>, NodeId) =
+        build_wrapped_parallel_scene();
+    let pairs: Vec<(NodeId, NodeId)> = serial_nodes.into_iter().zip(parallel_nodes).collect();
+    let mut serial_engine: LayoutEngine = LayoutEngine::default();
+    let mut parallel_engine: LayoutEngine = LayoutEngine::default();
+    let narrow_vp: Size = Size::new(640.0, 900.0);
+    let _: LayoutStats = serial_engine.compute_serial(&mut serial_tree, narrow_vp);
+    let _: LayoutStats = parallel_engine.compute_parallel(&mut parallel_tree, narrow_vp);
+    assert_trees_layout_parity(&serial_tree, &parallel_tree, pairs.as_slice());
+    let wrap_w: f32 = parallel_tree
+        .get_node(parallel_wrap)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_width();
+    assert!(wrap_w >= 639.0);
+    let serial_wrap_w: f32 = serial_tree
+        .get_node(serial_wrap)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_width();
+    assert!((wrap_w - serial_wrap_w).abs() <= 0.01);
+    let wide_vp: Size = Size::new(4000.0, 900.0);
+    let _: LayoutStats = serial_engine.compute_serial(&mut serial_tree, wide_vp);
+    let _: LayoutStats = parallel_engine.compute_parallel(&mut parallel_tree, wide_vp);
+    assert_trees_layout_parity(&serial_tree, &parallel_tree, pairs.as_slice());
+}

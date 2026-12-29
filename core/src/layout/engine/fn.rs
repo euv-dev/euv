@@ -1715,7 +1715,9 @@ pub(crate) fn build_flex_pass1_probe_space(
         && frame.get_definite_height()
         && align == AlignItems::Stretch
         && (flags & FLEX_ITEM_HEIGHT_AUTO) != 0;
-    let probe_w: f32 = if stretch_w {
+    let subtract_margin_w: bool =
+        stretch_w || (flags & (FLEX_ITEM_WIDTH_AUTO | FLEX_ITEM_WIDTH_FIT_CONTENT)) != 0;
+    let probe_w: f32 = if subtract_margin_w {
         (inner_avail.get_width() - margin.horizontal()).max(0.0)
     } else {
         inner_avail.get_width()
@@ -1791,10 +1793,8 @@ pub(crate) fn build_flex_pass2_reprobe_space(
         frame.get_inner_avail().get_width()
     } else if is_row {
         item_size.get_width()
-    } else if stretched_definite_cross {
-        (cross_avail - margin.horizontal()).max(0.0)
     } else {
-        cross_avail
+        (cross_avail - margin.horizontal()).max(0.0)
     };
     let probe_h: f32 = if !stretch_ph && (flags & FLEX_ITEM_HEIGHT_PERCENT) != 0 {
         frame.get_inner_avail().get_height()

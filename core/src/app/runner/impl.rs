@@ -12966,7 +12966,14 @@ impl App {
         let mut guest_tick_render: bool = false;
         let mut guest_tick_animating: bool = false;
         if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
-            let _: Result<bool, GuestRuntimeError> = mgr.poll_staged();
+            if let Err(stage_err) = mgr.poll_staged() {
+                let stage_msg: String = stage_err.to_string();
+                let _: bool = SystemCapabilities::dispatch_native_action(
+                    APP_GUEST_LOG_NATIVE_ACTION,
+                    APP_GUEST_LOG_LEVEL_ERROR,
+                    &stage_msg,
+                );
+            }
             if mgr.has_staged_ready() {
                 let was_native: bool = mgr.active_runtime().is_none();
                 let staged_ver: String = mgr
@@ -13016,7 +13023,13 @@ impl App {
                         swapped_display_list = Some(staged_dl);
                         guest_is_active = true;
                     }
-                    Err(_) => {
+                    Err(commit_err) => {
+                        let commit_msg: String = commit_err.to_string();
+                        let _: bool = SystemCapabilities::dispatch_native_action(
+                            APP_GUEST_LOG_NATIVE_ACTION,
+                            APP_GUEST_LOG_LEVEL_ERROR,
+                            &commit_msg,
+                        );
                         guest_is_active = mgr.active_runtime().is_some();
                         if !guest_is_active && !was_native {
                             need_native_restore = true;

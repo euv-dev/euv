@@ -27,7 +27,7 @@ pub struct GuestRuntimeConfig {
     /// Maximum queued host events retained in the hot-swap ring buffer.
     #[get(type(copy))]
     pub(crate) event_buffer_cap: usize,
-    /// Whether runtime traps or cold-start boot counters automatically roll back to an older version (defaults to `true`).
+    /// Whether runtime traps or cold-start boot counters automatically roll back to an older version (defaults to `false`).
     #[get(type(copy))]
     pub(crate) auto_rollback: bool,
 }
@@ -295,4 +295,6 @@ pub struct GuestHotSwapManager {
     /// In-memory content-addressed WASM blob cache keyed by lowercase SHA-256 for zero-disk switching (e.g. Web).
     #[debug(skip)]
     pub(crate) version_blobs: HashMap<String, Vec<u8>>,
+    /// Most recent staging or frame-boundary commit failure diagnostic surfaced to host updaters.
+    pub(crate) last_error: Option<String>,
 }

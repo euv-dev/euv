@@ -376,6 +376,21 @@ impl<'a> WireCursor<'a> {
         Self { bytes, pos: 0 }
     }
 
+    /// Returns the number of unread bytes remaining in this wire cursor.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Cursor reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Remaining unread byte count.
+    #[must_use]
+    pub(crate) const fn remaining(&self) -> usize {
+        let Self { bytes, pos } = self;
+        bytes.len().saturating_sub(*pos)
+    }
+
     /// Reads an exact slice of `len` bytes without panicking.
     ///
     /// # Arguments
@@ -2160,10 +2175,12 @@ impl GuestHostEventCodec {
         let modifiers: Modifiers = Self::read_modifiers(cursor)?;
         let mut pe: PointerEvent =
             PointerEvent::new(pointer_id, device, position, button, pressure, modifiers);
-        let has_raw: bool = cursor.read_bool(ABI_FIELD_POINTER_RAW_DELTA)?;
-        if has_raw {
-            let raw_delta: Point = cursor.read_point(ABI_FIELD_POINTER_RAW_DELTA)?;
-            pe.set_raw_delta(Some(raw_delta));
+        if cursor.remaining() > 0 {
+            let has_raw: bool = cursor.read_bool(ABI_FIELD_POINTER_RAW_DELTA)?;
+            if has_raw {
+                let raw_delta: Point = cursor.read_point(ABI_FIELD_POINTER_RAW_DELTA)?;
+                pe.set_raw_delta(Some(raw_delta));
+            }
         }
         Ok(pe)
     }

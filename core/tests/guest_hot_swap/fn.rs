@@ -3647,9 +3647,8 @@ fn guest_sdk_host_render_reentrant_host_measure_text_and_alloc_never_panics() {
 #[test]
 fn no_auto_rollback_preserves_active_version_and_supports_manual_history_switch() {
     let default_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
-    assert!(default_cfg.get_auto_rollback());
-    let mut manual_cfg: GuestRuntimeConfig = default_cfg;
-    let _: &mut GuestRuntimeConfig = manual_cfg.set_auto_rollback(false);
+    assert!(!default_cfg.get_auto_rollback());
+    let manual_cfg: GuestRuntimeConfig = default_cfg;
     assert!(!manual_cfg.get_auto_rollback());
     let temp_dir: PathBuf = make_temp_persistence_dir("no_auto_rb_history");
     let store: GuestPersistenceStore = GuestPersistenceStore::new(&temp_dir);
@@ -3718,7 +3717,7 @@ fn no_auto_rollback_preserves_active_version_and_supports_manual_history_switch(
         ));
     }
     let pinned_even_when_builtin_newer: GuestBootDecision = store
-        .prepare_cold_start_with_policy("9.9.9", None, false)
+        .prepare_cold_start("9.9.9", None)
         .expect("cold start honors pinned active version");
     assert!(matches!(
         pinned_even_when_builtin_newer,
@@ -3809,8 +3808,9 @@ fn no_auto_rollback_preserves_active_version_and_supports_manual_history_switch(
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn default_auto_rollback_recovers_from_runtime_trap_and_cold_start_crash_loop() {
-    let default_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
-    assert!(default_cfg.get_auto_rollback());
+    let mut auto_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+    assert!(!auto_cfg.get_auto_rollback());
+    let _: &mut GuestRuntimeConfig = auto_cfg.set_auto_rollback(true);
     let temp_dir: PathBuf = make_temp_persistence_dir("default_auto_rb");
     let store: GuestPersistenceStore = GuestPersistenceStore::new(&temp_dir);
     let wasm_lkg: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
@@ -3825,7 +3825,7 @@ fn default_auto_rollback_recovers_from_runtime_trap_and_cold_start_crash_loop() 
     });
     let sha_trap: String = sha256_hex(&wasm_trap);
     let mut mgr: GuestHotSwapManager =
-        GuestHotSwapManager::new(default_cfg).with_persistence(store.clone());
+        GuestHotSwapManager::new(auto_cfg).with_persistence(store.clone());
     mgr.load_initial(
         wasm_lkg.clone(),
         "1.1.0".to_string(),
@@ -3877,7 +3877,7 @@ fn default_auto_rollback_recovers_from_runtime_trap_and_cold_start_crash_loop() 
         .expect("persist crash loop candidate");
     for _ in 0..GUEST_MAX_BOOT_ATTEMPTS {
         let attempt: GuestBootDecision = store
-            .prepare_cold_start("1.0.0", None)
+            .prepare_cold_start_with_policy("1.0.0", None, true)
             .expect("boot attempt within budget");
         assert!(matches!(
             attempt,
@@ -3886,7 +3886,7 @@ fn default_auto_rollback_recovers_from_runtime_trap_and_cold_start_crash_loop() 
         ));
     }
     let recovered: GuestBootDecision = store
-        .prepare_cold_start("1.0.0", None)
+        .prepare_cold_start_with_policy("1.0.0", None, true)
         .expect("crash loop rollback");
     assert!(matches!(
         recovered,
@@ -4249,4 +4249,189 @@ fn guest_persistence_version_history_controller_sync_and_v1_compat_coverage() {
         })
     ));
     let _: Result<(), io::Error> = fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn restore_persisted_app_wasm_is_idempotent_while_staging_and_rebinds_persistence_dir() {
+    let dir_old: PathBuf = make_temp_persistence_dir("idempotent_old");
+    let dir_new: PathBuf = make_temp_persistence_dir("idempotent_new");
+    let store_new: GuestPersistenceStore = GuestPersistenceStore::new(&dir_new);
+    let wasm_v1: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 6,
+        ..WasmGuestSpec::default()
+    });
+    let sha_v1: String = sha256_hex(&wasm_v1);
+    let _: GuestPersistenceMetadata = store_new
+        .record_active_with_source(
+            "0.78.3",
+            &sha_v1,
+            "",
+            GUEST_SOURCE_GITHUB,
+            "euv-dev/euv",
+            &wasm_v1,
+        )
+        .expect("record persisted active in target dir");
+    let mut auto_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+    let _: &mut GuestRuntimeConfig = auto_cfg.set_auto_rollback(true);
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+        GuestHotSwapManager::new(auto_cfg).with_persistence(GuestPersistenceStore::new(&dir_old)),
+    ));
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.78.0".to_string());
+    ctrl.set_download_dir(dir_new.clone());
+    ctrl.bind_guest_hot_swap(Rc::clone(&mgr_rc));
+    let first: Option<ReleaseUpdateSnapshot> = ctrl.restore_persisted_app_wasm();
+    assert!(first.is_some());
+    let second: Option<ReleaseUpdateSnapshot> = ctrl.restore_persisted_app_wasm();
+    assert!(second.is_none());
+    let meta_after: GuestPersistenceMetadata = store_new
+        .load_metadata()
+        .expect("load metadata")
+        .expect("metadata exists");
+    assert_eq!(meta_after.get_boot_attempts(), 1);
+    for _ in 0..200 {
+        if mgr_rc.borrow_mut().poll_staged().unwrap_or(false) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    let _: DisplayList = mgr_rc
+        .borrow_mut()
+        .commit_staged_swap(
+            &sample_host_init("0.78.3"),
+            Box::new(NoopGuestHostBridge::new()),
+            Size::new(240.0, 160.0),
+            1.0,
+        )
+        .expect("commit restored v1");
+    let third: Option<ReleaseUpdateSnapshot> = ctrl.restore_persisted_app_wasm();
+    assert!(third.is_none());
+    for _ in 0..GUEST_HEALTH_CONFIRM_FRAMES {
+        mgr_rc.borrow_mut().record_presented_frame();
+    }
+    let confirmed: GuestPersistenceMetadata = store_new
+        .load_metadata()
+        .expect("load confirmed metadata")
+        .expect("confirmed metadata exists");
+    assert!(confirmed.get_health_confirmed());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir_old);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir_new);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn stage_and_commit_failures_surface_error_in_updater_snapshot_and_manual_switch_clears_quarantine()
+{
+    let temp_dir: PathBuf = make_temp_persistence_dir("stage_err_and_unquarantine");
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(&temp_dir);
+    let wasm_good: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 10,
+        ..WasmGuestSpec::default()
+    });
+    let sha_good: String = sha256_hex(&wasm_good);
+    let _: GuestPersistenceMetadata = store
+        .record_active_with_source(
+            "0.78.1",
+            &sha_good,
+            "",
+            GUEST_SOURCE_GITHUB,
+            "euv-dev/euv",
+            &wasm_good,
+        )
+        .expect("record good");
+    let quarantined_meta: GuestPersistenceMetadata = store
+        .quarantine_and_rollback(&sha_good)
+        .expect("quarantine good");
+    assert!(
+        quarantined_meta
+            .get_quarantined_sha256s()
+            .iter()
+            .any(|h: &String| h == &sha_good)
+    );
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+        GuestHotSwapManager::new(GuestRuntimeConfig::default()).with_persistence(store.clone()),
+    ));
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.78.0".to_string());
+    ctrl.set_download_dir(temp_dir.clone());
+    ctrl.bind_guest_hot_swap(Rc::clone(&mgr_rc));
+    let switched: ReleaseUpdateSnapshot = ctrl
+        .switch_to_version(&sha_good)
+        .expect("manual switch clears quarantine");
+    assert_eq!(switched.effective_version(), "0.78.1");
+    for _ in 0..200 {
+        if mgr_rc.borrow_mut().poll_staged().unwrap_or(false) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    let _: DisplayList = mgr_rc
+        .borrow_mut()
+        .commit_staged_swap(
+            &sample_host_init("0.78.1"),
+            Box::new(NoopGuestHostBridge::new()),
+            Size::new(240.0, 160.0),
+            1.0,
+        )
+        .expect("commit switched good");
+    let after_switch_meta: GuestPersistenceMetadata = store
+        .load_metadata()
+        .expect("load after switch")
+        .expect("meta exists");
+    assert!(
+        !after_switch_meta
+            .get_quarantined_sha256s()
+            .iter()
+            .any(|h: &String| h == &sha_good)
+    );
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(240, 160).set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(app_cfg).expect("headless app");
+    app.enable_guest_hot_swap(Rc::clone(&mgr_rc));
+    mgr_rc
+        .borrow_mut()
+        .stage_wasm_bytes_async(b"not-valid-wasm".to_vec(), "0.78.9".to_string(), None, None)
+        .expect("queue invalid wasm compile");
+    for _ in 0..200 {
+        let _: FrameStats = app.step_frame().expect("step frame");
+        if !mgr_rc.borrow().is_staging() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+    let failed_snap: ReleaseUpdateSnapshot = ctrl
+        .poll(None, RELEASE_HOT_UPDATE_SLOT)
+        .expect("poll surfaces compile error");
+    assert_eq!(failed_snap.get_phase(), ReleaseUpdatePhase::Failed);
+    assert!(!failed_snap.get_error().is_empty());
+    assert!(ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT).is_none());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn guest_pointer_event_decodes_legacy_wire_without_raw_delta_tail() {
+    let mut full_pe: PointerEvent = PointerEvent::mouse(42.5, 84.25);
+    let _: &mut PointerEvent = full_pe.set_raw_delta(Some(Point::new(3.5, -2.0)));
+    let full_ev: GuestHostEvent =
+        GuestHostEvent::Window(WindowEvent::PointerMove(WindowId::new(7), full_pe));
+    let mut full_wire: Vec<u8> = Vec::new();
+    GuestHostEventCodec::encode(&full_ev, &mut full_wire).expect("encode full pointer");
+    let decoded_full: GuestHostEvent =
+        GuestHostEventCodec::decode(&full_wire).expect("decode full pointer");
+    assert_eq!(decoded_full, full_ev);
+    let plain_ev: GuestHostEvent = GuestHostEvent::Window(WindowEvent::PointerDown(
+        WindowId::new(7),
+        PointerEvent::touch(9, 120.0, 240.0),
+    ));
+    let mut legacy_wire: Vec<u8> = Vec::new();
+    GuestHostEventCodec::encode(&plain_ev, &mut legacy_wire).expect("encode plain pointer");
+    assert_eq!(legacy_wire.last().copied(), Some(0));
+    let _: Option<u8> = legacy_wire.pop();
+    let decoded_legacy: GuestHostEvent =
+        GuestHostEventCodec::decode(&legacy_wire).expect("decode legacy pointer without has_raw");
+    assert_eq!(decoded_legacy, plain_ev);
 }
