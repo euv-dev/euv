@@ -1824,7 +1824,7 @@ pub(crate) fn wasm_body_calls_any_func(body: &[u8], targets: &HashSet<u32>) -> b
                     {
                         return false;
                     }
-                    if (0x54..=0x5d).contains(&sub) {
+                    if (0x54..=0x5b).contains(&sub) {
                         pos = pos.saturating_add(1);
                     }
                 } else if sub == 12 || sub == 13 {
@@ -2100,6 +2100,433 @@ pub(crate) fn stub_dead_wasm_bindgen_callers(wasm_bytes: &[u8]) -> (Vec<u8>, boo
     }
 }
 
+/// Copies a WebAssembly expression up to its matching `end` (`0x0b`) while remapping `call`, `return_call`, and `ref.func` function indices via `func_map`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Source WebAssembly binary slice containing the expression.
+/// - `&mut usize` - Mutable cursor starting at the first opcode of the expression.
+/// - `&[u32]` - Total old-to-new function index remap table.
+/// - `&mut Vec<u8>` - Destination buffer receiving the remapped expression bytes.
+///
+/// # Returns
+///
+/// - `Option<()>` - `Some(())` when the expression terminated cleanly at its matching `0x0b` opcode.
+fn remap_wasm_expr_funcs(
+    bytes: &[u8],
+    pos: &mut usize,
+    func_map: &[u32],
+    out: &mut Vec<u8>,
+) -> Option<()> {
+    let mut depth: usize = 0;
+    while let Some(&op) = bytes.get(*pos) {
+        let instr_start: usize = *pos;
+        *pos += 1;
+        if op == 0x0b {
+            out.push(0x0b);
+            if depth == 0 {
+                return Some(());
+            }
+            depth -= 1;
+            continue;
+        }
+        if op == 0x10 || op == 0x12 || op == 0xd2 {
+            let old_idx: u32 = read_wasm_leb_u32(bytes, pos)?;
+            let new_idx: u32 = *func_map.get(old_idx as usize)?;
+            out.push(op);
+            push_wasm_leb_u32(out, new_idx);
+            continue;
+        }
+        match op {
+            0x02..=0x04 => {
+                depth = depth.saturating_add(1);
+                let bt: u8 = *bytes.get(*pos)?;
+                if [0x40, 0x7f, 0x7e, 0x7d, 0x7c, 0x7b, 0x70, 0x6f].contains(&bt) {
+                    *pos += 1;
+                } else if !skip_wasm_sleb(bytes, pos) {
+                    return None;
+                }
+            }
+            0x0c..=0x0d | 0x3f..=0x40 => {
+                let _: u32 = read_wasm_leb_u32(bytes, pos)?;
+            }
+            0x20..=0x26 => {
+                let _: u32 = read_wasm_leb_u32(bytes, pos)?;
+            }
+            0x0e => {
+                let cnt: u32 = read_wasm_leb_u32(bytes, pos)?;
+                for _ in 0..=cnt {
+                    let _: u32 = read_wasm_leb_u32(bytes, pos)?;
+                }
+            }
+            0x11 | 0x13 => {
+                let _: u32 = read_wasm_leb_u32(bytes, pos)?;
+                let _: u32 = read_wasm_leb_u32(bytes, pos)?;
+            }
+            0x28..=0x3e => {
+                let _: u32 = read_wasm_leb_u32(bytes, pos)?;
+                let _: u32 = read_wasm_leb_u32(bytes, pos)?;
+            }
+            0x1c => {
+                let cnt: u32 = read_wasm_leb_u32(bytes, pos)?;
+                *pos = pos.saturating_add(cnt as usize);
+            }
+            0x41 | 0x42 => {
+                if !skip_wasm_sleb(bytes, pos) {
+                    return None;
+                }
+            }
+            0xd0 => {
+                if !skip_wasm_sleb(bytes, pos) {
+                    return None;
+                }
+            }
+            0x43 => *pos = pos.saturating_add(4),
+            0x44 => *pos = pos.saturating_add(8),
+            0xfc => {
+                let sub: u32 = read_wasm_leb_u32(bytes, pos)?;
+                if [8, 10, 12, 14].contains(&sub) {
+                    let _: u32 = read_wasm_leb_u32(bytes, pos)?;
+                    let _: u32 = read_wasm_leb_u32(bytes, pos)?;
+                } else if [9, 11, 13, 15, 16, 17].contains(&sub) {
+                    let _: u32 = read_wasm_leb_u32(bytes, pos)?;
+                }
+            }
+            0xfd => {
+                let sub: u32 = read_wasm_leb_u32(bytes, pos)?;
+                if sub <= 11 || (0x54..=0x5d).contains(&sub) {
+                    let _: u32 = read_wasm_leb_u32(bytes, pos)?;
+                    let _: u32 = read_wasm_leb_u32(bytes, pos)?;
+                    if (0x54..=0x5b).contains(&sub) {
+                        *pos = pos.saturating_add(1);
+                    }
+                } else if sub == 12 || sub == 13 {
+                    *pos = pos.saturating_add(16);
+                } else if (0x15..=0x22).contains(&sub) {
+                    *pos = pos.saturating_add(1);
+                }
+            }
+            0xfe => {
+                let sub: u32 = read_wasm_leb_u32(bytes, pos)?;
+                if sub == 3 {
+                    *pos = pos.saturating_add(1);
+                } else {
+                    let _: u32 = read_wasm_leb_u32(bytes, pos)?;
+                    let _: u32 = read_wasm_leb_u32(bytes, pos)?;
+                }
+            }
+            _ => {}
+        }
+        if *pos > bytes.len() {
+            return None;
+        }
+        out.extend_from_slice(&bytes[instr_start..*pos]);
+    }
+    None
+}
+
+/// Remaps all function indices and `ref.func` expressions inside a WebAssembly Element section payload.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw Element section payload bytes.
+/// - `&[u32]` - Total old-to-new function index remap table.
+///
+/// # Returns
+///
+/// - `Option<Vec<u8>>` - Rewritten Element section payload, or `None` if malformed.
+fn remap_wasm_elem_section(payload: &[u8], func_map: &[u32]) -> Option<Vec<u8>> {
+    let mut cursor: usize = 0;
+    let seg_count: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+    let mut out: Vec<u8> = Vec::with_capacity(payload.len());
+    push_wasm_leb_u32(&mut out, seg_count);
+    for _ in 0..seg_count {
+        let flags: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+        if flags > 7 {
+            return None;
+        }
+        push_wasm_leb_u32(&mut out, flags);
+        if (flags & 1) == 0 {
+            if (flags & 2) != 0 {
+                let table_idx: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+                push_wasm_leb_u32(&mut out, table_idx);
+            }
+            remap_wasm_expr_funcs(payload, &mut cursor, func_map, &mut out)?;
+        }
+        if (flags & 3) != 0 {
+            let kind_byte: u8 = *payload.get(cursor)?;
+            cursor += 1;
+            out.push(kind_byte);
+        }
+        let item_count: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+        push_wasm_leb_u32(&mut out, item_count);
+        if (flags & 4) == 0 {
+            for _ in 0..item_count {
+                let old_idx: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+                let new_idx: u32 = *func_map.get(old_idx as usize)?;
+                push_wasm_leb_u32(&mut out, new_idx);
+            }
+        } else {
+            for _ in 0..item_count {
+                remap_wasm_expr_funcs(payload, &mut cursor, func_map, &mut out)?;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Attempts to convert dead `__wbindgen_*` function imports into appended trapping local functions and remap all WebAssembly function indices.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Guest `.wasm` binary bytes after export stripping and dead caller stubbing.
+///
+/// # Returns
+///
+/// - `Option<Vec<u8>>` - Rewritten `.wasm` bytes when at least one dead `__wbindgen_*` import was internalized, or `None` when unchanged or malformed.
+fn try_internalize_dead_wasm_bindgen_imports(wasm_bytes: &[u8]) -> Option<Vec<u8>> {
+    if wasm_bytes.len() < GUEST_WASM_MAGIC_HEADER.len()
+        || wasm_bytes[..GUEST_WASM_MAGIC_HEADER.len()] != GUEST_WASM_MAGIC_HEADER
+    {
+        return None;
+    }
+    let mut pos: usize = GUEST_WASM_MAGIC_HEADER.len();
+    let mut sections: Vec<(u8, &[u8])> = Vec::new();
+    let mut kept_imports: Vec<&[u8]> = Vec::new();
+    let mut dead_func_imports: Vec<(u32, u32)> = Vec::new();
+    let mut kept_func_import_old: Vec<u32> = Vec::new();
+    let mut total_func_imports: u32 = 0;
+    let mut defined_func_count: Option<u32> = None;
+    let mut has_code_section: bool = false;
+    while pos < wasm_bytes.len() {
+        let section_id: u8 = wasm_bytes[pos];
+        pos += 1;
+        let section_len: u32 = read_wasm_leb_u32(wasm_bytes, &mut pos)?;
+        let end: usize = pos.saturating_add(section_len as usize);
+        let payload: &[u8] = wasm_bytes.get(pos..end)?;
+        pos = end;
+        sections.push((section_id, payload));
+        if section_id == GUEST_WASM_SECTION_IMPORT {
+            let mut cursor: usize = 0;
+            let import_count: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+            for _ in 0..import_count {
+                let entry_start: usize = cursor;
+                let mod_len: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+                let mod_end: usize = cursor.saturating_add(mod_len as usize);
+                let mod_str: &str = from_utf8(payload.get(cursor..mod_end)?).unwrap_or("");
+                cursor = mod_end;
+                let name_len: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+                cursor = cursor.saturating_add(name_len as usize);
+                let kind: u8 = *payload.get(cursor)?;
+                cursor += 1;
+                match kind {
+                    0 => {
+                        let type_idx: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+                        if mod_str.starts_with(GUEST_WASM_DEAD_BINDGEN_MODULE_PREFIX) {
+                            dead_func_imports.push((total_func_imports, type_idx));
+                        } else {
+                            kept_func_import_old.push(total_func_imports);
+                            kept_imports.push(&payload[entry_start..cursor]);
+                        }
+                        total_func_imports = total_func_imports.saturating_add(1);
+                    }
+                    1 | 2 => {
+                        if kind == 1 {
+                            cursor = cursor.saturating_add(1);
+                        }
+                        let flags: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+                        let _: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+                        if (flags & 1) != 0 {
+                            let _: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+                        }
+                        kept_imports.push(payload.get(entry_start..cursor)?);
+                    }
+                    3 => {
+                        cursor = cursor.saturating_add(2);
+                        kept_imports.push(payload.get(entry_start..cursor)?);
+                    }
+                    _ => return None,
+                }
+            }
+        } else if section_id == GUEST_WASM_SECTION_FUNCTION {
+            let mut cursor: usize = 0;
+            defined_func_count = read_wasm_leb_u32(payload, &mut cursor);
+        } else if section_id == GUEST_WASM_SECTION_CODE {
+            has_code_section = true;
+        }
+    }
+    let def_count: u32 = defined_func_count?;
+    if dead_func_imports.is_empty() || !has_code_section {
+        return None;
+    }
+    let total_funcs: usize = (total_func_imports as usize).saturating_add(def_count as usize);
+    let mut func_map: Vec<u32> = vec![0; total_funcs];
+    let kept_imp_count: u32 = kept_func_import_old.len() as u32;
+    for (new_rank, &old_idx) in kept_func_import_old.iter().enumerate() {
+        func_map[old_idx as usize] = new_rank as u32;
+    }
+    for local_idx in 0..def_count {
+        let old_idx: u32 = total_func_imports.saturating_add(local_idx);
+        func_map[old_idx as usize] = kept_imp_count.saturating_add(local_idx);
+    }
+    let dead_base: u32 = kept_imp_count.saturating_add(def_count);
+    for (dead_rank, &(old_idx, _)) in dead_func_imports.iter().enumerate() {
+        func_map[old_idx as usize] = dead_base.saturating_add(dead_rank as u32);
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(wasm_bytes.len());
+    out.extend_from_slice(&GUEST_WASM_MAGIC_HEADER);
+    for (section_id, payload) in sections.into_iter() {
+        if section_id == GUEST_WASM_SECTION_CUSTOM {
+            let mut cursor: usize = 0;
+            let custom_name: &str = read_wasm_leb_u32(payload, &mut cursor)
+                .and_then(|len: u32| payload.get(cursor..cursor.saturating_add(len as usize)))
+                .and_then(|raw: &[u8]| from_utf8(raw).ok())
+                .unwrap_or("");
+            if custom_name == GUEST_WASM_CUSTOM_NAME
+                || custom_name == GUEST_WASM_CUSTOM_BINDGEN_UNSTABLE
+            {
+                continue;
+            }
+            out.push(section_id);
+            push_wasm_leb_u32(&mut out, payload.len() as u32);
+            out.extend_from_slice(payload);
+        } else if section_id == GUEST_WASM_SECTION_IMPORT {
+            let mut new_payload: Vec<u8> = Vec::with_capacity(payload.len());
+            push_wasm_leb_u32(&mut new_payload, kept_imports.len() as u32);
+            for entry in kept_imports.iter() {
+                new_payload.extend_from_slice(entry);
+            }
+            out.push(section_id);
+            push_wasm_leb_u32(&mut out, new_payload.len() as u32);
+            out.extend_from_slice(&new_payload);
+        } else if section_id == GUEST_WASM_SECTION_FUNCTION {
+            let mut cursor: usize = 0;
+            let old_cnt: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+            let mut new_payload: Vec<u8> =
+                Vec::with_capacity(payload.len().saturating_add(dead_func_imports.len() * 5));
+            push_wasm_leb_u32(
+                &mut new_payload,
+                old_cnt.saturating_add(dead_func_imports.len() as u32),
+            );
+            new_payload.extend_from_slice(&payload[cursor..]);
+            for &(_, type_idx) in dead_func_imports.iter() {
+                push_wasm_leb_u32(&mut new_payload, type_idx);
+            }
+            out.push(section_id);
+            push_wasm_leb_u32(&mut out, new_payload.len() as u32);
+            out.extend_from_slice(&new_payload);
+        } else if section_id == GUEST_WASM_SECTION_GLOBAL {
+            let mut cursor: usize = 0;
+            let glob_cnt: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+            let mut new_payload: Vec<u8> = Vec::with_capacity(payload.len());
+            push_wasm_leb_u32(&mut new_payload, glob_cnt);
+            for _ in 0..glob_cnt {
+                new_payload.extend_from_slice(payload.get(cursor..cursor + 2)?);
+                cursor += 2;
+                remap_wasm_expr_funcs(payload, &mut cursor, &func_map, &mut new_payload)?;
+            }
+            out.push(section_id);
+            push_wasm_leb_u32(&mut out, new_payload.len() as u32);
+            out.extend_from_slice(&new_payload);
+        } else if section_id == GUEST_WASM_SECTION_EXPORT {
+            let mut cursor: usize = 0;
+            let exp_cnt: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+            let mut new_payload: Vec<u8> = Vec::with_capacity(payload.len());
+            push_wasm_leb_u32(&mut new_payload, exp_cnt);
+            for _ in 0..exp_cnt {
+                let entry_start: usize = cursor;
+                let name_len: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+                cursor = cursor.saturating_add(name_len as usize);
+                let kind: u8 = *payload.get(cursor)?;
+                cursor += 1;
+                new_payload.extend_from_slice(&payload[entry_start..cursor]);
+                let idx: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+                let mapped: u32 = if kind == 0 {
+                    *func_map.get(idx as usize)?
+                } else {
+                    idx
+                };
+                push_wasm_leb_u32(&mut new_payload, mapped);
+            }
+            out.push(section_id);
+            push_wasm_leb_u32(&mut out, new_payload.len() as u32);
+            out.extend_from_slice(&new_payload);
+        } else if section_id == GUEST_WASM_SECTION_START {
+            let mut cursor: usize = 0;
+            let start_idx: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+            let mapped: u32 = *func_map.get(start_idx as usize)?;
+            let mut new_payload: Vec<u8> = Vec::with_capacity(5);
+            push_wasm_leb_u32(&mut new_payload, mapped);
+            out.push(section_id);
+            push_wasm_leb_u32(&mut out, new_payload.len() as u32);
+            out.extend_from_slice(&new_payload);
+        } else if section_id == GUEST_WASM_SECTION_ELEMENT {
+            let new_payload: Vec<u8> = remap_wasm_elem_section(payload, &func_map)?;
+            out.push(section_id);
+            push_wasm_leb_u32(&mut out, new_payload.len() as u32);
+            out.extend_from_slice(&new_payload);
+        } else if section_id == GUEST_WASM_SECTION_CODE {
+            let mut cursor: usize = 0;
+            let body_cnt: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+            let mut new_payload: Vec<u8> =
+                Vec::with_capacity(payload.len().saturating_add(dead_func_imports.len() * 8));
+            push_wasm_leb_u32(
+                &mut new_payload,
+                body_cnt.saturating_add(dead_func_imports.len() as u32),
+            );
+            for _ in 0..body_cnt {
+                let body_len: u32 = read_wasm_leb_u32(payload, &mut cursor)?;
+                let body_end: usize = cursor.saturating_add(body_len as usize);
+                let body: &[u8] = payload.get(cursor..body_end)?;
+                cursor = body_end;
+                let mut bpos: usize = 0;
+                let local_groups: u32 = read_wasm_leb_u32(body, &mut bpos)?;
+                for _ in 0..local_groups {
+                    let _: u32 = read_wasm_leb_u32(body, &mut bpos)?;
+                    let _: u8 = *body.get(bpos)?;
+                    bpos += 1;
+                }
+                let mut new_body: Vec<u8> = Vec::with_capacity(body.len());
+                new_body.extend_from_slice(&body[..bpos]);
+                remap_wasm_expr_funcs(body, &mut bpos, &func_map, &mut new_body)?;
+                if bpos != body.len() {
+                    return None;
+                }
+                push_wasm_leb_u32(&mut new_payload, new_body.len() as u32);
+                new_payload.extend_from_slice(&new_body);
+            }
+            for _ in 0..dead_func_imports.len() {
+                push_wasm_leb_u32(&mut new_payload, GUEST_WASM_UNREACHABLE_BODY.len() as u32);
+                new_payload.extend_from_slice(&GUEST_WASM_UNREACHABLE_BODY);
+            }
+            out.push(section_id);
+            push_wasm_leb_u32(&mut out, new_payload.len() as u32);
+            out.extend_from_slice(&new_payload);
+        } else {
+            out.push(section_id);
+            push_wasm_leb_u32(&mut out, payload.len() as u32);
+            out.extend_from_slice(payload);
+        }
+    }
+    Some(out)
+}
+
+/// Converts dead `__wbindgen_*` function imports into appended trapping local functions and remaps all WebAssembly function indices in pure Rust so guest bundles pass ABI v2 verification even without `wasm-opt`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Guest `.wasm` binary bytes after export stripping and dead caller stubbing.
+///
+/// # Returns
+///
+/// - `(Vec<u8>, bool)` - Sanitized `.wasm` bytes and `true` when at least one dead `__wbindgen_*` import was internalized.
+pub(crate) fn internalize_dead_wasm_bindgen_imports(wasm_bytes: &[u8]) -> (Vec<u8>, bool) {
+    match try_internalize_dead_wasm_bindgen_imports(wasm_bytes) {
+        Some(rewritten) => (rewritten, true),
+        None => (wasm_bytes.to_vec(), false),
+    }
+}
+
 /// Runs binaryen `wasm-opt` dead-code elimination (and optional `-Oz` size optimization) on a guest `.wasm` file atomically.
 ///
 /// # Arguments
@@ -2173,8 +2600,10 @@ pub(crate) fn build_guest_wasm_app(
         }
     };
     let initial_bytes: Vec<u8> = fs::read(&source_wasm)?;
-    let (sanitized_bytes, stripped_exports): (Vec<u8>, bool) =
-        strip_non_abi_guest_wasm_exports(&initial_bytes);
+    let (stripped_bytes, _): (Vec<u8>, bool) = strip_non_abi_guest_wasm_exports(&initial_bytes);
+    let (stubbed_bytes, _): (Vec<u8>, bool) = stub_dead_wasm_bindgen_callers(&stripped_bytes);
+    let (sanitized_bytes, _): (Vec<u8>, bool) =
+        internalize_dead_wasm_bindgen_imports(&stubbed_bytes);
     let out_path: PathBuf = match config.try_get_out_path() {
         Some(explicit) => explicit.clone(),
         None => {
@@ -2197,23 +2626,9 @@ pub(crate) fn build_guest_wasm_app(
         "{}{GUEST_BUILD_WASM_OPT_TMP_SUFFIX}",
         out_path.display()
     ));
-    if (optimize_size || stripped_exports)
-        && run_guest_wasm_opt_dce(&out_path, &opt_tmp, optimize_size)
-    {
+    if optimize_size && run_guest_wasm_opt_dce(&out_path, &opt_tmp, true) {
         final_bytes = fs::read(&out_path)?;
-        wasm_opt_applied = optimize_size;
-    }
-    let (stubbed_bytes, stubbed_dead_callers): (Vec<u8>, bool) =
-        stub_dead_wasm_bindgen_callers(&final_bytes);
-    if stubbed_dead_callers {
-        atomic_write_synced(&out_path, &stubbed_bytes)?;
-        final_bytes = stubbed_bytes;
-        if run_guest_wasm_opt_dce(&out_path, &opt_tmp, optimize_size) {
-            final_bytes = fs::read(&out_path)?;
-            if optimize_size {
-                wasm_opt_applied = true;
-            }
-        }
+        wasm_opt_applied = true;
     }
     let (abi_version, sha256, verified_exports): (u32, String, Vec<String>) =
         validate_guest_wasm_bytes(&final_bytes, &normalized_ver)?;

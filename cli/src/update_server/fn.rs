@@ -326,6 +326,7 @@ pub(crate) fn start_update_server(config: UpdateServerConfig) -> io::Result<Upda
                 Err(err) => return Err(err),
             };
             let candidate_addr: SocketAddr = probe.local_addr()?;
+            drop(probe);
             if candidate_addr.ip().is_unspecified() {
                 let loopback_host: &str = if candidate_addr.is_ipv6() {
                     "::1"
@@ -335,14 +336,12 @@ pub(crate) fn start_update_server(config: UpdateServerConfig) -> io::Result<Upda
                 match bind_single_tcp_listener(loopback_host, candidate_addr.port()) {
                     Ok(loopback_probe) => drop(loopback_probe),
                     Err(err) if err.kind() == ErrorKind::AddrInUse => {
-                        drop(probe);
                         last_err = Some(err);
                         continue;
                     }
                     Err(_) => {}
                 }
             }
-            drop(probe);
             register_server_state_for_addr(candidate_addr, Arc::clone(&state));
             let mut server_cfg: ServerConfig = ServerConfig::default();
             server_cfg.set_address(candidate_addr.to_string());

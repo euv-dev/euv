@@ -92,12 +92,26 @@ pub(crate) const GUEST_DRY_RUN_LOCALE: &str = "en-US";
 /// Canonical 8-byte WebAssembly binary magic and version 1 header.
 pub(crate) const GUEST_WASM_MAGIC_HEADER: [u8; 8] =
     [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+/// WebAssembly binary section ID for Custom sections.
+pub(crate) const GUEST_WASM_SECTION_CUSTOM: u8 = 0;
 /// WebAssembly binary section ID for the Import section.
 pub(crate) const GUEST_WASM_SECTION_IMPORT: u8 = 2;
+/// WebAssembly binary section ID for the Function section.
+pub(crate) const GUEST_WASM_SECTION_FUNCTION: u8 = 3;
+/// WebAssembly binary section ID for the Global section.
+pub(crate) const GUEST_WASM_SECTION_GLOBAL: u8 = 6;
 /// WebAssembly binary section ID for the Export section.
 pub(crate) const GUEST_WASM_SECTION_EXPORT: u8 = 7;
+/// WebAssembly binary section ID for the Start section.
+pub(crate) const GUEST_WASM_SECTION_START: u8 = 8;
+/// WebAssembly binary section ID for the Element section.
+pub(crate) const GUEST_WASM_SECTION_ELEMENT: u8 = 9;
 /// WebAssembly binary section ID for the Code section.
 pub(crate) const GUEST_WASM_SECTION_CODE: u8 = 10;
+/// Custom section name for WebAssembly debug symbol names dropped when remapping function indices.
+pub(crate) const GUEST_WASM_CUSTOM_NAME: &str = "name";
+/// Custom section name emitted by `wasm-bindgen` that is unused in standalone `guest-wasm` bundles.
+pub(crate) const GUEST_WASM_CUSTOM_BINDGEN_UNSTABLE: &str = "__wasm_bindgen_unstable";
 /// Export name prefix preserved for Full-App Dynamic WASM ABI v2 guest entrypoints.
 pub(crate) const GUEST_WASM_EXPORT_PREFIX: &str = "euv_app_";
 /// Import module prefix identifying dead `wasm-bindgen` glue that has no browser host in `guest-wasm`.

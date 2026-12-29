@@ -1978,9 +1978,7 @@ impl ReleaseUpdateController {
                     }
                     GuestHotSwapState::Idle => {
                         let _: Option<String> = pending_guest_ready_notify.take();
-                        if snapshot.get_full_app_wasm_active()
-                            || !snapshot.get_active_wasm_version().is_empty()
-                        {
+                        if snapshot.get_full_app_wasm_active() {
                             snapshot.set_full_app_wasm_active(false);
                             snapshot.set_wasm_version(0);
                             snapshot.set_active_wasm_version(String::new());

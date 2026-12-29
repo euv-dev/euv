@@ -2412,3 +2412,56 @@ fn parse_sse_http_header_block_covers_crlf_lf_redirects_proxy_and_errors() {
     ));
     let _: io::Result<()> = fs::remove_dir_all(&cache_dir);
 }
+
+#[test]
+fn guest_hot_swap_idle_poll_preserves_partial_wasm_version_and_active_string() {
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir: PathBuf = env::temp_dir().join(format!("euv-partial-wasm-idle-guest-{stamp}"));
+    let _: io::Result<()> = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp dir");
+    let wasm_bytes: Vec<u8> = WasmSandboxConfig::build_partial_widget_wasm("Partial", 1, 0x2563EB);
+    let wasm_path: PathBuf = dir.join("euv-99.0.1-dynamic.wasm");
+    fs::write(&wasm_path, &wasm_bytes).expect("write partial wasm");
+    let sha: String = DynamicCrypto::sha256_hex(&wasm_bytes);
+    let record: PersistedWasmRecord = PersistedWasmRecord::new(
+        "99.0.1".to_string(),
+        99_000_001,
+        "euv-99.0.1-dynamic.wasm".to_string(),
+        wasm_path.to_string_lossy().into_owned(),
+        sha,
+        true,
+    );
+    save_active_wasm_manifest(&dir, &record).expect("save active wasm manifest");
+
+    let hub: DynamicUpdateHub = DynamicUpdateHub::default();
+    let wasm_mgr: WasmDynamicManager = WasmDynamicManager::new(
+        hub,
+        Rc::new(RegistryWasmFetcher::default()),
+        WasmSandboxConfig::default(),
+    );
+    let guest_mgr: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+        GuestHotSwapManager::new(GuestRuntimeConfig::default()),
+    ));
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.78.6".to_string());
+    ctrl.set_download_dir(dir.clone());
+    ctrl.bind_guest_hot_swap(guest_mgr);
+    let restored: ReleaseUpdateSnapshot = ctrl
+        .restore_persisted_wasm(Some(&wasm_mgr), "release_slot")
+        .expect("restore persisted partial wasm");
+    assert_eq!(restored.get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert_eq!(restored.get_wasm_version(), 99_000_001);
+    assert_eq!(restored.get_active_wasm_version(), "99.0.1");
+    assert!(!restored.get_full_app_wasm_active());
+
+    let _: bool = ctrl.poll(Some(&wasm_mgr), "release_slot").is_some();
+    let after_poll: ReleaseUpdateSnapshot = ctrl.snapshot();
+    assert_eq!(after_poll.get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert_eq!(after_poll.get_wasm_version(), 99_000_001);
+    assert_eq!(after_poll.get_active_wasm_version(), "99.0.1");
+    assert!(!after_poll.get_full_app_wasm_active());
+    let _: io::Result<()> = fs::remove_dir_all(&dir);
+}
