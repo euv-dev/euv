@@ -78,12 +78,12 @@ pub(crate) const ECO_ENV_CARGO_TARGET_DIR: &str = "CARGO_TARGET_DIR";
 pub(crate) const ECO_PANIC_ABORT: &str = "abort";
 /// WebAssembly target triple for shared zero-DOM host cores.
 pub(crate) const ECO_WASM32_TRIPLE: &str = "wasm32-unknown-unknown";
-/// Compiled `euv-example` WASM library filename.
-pub(crate) const EXAMPLE_WASM_FILE: &str = "euv_example.wasm";
+/// Compiled `euv-showcase` WASM library filename.
+pub(crate) const SHOWCASE_WASM_FILE: &str = "euv_showcase.wasm";
 /// `wasm-bindgen` output WASM binary filename.
-pub(crate) const EXAMPLE_BG_WASM_FILE: &str = "euv_example_bg.wasm";
+pub(crate) const SHOWCASE_BG_WASM_FILE: &str = "euv_showcase_bg.wasm";
 /// `wasm-bindgen` output JS glue filename.
-pub(crate) const EXAMPLE_JS_FILE: &str = "euv_example.js";
+pub(crate) const SHOWCASE_JS_FILE: &str = "euv_showcase.js";
 /// Staged host WASM core binary filename.
 pub(crate) const WASM_HOST_BIN_FILE: &str = "euv_app.wasm";
 /// Staged CommonJS host WASM glue filename.
@@ -809,8 +809,8 @@ pub(crate) const ECO_ARG_OUT_DIR: &str = "--out-dir";
 pub(crate) const ECO_ARG_OUT_NAME: &str = "--out-name";
 /// `wasm-bindgen` `no-modules` target value.
 pub(crate) const ARG_NO_MODULES: &str = "no-modules";
-/// `wasm-bindgen` output base name `euv_example`.
-pub(crate) const ARG_OUT_NAME_EXAMPLE: &str = "euv_example";
+/// `wasm-bindgen` output base name `euv_showcase`.
+pub(crate) const ARG_OUT_NAME_SHOWCASE: &str = "euv_showcase";
 /// `rustup target list --installed` arguments.
 pub(crate) const ARG_TARGET_SUBCMD: &str = "target";
 /// `rustup` `list` subcommand.
@@ -973,7 +973,7 @@ pub(crate) const HARMONY_WRAPPER_SUFFIX: &str = "-cc.sh";
 pub(crate) const HARMONY_WRAPPER_WIN_SUFFIX: &str = "-cc.cmd";
 /// Error message when `wasm-bindgen` does not emit expected files.
 pub(crate) const ERR_WASM_BINDGEN_OUTPUTS_MISSING: &str =
-    "wasm-bindgen did not emit expected euv_example_bg.wasm / euv_example.js outputs";
+    "wasm-bindgen did not emit expected euv_showcase_bg.wasm / euv_showcase.js outputs";
 /// Error message when `module.json5` lacks a JSON object under `"module"`.
 pub(crate) const ERR_HARMONY_MODULE_JSON_INVALID: &str =
     "HarmonyOS module.json5 does not contain a valid module object";

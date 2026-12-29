@@ -6,8 +6,8 @@ www
 node_modules
 .hermes/
 dist
-/performance/results/
-/performance/RESULTS.md
+/benchmarks/results/
+/benchmarks/RESULTS.md
 /automation/results/
 .DS_Store
 .codegraph/

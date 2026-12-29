@@ -489,8 +489,8 @@ pub(crate) const ANDROID_RELEASE_KEYSTORE_REL: &str = ".android/euv-showcase-rel
 pub(crate) const ANDROID_RELEASE_KEYSTORE_ENV_REL: &str = ".android/euv-showcase-release.env";
 /// Temporary filename used when materializing `EUV_ANDROID_KEYSTORE_BASE64` during APK signing.
 pub(crate) const ANDROID_TEMP_KEYSTORE_FILE: &str = "euv-signing.keystore";
-/// Example crate subdirectory name.
-pub(crate) const MOBILE_DIR_EXAMPLE: &str = "example";
+/// Showcase crate subdirectory name.
+pub(crate) const MOBILE_DIR_SHOWCASE: &str = "showcase";
 /// Cargo release profile subdirectory name.
 pub(crate) const MOBILE_DIR_RELEASE: &str = "release";
 /// Cargo debug profile subdirectory name.

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Anti-regression performance ratchet for euv-performance benchmark and stress-matrix reports.
+"""Anti-regression performance ratchet for euv-benchmarks benchmark and stress-matrix reports.
 
 Compares the latest `stress-report.json` (containing both `metrics` and `stress_matrix`)
-against the committed baseline (`performance/observability/baselines/ci-perf-baseline.json`):
+against the committed baseline (`benchmarks/observability/baselines/ci-perf-baseline.json`):
 - Supports per-platform baselines (`ci-perf-baseline/v2`, keyed by e.g. `macos-aarch64` and
   `linux-x86_64`) as well as legacy `ci-perf-baseline/v1` single-platform files.
 - Enforces four no-regression invariants on every commit (pre-commit hook) and CI run:
@@ -579,7 +579,7 @@ def run_self_test() -> int:
 
 def main() -> int:
     """CLI entrypoint for performance regression ratchet."""
-    parser = argparse.ArgumentParser(description="Anti-regression performance ratchet for euv-performance")
+    parser = argparse.ArgumentParser(description="Anti-regression performance ratchet for euv-benchmarks")
     parser.add_argument("--current", type=Path, help="Path to current stress-report.json or bench JSON")
     parser.add_argument("--baseline", type=Path, help="Path to committed CI/local baseline JSON")
     parser.add_argument("--update-on-pass", action="store_true", help="Write latest baseline on pass")

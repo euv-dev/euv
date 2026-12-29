@@ -26,7 +26,7 @@ MAX_REQUEST_TIMEOUT = 3600
 
 
 DEFAULT_BASE_URL = "https://devhub.vip"
-LIVE_VERIFY_FILES = (INDEX_FILE, "euv-release.json", "euv_example.js")
+LIVE_VERIFY_FILES = (INDEX_FILE, "euv-release.json", "euv_showcase.js")
 LIVE_VERIFY_RETRY_DELAYS = (5, 8, 12, 15, 20, 25, 30)
 MAX_LIVE_VERIFY_BYTES = 8 * 1024 * 1024
 

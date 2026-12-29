@@ -22,7 +22,7 @@ fn run_host_command(command: &mut Command) -> String {
 }
 
 fn write_host_workspace_manifest(root: &Path) {
-    fs::create_dir_all(root.join("example")).unwrap();
+    fs::create_dir_all(root.join("showcase")).unwrap();
     fs::write(
         root.join("Cargo.toml"),
         "[workspace.package]\nversion = \"1.2.3\"\nedition = \"2024\"\n",

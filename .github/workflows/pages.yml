@@ -60,7 +60,7 @@ jobs:
                       '--format-version',
                       '1',
                       '--manifest-path',
-                      'example/Cargo.toml',
+                      'showcase/Cargo.toml',
                       '--filter-platform',
                       'wasm32-unknown-unknown',
                   ],
@@ -68,11 +68,11 @@ jobs:
               )
           )
           pkgs = {pkg['id']: pkg for pkg in meta['packages']}
-          example_id = next(pkg['id'] for pkg in meta['packages'] if pkg['name'] == 'euv-example')
-          example_node = next(node for node in meta['resolve']['nodes'] if node['id'] == example_id)
+          showcase_id = next(pkg['id'] for pkg in meta['packages'] if pkg['name'] == 'euv-showcase')
+          showcase_node = next(node for node in meta['resolve']['nodes'] if node['id'] == showcase_id)
           wb_version = next(
               pkgs[dep]['version']
-              for dep in example_node['dependencies']
+              for dep in showcase_node['dependencies']
               if pkgs[dep]['name'] == 'wasm-bindgen'
           )
           print(f'workspace={workspace_version}')
@@ -215,7 +215,7 @@ jobs:
           )
           expected_files = {item['path']: item['sha256'] for item in local_manifest['files']}
           assert 'index.html' in expected_files, 'Manifest missing index.html'
-          assert 'euv_example_bg.wasm' in expected_files, 'Manifest missing euv_example_bg.wasm'
+          assert 'euv_showcase_bg.wasm' in expected_files, 'Manifest missing euv_showcase_bg.wasm'
 
           def fetch_bytes(url: str) -> bytes:
               req = urllib.request.Request(

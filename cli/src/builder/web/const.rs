@@ -1,5 +1,5 @@
 /// Default showcase package name built by `build_web_bundle`.
-pub const WEB_DEFAULT_PACKAGE: &str = "euv-example";
+pub const WEB_DEFAULT_PACKAGE: &str = "euv-showcase";
 
 /// Default output directory for WebAssembly bundles.
 pub const WEB_DEFAULT_OUT_DIR: &str = "dist/web";
@@ -250,7 +250,7 @@ pub(crate) const WEB_CARGO_TOML: &str = "Cargo.toml";
 pub(crate) const WEB_CARGO_LOCK: &str = "Cargo.lock";
 
 /// Workspace crate directories scanned when computing theme variant source fingerprints.
-pub(crate) const WEB_FINGERPRINT_CRATES: [&str; 5] = ["core", "macros", "ui", "cli", "example"];
+pub(crate) const WEB_FINGERPRINT_CRATES: [&str; 5] = ["core", "macros", "ui", "cli", "showcase"];
 
 /// Source directory name inside each workspace crate.
 pub(crate) const WEB_SRC_DIR_NAME: &str = "src";

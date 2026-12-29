@@ -5,7 +5,7 @@ pub const PIPELINE_STATUS_SKIPPED: &str = "SKIP";
 /// Canonical status label for a target build that exited with an error.
 pub const PIPELINE_STATUS_FAILED: &str = "FAIL";
 
-pub(crate) const PIPELINE_DEFAULT_PACKAGE: &str = "euv-example";
+pub(crate) const PIPELINE_DEFAULT_PACKAGE: &str = "euv-showcase";
 pub(crate) const PIPELINE_DEFAULT_BASE_URL: &str = "./";
 pub(crate) const PIPELINE_DEFAULT_WEB_TITLE: &str = "Euv Showcase";
 pub(crate) const PIPELINE_ANDROID_DEFAULT_APK: &str = "EuvShowcase.apk";

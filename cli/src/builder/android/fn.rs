@@ -955,7 +955,7 @@ pub const HOST_IS_WEAROS: bool = {is_wearos};\n"
 /// - `String` - Generated `Cargo.toml` contents.
 fn render_android_host_cargo_toml(workspace_root: &Path, version: &str) -> String {
     let root_escaped: String = escape_toml_path(workspace_root);
-    let example_escaped: String = escape_toml_path(&workspace_root.join(MOBILE_DIR_EXAMPLE));
+    let showcase_escaped: String = escape_toml_path(&workspace_root.join(MOBILE_DIR_SHOWCASE));
     format!(
         "[workspace]\n\n\
 [package]\n\
@@ -966,7 +966,7 @@ edition = \"2024\"\n\n\
 crate-type = [\"cdylib\"]\n\n\
 [dependencies]\n\
 euv = {{ path = \"{root_escaped}\" }}\n\
-euv-example = {{ path = \"{example_escaped}\" }}\n\n\
+euv-showcase = {{ path = \"{showcase_escaped}\" }}\n\n\
 [profile.dev]\n\
 incremental = false\n\n\
 [profile.release]\n\

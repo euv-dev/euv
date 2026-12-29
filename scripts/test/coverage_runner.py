@@ -21,7 +21,7 @@ import time
 from workspace_tests import SHARED_GLOBAL_STATE_FILTERS
 
 
-TARGETS = re.compile(r"(euv_example|euv_agent_app)-[0-9a-f]+")
+TARGETS = re.compile(r"(euv_showcase|euv_agent_app)-[0-9a-f]+")
 PARALLEL_TARGETS = re.compile(
     r"(euv_core|euv_reactive|euv_binding|euv_ui|euv_automation|euv_cli|euv_docs"
     r"|euv_agent_protocol|euv_agent_kernel|euv_agent_plugins|euv_agent_runtime)-[0-9a-f]+"

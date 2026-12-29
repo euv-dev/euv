@@ -28,7 +28,7 @@ fn cli_parses_all_subcommands_and_resolves_seven_platform_plans() {
         TargetArg::Macos,
         RenderArg::Software,
         false,
-        Some("euv-example"),
+        Some("euv-showcase"),
     );
     assert!(
         run_step

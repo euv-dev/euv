@@ -25,7 +25,7 @@ _Single-codebase Rust across Desktop, Mobile, Web, and Guest WASM · Pixel-ident
 
 Euv builds native interfaces from Rust. `view!` creates a retained scene graph, `style!` supplies typed layout and paint rules, and signals update the nodes that read them. The `euv` crate exports the runtime and macros; add `euv-ui` for components, themes and routing.
 
-The workspace has **11 crates**, cleanly separating the pure imperative GUI foundation (`euv-core`), the standalone reactive runtime (`euv-reactive`), and the one-directional binding bridge (`euv-binding`) behind the unified `euv` facade. The [showcase](./example/README.md) covers **27 routes** (including `/error-boundary` for zero-cost panic isolation and full-app ABI v2 dynamic WASM hot-replacement with automatic LKG rollback) and the [component library](./ui/README.md) offers **17 built-in design schemes** plus custom palettes (`DesignScheme::Custom`), `Custom(...)` variants across visual style enums, and full external `Style` / `EuvPartStyles` overrides across all components. The CLI lists **36 build targets**, including simulator and packaging variants. Run `euv targets --target all` to check which ones your host can build.
+The workspace has **11 crates**, cleanly separating the pure imperative GUI foundation (`euv-core`), the standalone reactive runtime (`euv-reactive`), and the one-directional binding bridge (`euv-binding`) behind the unified `euv` facade. The [showcase](./showcase/README.md) covers **27 routes** (including `/error-boundary` for zero-cost panic isolation and full-app ABI v2 dynamic WASM hot-replacement with automatic LKG rollback) and the [component library](./ui/README.md) offers **17 built-in design schemes** plus custom palettes (`DesignScheme::Custom`), `Custom(...)` variants across visual style enums, and full external `Style` / `EuvPartStyles` overrides across all components. The CLI lists **36 build targets**, including simulator and packaging variants. Run `euv targets --target all` to check which ones your host can build.
 
 ```mermaid
 flowchart LR
@@ -103,9 +103,9 @@ Run `cargo run` to keep the desktop window open until you close it. For a one-fr
 **From a clone of this repository**, you can run the full showcase instead:
 
 ```sh
-cargo run -p euv-example
-cargo run -p euv-example -- --headless --software
-python3 -B scripts/test/ui_verify.py example --suite quick
+cargo run -p euv-showcase
+cargo run -p euv-showcase -- --headless --software
+python3 -B scripts/test/ui_verify.py showcase --suite quick
 ```
 
 ---
@@ -114,25 +114,25 @@ python3 -B scripts/test/ui_verify.py example --suite quick
 
 All eleven crates inherit their version and Rust edition from the [workspace manifest](./Cargo.toml).
 
-| Crate                                        | Path           | Responsibility                                                                                                                                                   |
-| -------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`euv`](https://docs.rs/euv/latest/)         | `src/`         | Umbrella facade re-exporting `euv-core`, `euv-reactive`, `euv-binding`, and `euv-macros`                                                                         |
-| [`euv-core`](./core/README.md)               | `core/`        | Pure imperative retained scene graph, layout, rendering, BiDi/IME, full-app WASM hot-swap (ABI v2), release updates, platform services, media, audio and 3D      |
-| [`euv-reactive`](./reactive/README.md)       | `reactive/`    | Standalone GUI-free fine-grained reactive runtime (`Signal`, `Memo`, `Effect`, `Scope`, `Selector`, `Resource`, `EventBus`, `ReactiveHostHooks`)                 |
-| [`euv-binding`](./binding/README.md)         | `binding/`     | Strict one-directional reactive bridge connecting `euv-reactive` and `euv-core` via extension traits and host hooks                                              |
-| [`euv-macros`](./macros/README.md)           | `macros/`      | Procedural macros for views, styles, components and reactive state                                                                                               |
-| [`euv-ui`](./ui/README.md)                   | `ui/`          | Controls (inline input trailing slots, input-backed OTP/numeric fields, grapheme validation), error boundaries, themes, responsive layouts, routing and Markdown |
-| [`euv-cli`](./cli/README.md)                 | `cli/`         | Project templates, target checks, native PC installers, builds, formatting and verification                                                                      |
-| [`euv-docs`](./docs/README.md)               | `docs/`        | Static HTML generation, WebAssembly sites and a native documentation viewer                                                                                      |
-| [`euv-automation`](./automation/README.md)   | `automation/`  | Full headless UI driver, compact semantic-diff snapshots, 19 anomaly rules, stability gates and live inspection                                                  |
-| [`euv-performance`](./performance/README.md) | `performance/` | Release benchmarks, allocation counts, frame-time distributions and startup measurements                                                                         |
-| [`euv-example`](./example/README.md)         | `example/`     | Interactive showcase for UI, games, media and platform behavior                                                                                                  |
+| Crate                                      | Path          | Responsibility                                                                                                                                                                            |
+| ------------------------------------------ | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`euv`](https://docs.rs/euv/latest/)       | `src/`        | Umbrella facade re-exporting `euv-core`, `euv-reactive`, `euv-binding`, and `euv-macros`                                                                                                  |
+| [`euv-core`](./core/README.md)             | `core/`       | Pure imperative retained scene graph, layout, rendering, BiDi/IME, full-app WASM hot-swap (ABI v2), release updates, platform services, media, audio and 3D                               |
+| [`euv-reactive`](./reactive/README.md)     | `reactive/`   | Standalone GUI-free fine-grained reactive runtime (`Signal`, `Memo`, `Effect`, `Scope`, `Selector`, `Resource`, `EventBus`, `ReactiveHostHooks`)                                          |
+| [`euv-binding`](./binding/README.md)       | `binding/`    | Strict one-directional reactive bridge connecting `euv-reactive` and `euv-core` for retained scene updates, context state, routing, error boundaries, dynamic updates and platform events |
+| [`euv-macros`](./macros/README.md)         | `macros/`     | Procedural macros for views, styles, components and reactive state                                                                                                                        |
+| [`euv-ui`](./ui/README.md)                 | `ui/`         | Controls (inline input trailing slots, input-backed OTP/numeric fields, grapheme validation), error boundaries, themes, responsive layouts, routing and Markdown                          |
+| [`euv-cli`](./cli/README.md)               | `cli/`        | Project templates, target checks, native PC installers, builds, formatting and verification                                                                                               |
+| [`euv-docs`](./docs/README.md)             | `docs/`       | Static HTML generation, WebAssembly sites and a native documentation viewer                                                                                                               |
+| [`euv-automation`](./automation/README.md) | `automation/` | Full headless UI driver, compact semantic-diff snapshots, 19 anomaly rules, stability gates and live inspection                                                                           |
+| [`euv-benchmarks`](./benchmarks/README.md) | `benchmarks/` | Release benchmarks, allocation counts, frame-time distributions and startup measurements                                                                                                  |
+| [`euv-showcase`](./showcase/README.md)     | `showcase/`   | Interactive showcase for UI, games, media and platform behavior                                                                                                                           |
 
 ---
 
 ## Benchmarks
 
-Local release-profile measurements for the 0.73.27 workspace on **Darwin arm64** (2026-12-18 UTC). These are headless workload timings (`submission_proxy`), not display scanout frame rates or mobile device measurements. See the [full report](./performance/BENCHMARK_REPORT.md) for all 34 benchmarks and 19 stress scenarios. All 34 benchmark budgets (including the `<= 15 ms` p50 / `<= 30 ms` p95 cold-start white-screen non-blank first-frame gate), 19 stress-matrix invariants, the observability v1 schema check, and all 81 release automation tests passed.
+Local release-profile measurements for the 0.73.27 workspace on **Darwin arm64** (2026-12-18 UTC). These are headless workload timings (`submission_proxy`), not display scanout frame rates or mobile device measurements. See the [full report](./benchmarks/BENCHMARK_REPORT.md) for all 34 benchmarks and 19 stress scenarios. All 34 benchmark budgets (including the `<= 15 ms` p50 / `<= 30 ms` p95 cold-start white-screen non-blank first-frame gate), 19 stress-matrix invariants, the observability v1 schema check, and all 81 release automation tests passed.
 
 **Standard suite.** Each time is the median of five warmed runs, using the mean time per operation from each run. The median wall time for the standard suite was 0.679 s.
 

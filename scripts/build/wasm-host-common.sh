@@ -32,7 +32,7 @@ build_shared_wasm_host() {
 
   log_info "Building zero-DOM WebAssembly core (${profile_dir}, wasm32-unknown-unknown) for MiniApp/QuickApp/Wearable hosts..."
   (
-    cd "${REPO_ROOT}/example"
+    cd "${REPO_ROOT}/showcase"
     if [ "${release_mode}" -eq 1 ]; then
       CARGO_PROFILE_RELEASE_PANIC=abort cargo build --release --target wasm32-unknown-unknown --lib
     else
@@ -41,7 +41,7 @@ build_shared_wasm_host() {
   )
 
   local target_dir="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
-  local wasm_input="${target_dir}/wasm32-unknown-unknown/${profile_dir}/euv_example.wasm"
+  local wasm_input="${target_dir}/wasm32-unknown-unknown/${profile_dir}/euv_showcase.wasm"
   if [ ! -f "${wasm_input}" ]; then
     log_error "Expected compiled WASM artifact missing: ${wasm_input}"
     return 1
@@ -51,11 +51,11 @@ build_shared_wasm_host() {
     --target no-modules \
     --no-typescript \
     --out-dir "${WASM_HOST_STAGE}" \
-    --out-name euv_example \
+    --out-name euv_showcase \
     "${wasm_input}"
 
-  local raw_wasm="${WASM_HOST_STAGE}/euv_example_bg.wasm"
-  local raw_js="${WASM_HOST_STAGE}/euv_example.js"
+  local raw_wasm="${WASM_HOST_STAGE}/euv_showcase_bg.wasm"
+  local raw_js="${WASM_HOST_STAGE}/euv_showcase.js"
   if [ ! -f "${raw_wasm}" ] || [ ! -f "${raw_js}" ]; then
     log_error "wasm-bindgen did not emit expected outputs in ${WASM_HOST_STAGE}"
     return 1

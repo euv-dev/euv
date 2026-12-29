@@ -8,7 +8,7 @@ pub struct DesktopBuildConfig {
     /// Target desktop or terminal platform kind.
     #[get(type(copy))]
     pub(crate) target: DesktopTargetKind,
-    /// Optional explicit Cargo package name (defaults to `euv-example` or `euv-cli`).
+    /// Optional explicit Cargo package name (defaults to `euv-showcase` or `euv-cli`).
     pub(crate) package: Option<String>,
     /// Optional explicit Rust target triple passed via `--target`.
     pub(crate) target_triple: Option<String>,
@@ -82,7 +82,7 @@ pub struct DesktopInstallerSpec {
     pub(crate) app_name: String,
     /// Reverse-DNS bundle/application identifier (e.g. `dev.euv.showcase`).
     pub(crate) bundle_id: String,
-    /// Primary compiled executable stem without platform suffix (e.g. `euv-example`, `euv-agent`).
+    /// Primary compiled executable stem without platform suffix (e.g. `euv-showcase`, `euv-agent`).
     pub(crate) bin_name: String,
     /// Semantic version string (e.g. `0.73.16`).
     pub(crate) version: String,

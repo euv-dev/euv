@@ -1,8 +1,9 @@
 //! euv-binding
 //!
 //! Strict one-directional reactive binding bridge connecting `euv-reactive`
-//! and pure imperative `euv-core` for retained scene updates, context signals,
-//! error boundaries, dynamic updates, fluid sensors, suspense, and `view!` macros.
+//! and pure imperative `euv-core` for retained scene updates, context state
+//! propagation, error boundaries, dynamic updates, fluid sensor binding,
+//! suspense, and declarative reactive UI bindings.
 
 mod app;
 mod bridge;

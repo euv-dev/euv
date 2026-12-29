@@ -1,8 +1,8 @@
 use super::*;
 
-/// Default configuration matching `scripts/build/build-web.sh` (`euv-example`, `dist/web`, `./`, release).
+/// Default configuration matching `scripts/build/build-web.sh` (`euv-showcase`, `dist/web`, `./`, release).
 impl Default for WebBuildConfig {
-    /// Constructs a release zero-JS WebAssembly build configuration for `euv-example`.
+    /// Constructs a release zero-JS WebAssembly build configuration for `euv-showcase`.
     ///
     /// # Returns
     ///

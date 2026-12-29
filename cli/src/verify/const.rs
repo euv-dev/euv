@@ -1,5 +1,5 @@
 /// Default workspace-relative path to the versioned `EuvVerifyProtocol v1` baseline JSON file.
-pub const DEFAULT_VERIFY_BASELINE_PATH: &str = "performance/observability/baselines/v1.json";
+pub const DEFAULT_VERIFY_BASELINE_PATH: &str = "benchmarks/observability/baselines/v1.json";
 
 pub(crate) const VERIFY_HTTP_PATH: &str = "/euv/verify-protocol";
 pub(crate) const VERIFY_HTTP_DIAG_PATH: &str = "/ai/diagnostics";

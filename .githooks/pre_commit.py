@@ -258,7 +258,7 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
     print("pre-commit (euv): [ci clippy] running clippy (-D warnings) ...", flush=True)
     run_gate("ci clippy", ["cargo", "clippy", "-p", "euv-ui", "--no-default-features", "--all-targets", "--", "-D", "warnings"], snapshot, env)
     run_gate("ci clippy", ["cargo", "clippy", "--all-features", "--workspace", "--all-targets", "--", "-D", "warnings"], snapshot, env)
-    run_gate("ci clippy", ["cargo", "clippy", "--manifest-path", "performance/Cargo.toml", "--all-targets", "--no-default-features", "--", "-D", "warnings"], snapshot, env)
+    run_gate("ci clippy", ["cargo", "clippy", "--manifest-path", "benchmarks/Cargo.toml", "--all-targets", "--no-default-features", "--", "-D", "warnings"], snapshot, env)
 
     print("pre-commit (euv): [ci build] checking platform targets ...", flush=True)
     run_gate("ci build", [str(cli), "check", "--target", "macos,ios,ios-sim,android,web,windows,linux", "-p", "euv-core", "-p", "euv-reactive", "-p", "euv-binding", "-p", "euv", "-p", "euv-ui", "--deny-warnings"], snapshot, env)
@@ -279,7 +279,7 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
         run_gate("ci linux clippy", ["cargo", "clippy", "--target", "x86_64-unknown-linux-gnu", "-p", "euv-core", "-p", "euv-reactive", "-p", "euv-binding", "-p", "euv-ui", "--all-features", "--lib", "--tests", "--", "-D", "warnings"], snapshot, env)
 
     print("pre-commit (euv): [ci build] running headless smoke, cli checks, and stress benchmarks ...", flush=True)
-    run_gate("ci smoke", ["cargo", "run", "--profile", "cli-fast", "-p", "euv-example", "--", "--headless", "--software"], snapshot, env)
+    run_gate("ci smoke", ["cargo", "run", "--profile", "cli-fast", "-p", "euv-showcase", "--", "--headless", "--software"], snapshot, env)
     run_gate("ci smoke", ["cargo", "run", "--profile", "cli-fast", "-p", "euv-docs", "--", "--headless"], snapshot, env)
     run_gate("ci doctor", [str(cli), "doctor"], snapshot, env)
     run_gate("ci build plan", [str(cli), "build", "--target", "all", "--plan"], snapshot, env)
@@ -301,7 +301,7 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
             "--current",
             str(stress_json),
             "--baseline",
-            str(snapshot / "performance" / "observability" / "baselines" / "ci-perf-baseline.json"),
+            str(snapshot / "benchmarks" / "observability" / "baselines" / "ci-perf-baseline.json"),
         ],
         snapshot,
         env,
@@ -339,7 +339,7 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
     run_gates_parallel(fixture_tasks)
     run_gate(
         "UI interactions",
-        [sys.executable, "-B", "scripts/test/ui_verify.py", "example", "--suite", "quick", "--json-out", str(artifacts / "quick.json"), "--timeout", "900"],
+        [sys.executable, "-B", "scripts/test/ui_verify.py", "showcase", "--suite", "quick", "--json-out", str(artifacts / "quick.json"), "--timeout", "900"],
         snapshot, env,
     )
 

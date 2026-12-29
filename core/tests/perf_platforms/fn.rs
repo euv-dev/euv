@@ -64,9 +64,9 @@ fn miniapp_and_quickapp_present_framebuffer_zero_clone_by_default() {
 fn docs_and_web_js_bridge_zero_dom_thrash_and_demand_driven_raf_contracts() {
     let docs_bundle: &str = include_str!("../../../docs/src/bundle/const.rs");
     let docs_viewer: &str = include_str!("../../../docs/src/viewer/fn.rs");
-    let example_const: &str = include_str!("../../../example/src/app/const.rs");
-    let example_fn: &str = include_str!("../../../example/src/app/fn.rs");
-    let example_main: &str = include_str!("../../../example/src/main.rs");
+    let example_const: &str = include_str!("../../../showcase/src/app/const.rs");
+    let example_fn: &str = include_str!("../../../showcase/src/app/fn.rs");
+    let example_main: &str = include_str!("../../../showcase/src/main.rs");
     assert!(docs_viewer.contains("docs_default_render_config"));
     assert!(docs_viewer.contains("RenderConfig::adaptive()"));
     assert!(docs_viewer.contains("wasm_docs_needs_frame"));

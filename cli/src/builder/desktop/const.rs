@@ -1,5 +1,5 @@
 /// Default showcase package name built for GUI/TUI desktop clients.
-pub const DESKTOP_DEFAULT_APP_PACKAGE: &str = "euv-example";
+pub const DESKTOP_DEFAULT_APP_PACKAGE: &str = "euv-showcase";
 
 /// CLI package name bundled alongside the desktop showcase when `include_cli` is enabled.
 pub const DESKTOP_CLI_PACKAGE: &str = "euv-cli";
@@ -32,7 +32,7 @@ pub const DESKTOP_INSTALLER_EXT_LINUX: &str = "deb";
 pub(crate) const DESKTOP_LINUX_ENTRY_FILE: &str = "euv.desktop";
 
 /// Linux FreeDesktop `.desktop` entry referencing the hicolor `euv` application icon theme.
-pub(crate) const DESKTOP_LINUX_ENTRY_BODY: &str = "[Desktop Entry]\nType=Application\nName=Euv Studio\nComment=Cross-platform native Rust UI showcase\nExec=euv-example\nIcon=euv\nTerminal=false\nCategories=Development;Graphics;\nMimeType=x-scheme-handler/euv;\nStartupWMClass=euv-example\n";
+pub(crate) const DESKTOP_LINUX_ENTRY_BODY: &str = "[Desktop Entry]\nType=Application\nName=Euv Studio\nComment=Cross-platform native Rust UI showcase\nExec=euv-showcase\nIcon=euv\nTerminal=false\nCategories=Development;Graphics;\nMimeType=x-scheme-handler/euv;\nStartupWMClass=euv-showcase\n";
 
 /// Environment variable forwarding the explicit build version into compiled Rust binaries.
 pub(crate) const ENV_DESKTOP_BUILD_VERSION: &str = "EUV_BUILD_VERSION";
@@ -130,7 +130,7 @@ pub(crate) const DESKTOP_ARG_TARGET: &str = "--target";
 /// Cargo `--features` flag.
 pub(crate) const DESKTOP_ARG_FEATURES: &str = "--features";
 
-/// Smoke-test flag putting `euv-example` into headless mode.
+/// Smoke-test flag putting `euv-showcase` into headless mode.
 pub(crate) const DESKTOP_SMOKE_HEADLESS: &str = "--headless";
 
 /// Smoke-test flag selecting deterministic software rasterization.

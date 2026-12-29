@@ -412,19 +412,19 @@ fn web_zero_js_packaging_preserves_css_preload_export_stripping_and_404_parity()
     assert!(!run_optional_wasm_opt(&missing_wasm, &opt_tmp, true));
     assert!(!run_optional_wasm_opt(&missing_wasm, &opt_tmp, false));
     fs::write(
-        temp_dir.join("euv_example_bg.wasm"),
+        temp_dir.join("euv_showcase_bg.wasm"),
         b"\0asm\x01\0\0\0clean",
     )
     .unwrap();
-    let sample_glue: &str = "export async function __wbg_init(module_or_path) {\n  if (typeof module_or_path === 'undefined') {\n    module_or_path = new URL('euv_example_bg.wasm', import.meta.url);\n  }\n}\nexport { initSync };\nexport default __wbg_init;\n";
-    fs::write(temp_dir.join("euv_example.js"), sample_glue).unwrap();
-    fs::write(temp_dir.join("euv_example.d.ts"), b"export {};").unwrap();
+    let sample_glue: &str = "export async function __wbg_init(module_or_path) {\n  if (typeof module_or_path === 'undefined') {\n    module_or_path = new URL('euv_showcase_bg.wasm', import.meta.url);\n  }\n}\nexport { initSync };\nexport default __wbg_init;\n";
+    fs::write(temp_dir.join("euv_showcase.js"), sample_glue).unwrap();
+    fs::write(temp_dir.join("euv_showcase.d.ts"), b"export {};").unwrap();
     fs::write(temp_dir.join("package.json"), b"{}").unwrap();
     let manifest: ReleaseAssetManifest =
         package_web_bundle_directory(&temp_dir, "Euv Studio", "./", "0.49.4", None, true).unwrap();
     assert_eq!(manifest.get_version(), "0.49.4");
-    assert!(!temp_dir.join("euv_example.js").exists());
-    assert!(!temp_dir.join("euv_example.d.ts").exists());
+    assert!(!temp_dir.join("euv_showcase.js").exists());
+    assert!(!temp_dir.join("euv_showcase.d.ts").exists());
     assert!(!temp_dir.join("package.json").exists());
     assert!(temp_dir.join(".nojekyll").is_file());
     assert!(temp_dir.join("favicon.png").is_file());
@@ -450,19 +450,19 @@ fn web_zero_js_packaging_preserves_css_preload_export_stripping_and_404_parity()
     assert!(index_html.contains("user-select:none"));
     assert!(index_html.contains("canvas:focus,canvas:focus-visible{outline:none;}"));
     assert!(index_html.contains(
-        "<link rel=\"preload\" href=\"./euv_example_bg.wasm\" as=\"fetch\" type=\"application/wasm\" crossorigin/>"
+        "<link rel=\"preload\" href=\"./euv_showcase_bg.wasm\" as=\"fetch\" type=\"application/wasm\" crossorigin/>"
     ));
     assert!(index_html.contains("const __euvWasmBytes=13;"));
     assert!(index_html.contains("content-encoding"));
     assert!(index_html.contains("Math.max(expectedTotal,loaded)"));
-    assert!(index_html.contains("'./euv_example_bg.wasm'"));
-    assert!(!index_html.contains("'/euv_example_bg.wasm'"));
+    assert!(index_html.contains("'./euv_showcase_bg.wasm'"));
+    assert!(!index_html.contains("'/euv_showcase_bg.wasm'"));
     assert!(!index_html.contains("export default "));
     assert!(!index_html.contains("export {"));
     let sized_html: String = render_zero_js_web_html(
         "Euv Studio",
         "./",
-        "euv_example_bg.wasm",
+        "euv_showcase_bg.wasm",
         sample_glue,
         "data:image/png;base64,AA==",
         8_210_432,
@@ -481,11 +481,11 @@ fn web_zero_js_packaging_preserves_css_preload_export_stripping_and_404_parity()
     assert!(!WEB_WASM_OPT_FLAGS.contains(&"--enable-simd"));
     let leaky_dir: PathBuf = make_temp_test_dir("web-leaky");
     fs::write(
-        leaky_dir.join("euv_example_bg.wasm"),
+        leaky_dir.join("euv_showcase_bg.wasm"),
         b"\0asm\x01\0\0\0euv.ai.schema.v2",
     )
     .unwrap();
-    fs::write(leaky_dir.join("euv_example.js"), sample_glue).unwrap();
+    fs::write(leaky_dir.join("euv_showcase.js"), sample_glue).unwrap();
     assert!(
         package_web_bundle_directory(&leaky_dir, "Euv Studio", "./", "0.49.4", None, true).is_err()
     );
@@ -542,7 +542,7 @@ fn desktop_staging_emits_platform_icons_archives_and_ci_release_names() {
         "euv-0.49.4-linux-x86_64.tar.gz"
     );
     let temp_dir: PathBuf = make_temp_test_dir("desktop-stage");
-    let fake_app: PathBuf = temp_dir.join("euv-example");
+    let fake_app: PathBuf = temp_dir.join("euv-showcase");
     let fake_cli: PathBuf = temp_dir.join("euv");
     fs::write(&fake_app, b"fake-app-binary").unwrap();
     fs::write(&fake_cli, b"fake-cli-binary").unwrap();
@@ -924,7 +924,7 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     let _: &mut DesktopInstallerSpec = spec
         .set_app_name("Euv Showcase".to_string())
         .set_bundle_id("dev.euv.showcase".to_string())
-        .set_bin_name("euv-example".to_string())
+        .set_bin_name("euv-showcase".to_string())
         .set_version("0.73.16".to_string())
         .set_arch_label("arm64".to_string())
         .set_deb_arch("amd64".to_string())
@@ -1081,7 +1081,7 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     assert_eq!(cli_cmd, "build");
     assert!(cli_envs.is_empty());
     assert!(plist_xml.contains("<string>dev.euv.showcase</string>"));
-    assert!(plist_xml.contains("<string>euv-example</string>"));
+    assert!(plist_xml.contains("<string>euv-showcase</string>"));
     assert!(plist_xml.contains("<key>NSMicrophoneUsageDescription</key>"));
     assert!(plist_xml.contains(
         "<string>Euv &amp; &quot;Demo&quot; &lt;1&gt; accesses the microphone when you enable voice input or calls.</string>"
@@ -1092,7 +1092,7 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     ));
 
     let temp_dir: PathBuf = make_temp_test_dir("desktop-installers");
-    let fake_bin: PathBuf = temp_dir.join("euv-example");
+    let fake_bin: PathBuf = temp_dir.join("euv-showcase");
     let fake_cli: PathBuf = temp_dir.join("euv");
     fs::write(&fake_bin, b"#!/bin/sh\necho ok\n").unwrap();
     fs::write(&fake_cli, b"#!/bin/sh\necho cli\n").unwrap();
@@ -1108,7 +1108,7 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     let app_bundle: PathBuf =
         stage_macos_app_bundle(&spec, &dual_bins, &icns_path, &temp_dir).unwrap();
     assert!(app_bundle.join("Contents/Info.plist").is_file());
-    assert!(app_bundle.join("Contents/MacOS/euv-example").is_file());
+    assert!(app_bundle.join("Contents/MacOS/euv-showcase").is_file());
     assert!(app_bundle.join("Contents/MacOS/euv").is_file());
     assert!(app_bundle.join("Contents/Resources/euv.icns").is_file());
     let app_bundle_overwrite: PathBuf =
@@ -1134,7 +1134,7 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     assert!(deb_text.contains("control.tar.gz"));
     assert!(deb_text.contains("data.tar.xz") || deb_text.contains("data.tar.gz"));
     let desktop_entry: String = render_linux_desktop_entry(&spec);
-    assert!(desktop_entry.contains("Exec=/usr/bin/euv-example"));
+    assert!(desktop_entry.contains("Exec=/usr/bin/euv-showcase"));
     assert!(desktop_entry.contains("Icon=euv-showcase"));
     let deb_control: String = render_linux_deb_control(&spec, 128);
     assert!(deb_control.contains("Package: euv-showcase"));
@@ -1255,7 +1255,7 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     assert!(pipe_with_inst.all_succeeded());
     assert!(explicit_inst.is_file());
 
-    let verbatim_bin: [PathBuf; 1] = [PathBuf::from(r"\\?\D:\a\euv\euv\dist\euv-example.exe")];
+    let verbatim_bin: [PathBuf; 1] = [PathBuf::from(r"\\?\D:\a\euv\euv\dist\euv-showcase.exe")];
     let verbatim_ico: PathBuf = PathBuf::from(r"\\?\UNC\buildhost\share\euv.ico");
     let verbatim_out: PathBuf = PathBuf::from(r"\\?\D:\a\euv\euv\dist\out");
     let clean_iss: String = Cli::render_windows_inno_script(
@@ -1676,7 +1676,7 @@ fn euv_update_build_guest_plan_verifies_abi_v2_gzip_and_rejects_invalid_modules(
         "update",
         "build-guest",
         "--package",
-        "euv-example",
+        "euv-showcase",
         "--version",
         "v0.74.0",
         "--features",
@@ -1694,7 +1694,7 @@ fn euv_update_build_guest_plan_verifies_abi_v2_gzip_and_rejects_invalid_modules(
     assert!(args.iter().any(|a: &String| a == "--no-default-features"));
     assert!(args.iter().any(|a: &String| a == "guest-wasm,extra-feat"));
     assert!(args.iter().any(|a: &String| a == "--release"));
-    assert!(args.iter().any(|a: &String| a == "euv-example"));
+    assert!(args.iter().any(|a: &String| a == "euv-showcase"));
     let debug_cli: Cli = Cli::try_parse_from([
         "euv",
         "update",
@@ -1771,7 +1771,7 @@ fn euv_update_build_guest_plan_verifies_abi_v2_gzip_and_rejects_invalid_modules(
         "--path",
         temp_dir.to_string_lossy().as_ref(),
         "--package",
-        "euv-example",
+        "euv-showcase",
         "--version",
         "0.74.0",
         "--skip-wasm-opt",

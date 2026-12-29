@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Canonical release benchmark, stress-matrix, observability, and automation verification runner for euv.
 
-Builds `euv-performance` once in release mode, runs the full benchmark suite across
+Builds `euv-benchmarks` once in release mode, runs the full benchmark suite across
 N warmed passes (computing per-benchmark medians and steady-state allocation stats),
 executes the `--stress-matrix` verification suite (including interleaved A/B partial-layout
 damage bit-exact parity, 240/360/480Hz scroll/idle/pointer/2D/3D+HUD+blit+pacing stability,
 p99.9 tail latency, and cold-start TTFF stage breakdown), emits and validates
-`--observability-json` against `performance/observability/scripts/validate_report.py`,
+`--observability-json` against `benchmarks/observability/scripts/validate_report.py`,
 verifies `euv-automation` release tests, enforces hard performance budgets, and optionally
-writes the single canonical report at `performance/BENCHMARK_REPORT.md`.
+writes the single canonical report at `benchmarks/BENCHMARK_REPORT.md`.
 """
 
 from __future__ import annotations
@@ -29,9 +29,9 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
-CANONICAL_REPORT_PATH: Path = REPO_ROOT / "performance" / "BENCHMARK_REPORT.md"
+CANONICAL_REPORT_PATH: Path = REPO_ROOT / "benchmarks" / "BENCHMARK_REPORT.md"
 VALIDATOR_SCRIPT_PATH: Path = (
-    REPO_ROOT / "performance" / "observability" / "scripts" / "validate_report.py"
+    REPO_ROOT / "benchmarks" / "observability" / "scripts" / "validate_report.py"
 )
 CPU_3D_RT_SCENARIOS: frozenset[str] = frozenset(
     {
@@ -658,7 +658,7 @@ def build_canonical_markdown_report(
     observability_summary: str,
     ledger_path: Path | None,
 ) -> str:
-    """Render the single canonical English GFM report for `performance/BENCHMARK_REPORT.md`."""
+    """Render the single canonical English GFM report for `benchmarks/BENCHMARK_REPORT.md`."""
     branch, sha = get_git_info(REPO_ROOT)
     timestamp_utc = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     machine = f"{platform.system()} {platform.machine()}"
@@ -1126,7 +1126,7 @@ def main() -> int:
     parser.add_argument(
         "--skip-build",
         action="store_true",
-        help="Reuse existing compiled release binary instead of rebuilding euv-performance.",
+        help="Reuse existing compiled release binary instead of rebuilding euv-benchmarks.",
     )
     parser.add_argument(
         "--skip-automation",
@@ -1147,7 +1147,7 @@ def main() -> int:
     parser.add_argument(
         "--write-report",
         action="store_true",
-        help="Atomically overwrite the single canonical report at performance/BENCHMARK_REPORT.md.",
+        help="Atomically overwrite the single canonical report at benchmarks/BENCHMARK_REPORT.md.",
     )
     parser.add_argument(
         "--ledger",
@@ -1165,10 +1165,10 @@ def main() -> int:
     runs = max(1, int(args.runs))
 
     if not args.skip_build:
-        print("=== Building euv-performance (release) ===", flush=True)
-        run_cmd(["cargo", "build", "--release", "-p", "euv-performance"])
+        print("=== Building euv-benchmarks (release) ===", flush=True)
+        run_cmd(["cargo", "build", "--release", "-p", "euv-benchmarks"])
 
-    bench_bin = resolve_release_binary(REPO_ROOT, "euv-performance")
+    bench_bin = resolve_release_binary(REPO_ROOT, "euv-benchmarks")
     if not bench_bin.exists():
         sys.stderr.write(f"Compiled release binary not found at {bench_bin}\n")
         return 1
@@ -1185,7 +1185,7 @@ def main() -> int:
         payload = extract_json_object(proc.stdout)
         metrics = payload.get("metrics")
         if not isinstance(metrics, list) or not metrics:
-            raise ValueError("euv-performance --json returned empty metrics list")
+            raise ValueError("euv-benchmarks --json returned empty metrics list")
         run_metrics.append(metrics)
         wall_times.append(elapsed)
         print(f"[bench run {idx}/{runs}] {len(metrics)} benchmarks in {elapsed:.3f}s", flush=True)

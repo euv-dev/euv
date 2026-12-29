@@ -1305,11 +1305,11 @@ fn resolve_desktop_installer_spec(
 ///
 /// # Arguments
 ///
-/// - `&str` - Raw binary stem (e.g. `euv-example` or `euv-agent`).
+/// - `&str` - Raw binary stem (e.g. `euv-showcase` or `euv-agent`).
 ///
 /// # Returns
 ///
-/// - `String` - Title-cased display name (e.g. `Euv Example` or `Euv Agent`).
+/// - `String` - Title-cased display name (e.g. `Euv Showcase` or `Euv Agent`).
 fn default_display_app_name(bin_name: &str) -> String {
     let words: Vec<String> = bin_name
         .split(['-', '_'])

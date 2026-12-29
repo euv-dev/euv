@@ -367,8 +367,8 @@ pub(crate) fn resolve_effective_package(
     {
         return Some(pkg.trim().to_string());
     }
-    if let Some(example) = workspace.find_package(EXAMPLE_PKG_HINT) {
-        return Some(example.get_name().clone());
+    if let Some(showcase) = workspace.find_package(SHOWCASE_PKG_HINT) {
+        return Some(showcase.get_name().clone());
     }
     if let Some(bin_pkg) = workspace
         .get_packages()

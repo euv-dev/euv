@@ -47,12 +47,12 @@ class VerifyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "focused_caret_tracks_live"):
             ui.selection("euv_ui", "quick", [name for name in inventory if name != case])
 
-    def test_quick_example_requires_the_command_palette_pixel_check(self):
+    def test_quick_showcase_requires_the_command_palette_pixel_check(self):
         case = "tests::showcase::platform_web::r#fn::command_palette_search_surround_matches_modal_in_light_and_dark"
-        inventory = list(dict.fromkeys([*ui.QUICK["euv_example"], case]))
-        self.assertIn(case, ui.selection("euv_example", "quick", inventory))
+        inventory = list(dict.fromkeys([*ui.QUICK["euv_showcase"], case]))
+        self.assertIn(case, ui.selection("euv_showcase", "quick", inventory))
         with self.assertRaisesRegex(ValueError, "command_palette_search_surround"):
-            ui.selection("euv_example", "quick", [name for name in inventory if name != case])
+            ui.selection("euv_showcase", "quick", [name for name in inventory if name != case])
 
     def test_list_cannot_silently_select_nothing(self):
         self.assertEqual(ui.inventory("a::press: test\nb::press: test\n"), ["a::press", "b::press"])
@@ -114,8 +114,8 @@ class VerifyTests(unittest.TestCase):
         report = ui.results(["tests::ok", "tests::bad"], "test tests::ok ... ok\ntest tests::bad ... FAILED\n", 101)
         commands = ui.replay("euv_agent_app", report)
         self.assertEqual(commands, [["cargo", "test", "--locked", "--profile", "fast", "-p", "euv-agent-app", "--lib", "--", "--exact", "tests::bad", "--test-threads=1", "--nocapture"]])
-        self.assertNotIn("--locked", ui.replay("euv_example", report)[0])
-        self.assertEqual(ui.replay("euv_example", {"failed": [], "missing": []}), [])
+        self.assertNotIn("--locked", ui.replay("euv_showcase", report)[0])
+        self.assertEqual(ui.replay("euv_showcase", {"failed": [], "missing": []}), [])
 
     def test_empty_run_with_zero_exit_is_not_a_pass(self):
         report = ui.results(["tests::expected"], "test result: ok. 0 passed; 0 failed; 0 ignored;", 0)
@@ -135,7 +135,7 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(len(short), 2)
         self.assertTrue(all(short))
         self.assertCountEqual([name for batch in short for name in batch], quick)
-        for crate, lane in [("euv_example", "matrix"), ("euv_agent_app", "full")]:
+        for crate, lane in [("euv_showcase", "matrix"), ("euv_agent_app", "full")]:
             self.assertEqual(ui.batches(crate, lane, names), [names])
 
     def test_shard_failure_survives_successful_neighbours(self):
@@ -198,7 +198,7 @@ class VerifyTests(unittest.TestCase):
             summary = json.loads(report.read_text(encoding="utf-8"))
             self.assertFalse(summary["passed"])
             self.assertEqual(summary["error"], "overall timeout exceeded")
-            self.assertFalse(summary["workspaces"]["example"]["passed"])
+            self.assertFalse(summary["workspaces"]["showcase"]["passed"])
             self.assertFalse(self._process_running(int(slow.read_text())))
             self.assertTrue(summary["workspaces"]["agent"]["passed"], summary)
             agent = summary["workspaces"]["agent"]["crates"]["euv_agent_app"]
@@ -376,8 +376,8 @@ class VerifyTests(unittest.TestCase):
                 encoding="utf-8",
             )
             executable.chmod(0o755)
-            first = ui.test_batch(str(executable), root, "euv_example", "quick", ["a", "b"], 5)
-            second = ui.test_batch(str(executable), root, "euv_example", "quick", ["a", "b"], 5)
+            first = ui.test_batch(str(executable), root, "euv_showcase", "quick", ["a", "b"], 5)
+            second = ui.test_batch(str(executable), root, "euv_showcase", "quick", ["a", "b"], 5)
             self.assertTrue(first["passed"], first)
             self.assertTrue(second["passed"], second)
             rows = [json.loads(line) for line in observations.read_text(encoding="utf-8").splitlines()]
@@ -422,7 +422,7 @@ class VerifyTests(unittest.TestCase):
             executable.chmod(0o755)
             for lane in ("quick", "matrix", "full"):
                 with self.subTest(lane=lane):
-                    report = ui.test_batch(str(executable), root, "euv_example", lane, ["tests::ok", "tests::ignored"], 5)
+                    report = ui.test_batch(str(executable), root, "euv_showcase", lane, ["tests::ok", "tests::ignored"], 5)
                     self.assertFalse(report["passed"])
                     self.assertEqual(report["exit_code"], 0)
                     self.assertEqual(report["ignored"], ["tests::ignored"])
@@ -442,7 +442,7 @@ class VerifyTests(unittest.TestCase):
             root = Path(directory).resolve()
             (root / "Cargo.toml").write_text("[workspace]\nmembers = []\n", encoding="utf-8")
             (root / "bin").mkdir()
-            packages = ("euv_example", "euv_ui", "euv_automation")
+            packages = ("euv_showcase", "euv_ui", "euv_automation")
             artifacts = []
             slow_pids = []
             for crate in packages:
@@ -451,7 +451,7 @@ class VerifyTests(unittest.TestCase):
                 # Preflight generated executables outside the measured interval:
                 # macOS can spend most of a second assessing each new file.
                 listing = "\n".join(f"{name}: test" for name in names)
-                if crate == "euv_example":
+                if crate == "euv_showcase":
                     action = (
                         'while [ "$1" != "--exact" ]; do shift; done\nshift\n'
                         'for name do printf "test %s ... ok\\n" "$name"; done\n'
@@ -470,7 +470,7 @@ class VerifyTests(unittest.TestCase):
                 executable.write_text(
                     '#!/bin/sh\nset -eu\nif [ "$1" = "--fixture-ready" ]; then exit 0; fi\n'
                     'if [ "$1" = "--list" ]; then\n'
-                    + ("    sleep 0.8\n" if crate != "euv_example" else "")
+                    + ("    sleep 0.8\n" if crate != "euv_showcase" else "")
                     + f'    printf "%s\\n" {shlex.quote(listing)}\n    exit 0\nfi\n'
                     + action,
                     encoding="utf-8",
@@ -491,7 +491,7 @@ class VerifyTests(unittest.TestCase):
             env = {**os.environ, "PATH": str(root / "bin") + os.pathsep + os.environ.get("PATH", "")}
             start = time.monotonic()
             result = subprocess.run(
-                [sys.executable, "-B", str(Path(__file__).with_name("ui_verify.py")), "example",
+                [sys.executable, "-B", str(Path(__file__).with_name("ui_verify.py")), "showcase",
                  "--json-out", str(report_path), "--timeout", "1"],
                 capture_output=True, text=True, timeout=6, env=env,
             )
@@ -502,10 +502,10 @@ class VerifyTests(unittest.TestCase):
             self.assertFalse(summary["passed"])
             self.assertEqual(summary["status"], "failed")
             self.assertEqual(summary["error"], "overall timeout exceeded")
-            crates = summary["workspaces"]["example"]["crates"]
-            self.assertIn("euv_example", crates, f"finished sibling evidence was lost: {summary}")
-            self.assertTrue(crates["euv_example"]["passed"], f"finished sibling evidence was lost: {summary}")
-            self.assertGreater(crates["euv_example"]["ok"], 0)
+            crates = summary["workspaces"]["showcase"]["crates"]
+            self.assertIn("euv_showcase", crates, f"finished sibling evidence was lost: {summary}")
+            self.assertTrue(crates["euv_showcase"]["passed"], f"finished sibling evidence was lost: {summary}")
+            self.assertGreater(crates["euv_showcase"]["ok"], 0)
             self.assertFalse(crates["euv_ui"]["passed"])
             self.assertFalse(crates["euv_automation"]["passed"])
             self.assertTrue(all(path.is_file() for path in slow_pids), "slow batches did not run")

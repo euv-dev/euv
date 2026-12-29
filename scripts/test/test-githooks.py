@@ -216,12 +216,12 @@ class PackageVersionTests(unittest.TestCase):
     def test_web_inventory_version_is_checked_before_any_manifest_write(self) -> None:
         self.workspace()
         self.manifest.write_text(self.manifest.read_text(encoding="utf-8").replace(
-            'members = ["ui"]', 'members = ["ui", "example"]'), encoding="utf-8")
-        example = self.root / "example"
-        (example / "src").mkdir(parents=True)
-        (example / "src/lib.rs").touch()
-        (example / "Cargo.toml").write_text(
-            '[package]\nname = "euv-example"\nversion.workspace = true\n', encoding="utf-8",
+            'members = ["ui"]', 'members = ["ui", "showcase"]'), encoding="utf-8")
+        showcase = self.root / "showcase"
+        (showcase / "src").mkdir(parents=True)
+        (showcase / "src/lib.rs").touch()
+        (showcase / "Cargo.toml").write_text(
+            '[package]\nname = "euv-showcase"\nversion.workspace = true\n', encoding="utf-8",
         )
         script = self.root / "scripts/build/write-release-manifest.py"
         script.parent.mkdir(parents=True)
@@ -365,7 +365,7 @@ class EuvGitHooksTests(unittest.TestCase):
             "    sys.exit(1)\n",
         )
         self.write(
-            "performance/observability/baselines/ci-perf-baseline.json",
+            "benchmarks/observability/baselines/ci-perf-baseline.json",
             '{"schema_version":"ci-perf-baseline/v2","platforms":{}}\n',
         )
         self.write(
@@ -379,12 +379,12 @@ class EuvGitHooksTests(unittest.TestCase):
         self.write(
             "scripts/test/ui_verify.py",
             "import os, sys\n"
-            "assert sys.argv[1:4] == ['example', '--suite', 'quick']\n"
+            "assert sys.argv[1:4] == ['showcase', '--suite', 'quick']\n"
             "assert sys.argv[4] == '--json-out' and sys.argv[5].endswith('.json')\n"
             "assert sys.argv[6:] == ['--timeout', '900']\n"
             "with open(os.environ['STUB_LOG'], 'a', encoding='utf-8') as fh:\n"
-            "    fh.write('ui_verify.py example --suite quick\\n')\n"
-            "if os.environ.get('FAIL_PATTERN') == 'ui_verify.py example --suite quick':\n"
+            "    fh.write('ui_verify.py showcase --suite quick\\n')\n"
+            "if os.environ.get('FAIL_PATTERN') == 'ui_verify.py showcase --suite quick':\n"
             "    sys.exit(1)\n",
         )
         self.write(
@@ -499,7 +499,7 @@ class EuvGitHooksTests(unittest.TestCase):
             "EOF\n"
             "    chmod +x \"$TGT/cli-fast/euv\"\n"
             "fi\n"
-            "if [[ \"$CMD\" == *\"-p euv-performance -- --json\"* ]]; then\n"
+            "if [[ \"$CMD\" == *\"-p euv-benchmarks -- --json\"* ]]; then\n"
             "    printf '{\"benchmarks\":[{\"name\":\"smoke\"}]}\\n'\n"
             "fi\n"
             "exit 0\n"
@@ -762,13 +762,13 @@ class EuvGitHooksTests(unittest.TestCase):
             "package_version.py",
             "test-githooks.py",
             "test-ui-verify.py",
-            "ui_verify.py example --suite quick",
+            "ui_verify.py showcase --suite quick",
             "cargo clippy -p euv-ui --no-default-features --all-targets -- -D warnings",
             "cargo clippy --all-features --workspace --all-targets -- -D warnings",
-            "cargo clippy --manifest-path performance/Cargo.toml --all-targets --no-default-features -- -D warnings",
-            "cargo test --profile cli-fast --all-features --workspace --exclude euv-performance -- --nocapture --test-threads=1 tests::video_worker_wake::",
-            "cargo test --profile cli-fast --all-features -p euv-performance -- --nocapture --test-threads=1",
-            "cargo test --profile cli-fast --all-features --workspace --exclude euv-performance -- --nocapture --test-threads=",
+            "cargo clippy --manifest-path benchmarks/Cargo.toml --all-targets --no-default-features -- -D warnings",
+            "cargo test --profile cli-fast --all-features --workspace --exclude euv-benchmarks -- --nocapture --test-threads=1 tests::video_worker_wake::",
+            "cargo test --profile cli-fast --all-features -p euv-benchmarks -- --nocapture --test-threads=1",
+            "cargo test --profile cli-fast --all-features --workspace --exclude euv-benchmarks -- --nocapture --test-threads=",
             "--skip tests::video_worker_wake::",
             "crate coverage",
             "--line-threshold 78",
@@ -786,7 +786,7 @@ class EuvGitHooksTests(unittest.TestCase):
                 if not sys.platform.startswith("linux")
                 else ("cargo check -p euv-core -p euv-reactive -p euv-binding -p euv-ui --all-features --lib --tests --target x86_64-unknown-linux-gnu",)
             ),
-            "cargo run --profile cli-fast -p euv-example -- --headless --software",
+            "cargo run --profile cli-fast -p euv-showcase -- --headless --software",
             "cargo run --profile cli-fast -p euv-docs -- --headless",
             "euv-cli-fast doctor",
             "euv-cli-fast build --target all --plan",
@@ -812,12 +812,12 @@ class EuvGitHooksTests(unittest.TestCase):
             "package_version.py",
             "test-githooks.py",
             "test-ui-verify.py",
-            "ui_verify.py example --suite quick",
+            "ui_verify.py showcase --suite quick",
             "cargo clippy -p euv-ui --no-default-features",
             "cargo clippy --all-features --workspace",
-            "cargo clippy --manifest-path performance/Cargo.toml",
+            "cargo clippy --manifest-path benchmarks/Cargo.toml",
             "--test-threads=1 tests::video_worker_wake::",
-            "--all-features -p euv-performance -- --nocapture",
+            "--all-features -p euv-benchmarks -- --nocapture",
             "--skip tests::video_worker_wake::",
             "crate coverage",
             "euv-cli-fast check --target macos,ios,ios-sim,android,web,windows,linux",
@@ -829,7 +829,7 @@ class EuvGitHooksTests(unittest.TestCase):
                 if not sys.platform.startswith("linux")
                 else ("cargo check -p euv-core -p euv-reactive -p euv-binding -p euv-ui --all-features --lib --tests --target x86_64-unknown-linux-gnu",)
             ),
-            "cargo run --profile cli-fast -p euv-example -- --headless --software",
+            "cargo run --profile cli-fast -p euv-showcase -- --headless --software",
             "cargo run --profile cli-fast -p euv-docs -- --headless",
             "euv-cli-fast doctor",
             "euv-cli-fast build --target all --plan",
@@ -957,7 +957,7 @@ class EuvGitHooksTests(unittest.TestCase):
         self.assertIn("cli_targets: windows,linux", job("platform-checks"))
         self.assertIn("--all-features --lib --tests", job("platform-checks"))
         self.assertIn("cargo run --profile cli-fast -p euv-cli -- fmt --check", job("check"))
-        self.assertIn("cargo run --profile cli-fast -p euv-example -- --headless --software", job("smoke"))
+        self.assertIn("cargo run --profile cli-fast -p euv-showcase -- --headless --software", job("smoke"))
         self.assertIn("cargo run --profile cli-fast -p euv-docs -- --headless", job("smoke"))
         self.assertIn("euv doctor", job("smoke"))
         self.assertIn("euv build --target all --plan", job("smoke"))
@@ -965,7 +965,7 @@ class EuvGitHooksTests(unittest.TestCase):
         self.assertIn("python3 scripts/test/test-ui-stress-coverage.py", job("stress"))
         self.assertIn("python3 scripts/bench/ci-perf-ratchet.py --self-test", job("stress"))
         self.assertIn(
-            "python3 scripts/bench/ci-perf-ratchet.py --current dist/bench/stress-report.json --baseline performance/observability/baselines/ci-perf-baseline.json",
+            "python3 scripts/bench/ci-perf-ratchet.py --current dist/bench/stress-report.json --baseline benchmarks/observability/baselines/ci-perf-baseline.json",
             job("stress"),
         )
         self.assertIn("needs: [platform-checks, smoke, stress]", job("build"))
@@ -1024,7 +1024,7 @@ class EuvGitHooksTests(unittest.TestCase):
             )
         self.assertIn("scripts/test/test-githooks.py", workflow_text)
         self.assertIn("scripts/test/test-ui-verify.py", workflow_text)
-        self.assertIn("python3 -B scripts/test/ui_verify.py example --suite quick --json-out", workflow_text)
+        self.assertIn("python3 -B scripts/test/ui_verify.py showcase --suite quick --json-out", workflow_text)
         self.assertIn("path: target/ui/quick.json", workflow_text)
         self.assertIn("--json-out target/ui/quick.json --timeout 900", workflow_text)
         self.assertIn("timeout-minutes: 20\n        run: python3 -B scripts/test/ui_verify.py", workflow_text)
@@ -1564,7 +1564,7 @@ class EuvGitHooksTests(unittest.TestCase):
         rust_wf = RUST_WORKFLOW.read_text(encoding="utf-8")
         pkg_web = rust_wf.split("\n  package-web-wasm:\n", 1)[1].split("\n  package-apple:\n", 1)[0]
         self.assertIn("update build-guest", pkg_web)
-        self.assertIn("--package euv-example", pkg_web)
+        self.assertIn("--package euv-showcase", pkg_web)
         self.assertIn("-guest.wasm", pkg_web)
         self.assertIn("-guest.wasm.gz", pkg_web)
 

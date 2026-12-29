@@ -507,8 +507,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--macos-bin",
-        default="target/release/euv-example",
-        help="Path to built native macOS euv-example binary",
+        default="target/release/euv-showcase",
+        help="Path to built native macOS euv-showcase binary",
     )
     parser.add_argument(
         "--web-url",

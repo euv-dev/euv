@@ -668,15 +668,15 @@ fn hot_ota_dev_hmr_overlay_spa_fallback_mime_table_coop_coep_and_ecosystem_hook(
     let out_dir: PathBuf = base.join("dist");
     let src_dir: PathBuf = base.join("src");
     fs::create_dir_all(&out_dir).unwrap();
-    fs::create_dir_all(src_dir.join("example")).unwrap();
+    fs::create_dir_all(src_dir.join("showcase")).unwrap();
     fs::write(
-        src_dir.join("example/Cargo.toml"),
-        "[package]\nname = \"euv-example\"\n",
+        src_dir.join("showcase/Cargo.toml"),
+        "[package]\nname = \"euv-showcase\"\n",
     )
     .unwrap();
     assert_eq!(
-        resolve_web_package_dir(&src_dir, Some("euv-example")),
-        src_dir.join("example")
+        resolve_web_package_dir(&src_dir, Some("euv-showcase")),
+        src_dir.join("showcase")
     );
     fs::write(
         out_dir.join("index.html"),

@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-binding` connects standalone [`euv-reactive`](../reactive/README.md) signals and scopes to the pure imperative [`euv-core`](../core/README.md) scene graph, `App`, `Context`, `Router`, and platform services through extension traits (`ReactiveContextExt`, `ReactiveSceneExt`, `ReactiveAppExt`, `ReactiveRouterExt`, `ReactiveSystemEventExt`) and `ReactiveBridge::ensure_installed()`. Application code typically consumes these re-exports through the umbrella [`euv`](../README.md) crate.
+`euv-binding` bridges standalone fine-grained reactivity ([`euv-reactive`](../reactive/README.md)) to the pure imperative retained scene graph, application lifecycle, routing, dynamic updates, error boundaries, fluid sensor bindings, suspense, and platform event services in [`euv-core`](../core/README.md). Application code typically consumes these capabilities through the umbrella [`euv`](../README.md) crate.
 
 ## Installation
 
