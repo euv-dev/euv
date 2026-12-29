@@ -230,6 +230,8 @@ pub struct UpdateServerState {
     pub(crate) advertised_urls: Arc<RwLock<Vec<String>>>,
     /// Cooperative running flag shared with the background pointer watcher.
     pub(crate) running: Arc<AtomicBool>,
+    /// Broadcast shutdown watch channel terminating live SSE streams before runtime teardown.
+    pub(crate) shutdown_tx: Arc<Sender<bool>>,
 }
 
 /// Running handle to a live Hyperlane HTTP + SSE update server with clean programmatic shutdown.

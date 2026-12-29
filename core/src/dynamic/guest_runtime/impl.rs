@@ -101,7 +101,7 @@ impl Default for GuestRuntimeConfig {
             render_fuel: GUEST_DEFAULT_RENDER_FUEL,
             snapshot_fuel: GUEST_DEFAULT_SNAPSHOT_FUEL,
             event_buffer_cap: GUEST_DEFAULT_EVENT_BUFFER_CAP,
-            auto_rollback: true,
+            auto_rollback: false,
         }
     }
 }
@@ -568,6 +568,8 @@ impl GuestPersistenceStore {
                 }
                 Self::write_file_atomic(&active_path, wasm_bytes)?;
             }
+            meta.quarantined_sha256s
+                .retain(|item: &String| item != sha256);
             meta.active_version = version.to_string();
             meta.active_sha256 = sha256.to_string();
             if !signature.is_empty() || !same_active {
@@ -877,7 +879,7 @@ impl GuestPersistenceStore {
         }
     }
 
-    /// Evaluates cold-start boot policy with an explicit `auto_rollback` flag (default policy enables automatic crash-loop quarantine rollback and built-in upgrade retirement).
+    /// Evaluates cold-start boot policy with an explicit `auto_rollback` flag (default policy keeps the pinned active version without automatic retirement or rollback).
     ///
     /// # Arguments
     ///
@@ -989,7 +991,7 @@ impl GuestPersistenceStore {
         }
     }
 
-    /// Evaluates cold-start boot policy with automatic crash-loop rollback and built-in version retirement enabled by default.
+    /// Evaluates cold-start boot policy preserving the pinned active version without automatic version rollback.
     ///
     /// # Arguments
     ///
@@ -1005,7 +1007,7 @@ impl GuestPersistenceStore {
         builtin_version: &str,
         verify_key: Option<&[u8]>,
     ) -> Result<GuestBootDecision, GuestRuntimeError> {
-        self.prepare_cold_start_with_policy(builtin_version, verify_key, true)
+        self.prepare_cold_start_with_policy(builtin_version, verify_key, false)
     }
 }
 
@@ -3219,6 +3221,7 @@ impl GuestHotSwapManager {
             last_scale_factor: 1.0,
             version_history: Vec::new(),
             version_blobs: HashMap::new(),
+            last_error: None,
         }
     }
 
@@ -3285,6 +3288,35 @@ impl GuestHotSwapManager {
     #[must_use]
     pub fn get_state(&self) -> &GuestHotSwapState {
         &self.state
+    }
+
+    /// Records the latest stage or commit failure diagnostic and synchronizes the manager state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    /// - `&GuestRuntimeError` - Failure encountered during staging or swap commit.
+    fn record_failure(&mut self, err: &GuestRuntimeError) {
+        {
+            let Self { last_error, .. } = self;
+            *last_error = Some(err.to_string());
+        }
+        self.sync_active_state();
+    }
+
+    /// Returns the most recent staging or commit failure diagnostic, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Failure message recorded by the latest failed stage or commit attempt.
+    #[must_use]
+    pub fn last_error(&self) -> Option<&str> {
+        let Self { last_error, .. } = self;
+        last_error.as_deref()
     }
 
     /// Returns the active `GuestRuntimeConfig`.
@@ -3944,6 +3976,10 @@ impl GuestHotSwapManager {
             *last_init = Some(init.clone());
             compiled
         };
+        {
+            let Self { last_error, .. } = self;
+            *last_error = None;
+        }
         self.record_history_in_memory(&staged);
         self.sync_active_state();
         Ok(())
@@ -3981,11 +4017,13 @@ impl GuestHotSwapManager {
                 signature_key,
                 quarantined_hashes,
                 state,
+                last_error,
                 ..
             } = self;
             if staging_rx.is_some() {
                 return Err(GuestRuntimeError::AlreadyStaging);
             }
+            *last_error = None;
             let (tx, rx): GuestStagingChannel = channel();
             let worker_config: GuestRuntimeConfig = config.clone();
             let verify_key: Option<Vec<u8>> = signature_key.clone();
@@ -4016,11 +4054,13 @@ impl GuestHotSwapManager {
                 signature_key,
                 quarantined_hashes,
                 state,
+                last_error,
                 ..
             } = self;
             if web_staging_result.is_some() {
                 return Err(GuestRuntimeError::AlreadyStaging);
             }
+            *last_error = None;
             if wasm_bytes.len() > config.max_wasm_bytes {
                 return Err(GuestRuntimeError::BinaryTooLarge {
                     actual: wasm_bytes.len(),
@@ -4169,23 +4209,30 @@ impl GuestHotSwapManager {
             };
             match recv_outcome {
                 Some(Ok(Ok(compiled))) => {
-                    let Self { staged, state, .. } = self;
+                    let Self {
+                        staged,
+                        state,
+                        last_error,
+                        ..
+                    } = self;
                     *state = GuestHotSwapState::ReadyToCommit {
                         version: compiled.version.clone(),
                         sha256: compiled.sha256.clone(),
                     };
                     *staged = Some(compiled);
+                    *last_error = None;
                     Ok(true)
                 }
                 Some(Ok(Err(err))) => {
-                    self.sync_active_state();
+                    self.record_failure(&err);
                     Err(err)
                 }
                 Some(Err(_)) | None => {
-                    self.sync_active_state();
-                    Err(GuestRuntimeError::CompileFailed(
+                    let err: GuestRuntimeError = GuestRuntimeError::CompileFailed(
                         "staging compiler worker disconnected".to_string(),
-                    ))
+                    );
+                    self.record_failure(&err);
+                    Err(err)
                 }
             }
         }
@@ -4213,16 +4260,22 @@ impl GuestHotSwapManager {
             };
             match outcome {
                 Some(Ok(compiled)) => {
-                    let Self { staged, state, .. } = self;
+                    let Self {
+                        staged,
+                        state,
+                        last_error,
+                        ..
+                    } = self;
                     *state = GuestHotSwapState::ReadyToCommit {
                         version: compiled.version.clone(),
                         sha256: compiled.sha256.clone(),
                     };
                     *staged = Some(compiled);
+                    *last_error = None;
                     Ok(true)
                 }
                 Some(Err(err)) => {
-                    self.sync_active_state();
+                    self.record_failure(&err);
                     Err(err)
                 }
                 None => Ok(false),
@@ -4276,20 +4329,20 @@ impl GuestHotSwapManager {
             match GuestAppRuntime::instantiate(&staged, next_config, bridge) {
                 Ok(runtime) => runtime,
                 Err(err) => {
-                    self.sync_active_state();
+                    self.record_failure(&err);
                     return Err(err);
                 }
             };
         if let Err(err) = next.init(init) {
             next.shutdown();
-            self.sync_active_state();
+            self.record_failure(&err);
             return Err(err);
         }
         if let Some(envelope) = &snapshot
             && let Err(err) = next.restore_state(envelope)
         {
             next.shutdown();
-            self.sync_active_state();
+            self.record_failure(&err);
             return Err(err);
         }
         let replay_err: Option<GuestRuntimeError> = {
@@ -4305,13 +4358,13 @@ impl GuestHotSwapManager {
         };
         if let Some(err) = replay_err {
             next.shutdown();
-            self.sync_active_state();
+            self.record_failure(&err);
             return Err(err);
         }
         let mut dry_list: DisplayList = DisplayList::default();
         if let Err(err) = next.render_into(dry_run_viewport, dry_run_scale, &mut dry_list) {
             next.shutdown();
-            self.sync_active_state();
+            self.record_failure(&err);
             return Err(err);
         }
         {
@@ -4324,6 +4377,7 @@ impl GuestHotSwapManager {
                 last_init,
                 last_viewport,
                 last_scale_factor,
+                last_error,
                 ..
             } = self;
             event_buffer.clear();
@@ -4340,6 +4394,7 @@ impl GuestHotSwapManager {
             *last_init = Some(init.clone());
             *last_viewport = dry_run_viewport;
             *last_scale_factor = dry_run_scale;
+            *last_error = None;
         }
         self.sync_active_state();
         self.record_history_in_memory(&staged);

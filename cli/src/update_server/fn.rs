@@ -677,12 +677,12 @@ pub(crate) fn resolve_server_state(stream: &Stream) -> Option<Arc<UpdateServerSt
 #[cfg(feature = "update-server")]
 async fn run_pointer_watcher_task(state: Arc<UpdateServerState>, poll_ms: u64) {
     let mut ticker: Interval = interval(Duration::from_millis(poll_ms));
+    let mut shutdown_rx: Receiver<bool> = state.subscribe_shutdown();
     while state.is_running() {
-        let _: Instant = ticker.tick().await.into_std();
-        if !state.is_running() {
-            break;
+        select! {
+            _ = shutdown_rx.changed() => break,
+            _ = ticker.tick() => state.sync_store_events_to_sse(),
         }
-        state.sync_store_events_to_sse();
     }
 }
 
@@ -695,6 +695,7 @@ async fn run_pointer_watcher_task(state: Arc<UpdateServerState>, poll_ms: u64) {
 /// - `Vec<StoredReleaseEvent>` - Persisted events strictly newer than the client's `Last-Event-ID`.
 /// - `SseSubscription` - Live Hyperlane SSE subscription attached before replay read.
 /// - `&SseConfig` - Heartbeat and reconnect configuration.
+/// - `Receiver<bool>` - Shutdown watch receiver terminating the stream cleanly on server stop.
 ///
 /// # Returns
 ///
@@ -706,7 +707,11 @@ pub(crate) async fn serve_release_sse_stream(
     replay_events: Vec<StoredReleaseEvent>,
     mut subscription: SseSubscription,
     config: &SseConfig,
+    mut shutdown_rx: Receiver<bool>,
 ) -> Result<(), SseError> {
+    if *shutdown_rx.borrow() {
+        return Ok(());
+    }
     SseStream::prepare(ctx);
     apply_update_cors_headers(ctx);
     let _: &mut Response = ctx
@@ -739,24 +744,29 @@ pub(crate) async fn serve_release_sse_stream(
     let heartbeat_ms: u64 = config.get_heartbeat_ms();
     if heartbeat_ms == 0 {
         loop {
-            match subscription.recv().await {
-                Ok(event) => {
-                    let ev_seq: u64 = event
-                        .get_id()
-                        .as_deref()
-                        .and_then(|event_id_text: &str| event_id_text.parse::<u64>().ok())
-                        .unwrap_or(u64::MAX);
-                    if ev_seq <= last_sent_seq {
-                        continue;
-                    }
-                    SseStream::send_event_buffered(stream, &event, &mut scratch).await?;
-                    if ev_seq != u64::MAX {
-                        last_sent_seq = ev_seq;
+            select! {
+                _ = shutdown_rx.changed() => return Ok(()),
+                next = subscription.recv() => {
+                    match next {
+                        Ok(event) => {
+                            let ev_seq: u64 = event
+                                .get_id()
+                                .as_deref()
+                                .and_then(|event_id_text: &str| event_id_text.parse::<u64>().ok())
+                                .unwrap_or(u64::MAX);
+                            if ev_seq <= last_sent_seq {
+                                continue;
+                            }
+                            SseStream::send_event_buffered(stream, &event, &mut scratch).await?;
+                            if ev_seq != u64::MAX {
+                                last_sent_seq = ev_seq;
+                            }
+                        }
+                        Err(SseError::Lagged(_)) => continue,
+                        Err(SseError::ChannelClosed) => return Ok(()),
+                        Err(err) => return Err(err),
                     }
                 }
-                Err(SseError::Lagged(_)) => continue,
-                Err(SseError::ChannelClosed) => return Ok(()),
-                Err(err) => return Err(err),
             }
         }
     }
@@ -766,6 +776,7 @@ pub(crate) async fn serve_release_sse_stream(
     let _: Instant = ticker.tick().await.into_std();
     loop {
         select! {
+            _ = shutdown_rx.changed() => return Ok(()),
             _ = ticker.tick() => {
                 stream
                     .try_send(&heartbeat_frame)

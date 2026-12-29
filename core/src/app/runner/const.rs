@@ -237,6 +237,9 @@ pub(crate) const APP_GUEST_WIN_CMD_IME_CONTEXT: u8 = 0x12;
 /// Native action bridge kind for guest structured log messages.
 pub(crate) const APP_GUEST_LOG_NATIVE_ACTION: &str = "guest_log";
 
+/// Log severity tag forwarded to the native action bridge when guest staging or commit fails.
+pub(crate) const APP_GUEST_LOG_LEVEL_ERROR: &str = "error";
+
 /// Default notification identifier assigned to guest host notification payloads lacking an explicit ID.
 pub(crate) const APP_GUEST_NOTIFY_DEFAULT_ID: &str = "guest-notify";
 

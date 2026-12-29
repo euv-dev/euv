@@ -1888,6 +1888,7 @@ impl UpdateServerState {
     #[must_use]
     pub fn new(store: UpdateStore, sse_config: SseConfig) -> Self {
         let sse_hub: SseHub = SseHub::new(sse_config.clone());
+        let (shutdown_tx, _): (Sender<bool>, Receiver<bool>) = watch::channel(false);
         Self {
             store,
             sse_hub,
@@ -1898,6 +1899,7 @@ impl UpdateServerState {
             server_url: Arc::new(RwLock::new(String::new())),
             advertised_urls: Arc::new(RwLock::new(Vec::new())),
             running: Arc::new(AtomicBool::new(true)),
+            shutdown_tx: Arc::new(shutdown_tx),
         }
     }
 
@@ -2071,10 +2073,26 @@ impl UpdateServerState {
         running.load(Ordering::Acquire)
     }
 
-    /// Signals the background pointer watcher to stop cleanly.
+    /// Signals the background pointer watcher and all live SSE streams to stop cleanly.
     pub fn stop(&self) {
-        let Self { running, .. } = self;
+        let Self {
+            running,
+            shutdown_tx,
+            ..
+        } = self;
         running.store(false, Ordering::Release);
+        let _: Result<(), SendError<bool>> = shutdown_tx.send(true);
+    }
+
+    /// Subscribes to the server's graceful shutdown notification channel.
+    ///
+    /// # Returns
+    ///
+    /// - `Receiver<bool>` - Shutdown watch receiver yielding `true` once stopped.
+    #[must_use]
+    pub(crate) fn subscribe_shutdown(&self) -> Receiver<bool> {
+        let Self { shutdown_tx, .. } = self;
+        shutdown_tx.subscribe()
     }
 
     /// Scans filesystem channel pointers and bounded event logs, publishing each new monotonic sequence ONCE to `SseHub`.
@@ -2234,7 +2252,7 @@ impl UpdateServerHandle {
         rep
     }
 
-    /// Gracefully shuts down the Hyperlane server, pointer watcher, and Tokio runtime.
+    /// Gracefully shuts down the Hyperlane server, active SSE streams, pointer watcher, and Tokio runtime.
     pub fn shutdown(&mut self) {
         let Self {
             address,
@@ -2245,14 +2263,14 @@ impl UpdateServerHandle {
         } = self;
         state.stop();
         unregister_server_state_for_addr(*address);
-        thread::sleep(Duration::from_millis(25));
         if let (Some(ctrl), Some(runtime_ref)) = (control.take(), runtime.take()) {
             runtime_ref.block_on(async move {
                 ctrl.shutdown().await;
+                let _: Result<(), Elapsed> = timeout(Duration::from_secs(3), ctrl.wait()).await;
             });
-            runtime_ref.shutdown_timeout(Duration::from_millis(500));
+            runtime_ref.shutdown_timeout(Duration::from_secs(1));
         } else if let Some(runtime_ref) = runtime.take() {
-            runtime_ref.shutdown_timeout(Duration::from_millis(500));
+            runtime_ref.shutdown_timeout(Duration::from_secs(1));
         }
     }
 }
@@ -2702,9 +2720,16 @@ impl ServerHook for EventsRouteHook {
                 .unwrap_or_default(),
             None => Vec::new(),
         };
-        let _: Result<(), SseError> =
-            serve_release_sse_stream(stream, ctx, replay_events, subscription, state.sse_config())
-                .await;
+        let shutdown_rx: Receiver<bool> = state.subscribe_shutdown();
+        let _: Result<(), SseError> = serve_release_sse_stream(
+            stream,
+            ctx,
+            replay_events,
+            subscription,
+            state.sse_config(),
+            shutdown_rx,
+        )
+        .await;
         stream.set_closed(true);
         Status::Reject
     }

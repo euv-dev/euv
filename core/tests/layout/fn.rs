@@ -4104,3 +4104,202 @@ fn round6_grid_templates_spans_sticky_baseline_and_motion_engine() {
     ReducedMotion::set_global(prev_rm);
     assert!(serial_grid_tree.tick_transitions(0.016) || !serial_grid_tree.has_active_transitions());
 }
+
+#[test]
+fn wrapped_auto_width_flex_row_and_text_expand_to_available_width_while_single_line_stays_compact()
+{
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let col: NodeId = tree.create_view(
+        Style::default()
+            .column()
+            .width(Length::Number(600.0))
+            .align(AlignItems::Start)
+            .gap(8.0),
+    );
+    let short_bubble: NodeId = tree.create_view(
+        Style::default()
+            .column()
+            .align(AlignItems::Start)
+            .max_width(Length::Percent(100.0))
+            .padding(Edges::symmetric(8.0, 12.0)),
+    );
+    let short_text: NodeId = tree.create_text(
+        "你好".to_string(),
+        Style::default()
+            .font_size(14.0)
+            .text_overflow(TextOverflow::Wrap),
+    );
+    tree.append_child(short_bubble, short_text);
+    let explicit_nl_bubble: NodeId = tree.create_view(
+        Style::default()
+            .column()
+            .align(AlignItems::Start)
+            .max_width(Length::Percent(100.0))
+            .padding(Edges::symmetric(8.0, 12.0)),
+    );
+    let explicit_nl_text: NodeId = tree.create_text(
+        "hi\nby".to_string(),
+        Style::default()
+            .font_size(14.0)
+            .text_overflow(TextOverflow::Wrap),
+    );
+    tree.append_child(explicit_nl_bubble, explicit_nl_text);
+    let long_text_bubble: NodeId = tree.create_view(
+        Style::default()
+            .column()
+            .align(AlignItems::Start)
+            .max_width(Length::Percent(100.0))
+            .padding(Edges::symmetric(8.0, 12.0)),
+    );
+    let long_text: NodeId = tree.create_text(
+        "Upstream HTTP 400 from https://api.openai.com/v1/chat/completions: Unsupported parameter max_tokens is not supported with this model. Use max_completion_tokens instead.".to_string(),
+        Style::default()
+            .font_size(14.0)
+            .text_overflow(TextOverflow::Wrap),
+    );
+    tree.append_child(long_text_bubble, long_text);
+    let wrap_row_bubble: NodeId = tree.create_view(
+        Style::default()
+            .row()
+            .wrap(FlexWrap::Wrap)
+            .max_width(Length::Percent(100.0))
+            .padding(Edges::symmetric(8.0, 12.0))
+            .gap(6.0),
+    );
+    let prefix_chip: NodeId = tree.create_view(
+        Style::default()
+            .width(Length::Number(240.0))
+            .height(Length::Number(20.0))
+            .flex_shrink(0.0),
+    );
+    let url_chip: NodeId = tree.create_view(
+        Style::default()
+            .width(Length::Number(380.0))
+            .height(Length::Number(20.0))
+            .flex_shrink(0.0),
+    );
+    tree.append_child(wrap_row_bubble, prefix_chip);
+    tree.append_child(wrap_row_bubble, url_chip);
+    let single_row_bubble: NodeId = tree.create_view(
+        Style::default()
+            .row()
+            .wrap(FlexWrap::Wrap)
+            .max_width(Length::Percent(100.0))
+            .padding(Edges::symmetric(8.0, 12.0))
+            .gap(6.0),
+    );
+    let small_a: NodeId = tree.create_view(
+        Style::default()
+            .width(Length::Number(40.0))
+            .height(Length::Number(20.0))
+            .flex_shrink(0.0),
+    );
+    let small_b: NodeId = tree.create_view(
+        Style::default()
+            .width(Length::Number(50.0))
+            .height(Length::Number(20.0))
+            .flex_shrink(0.0),
+    );
+    tree.append_child(single_row_bubble, small_a);
+    tree.append_child(single_row_bubble, small_b);
+    let margined_wrap_row: NodeId = tree.create_view(
+        Style::default()
+            .row()
+            .wrap(FlexWrap::Wrap)
+            .width(Length::Number(218.0))
+            .overflow(Overflow::Hidden),
+    );
+    let margined_chip: NodeId = tree.create_view(
+        Style::default()
+            .row()
+            .flex_shrink(0.0)
+            .max_width(Length::Percent(100.0))
+            .padding(Edges::symmetric(1.0, 6.0))
+            .margin(Edges::symmetric(0.0, 3.0))
+            .border(1.0, Color::rgba(80, 80, 80, 255))
+            .overflow(Overflow::Hidden),
+    );
+    let margined_chip_text: NodeId = tree.create_text(
+        "https://api.openai.com/v1/chat/completions/very-long-inline-code-chip-payload".to_string(),
+        Style::default()
+            .font_size(12.0)
+            .text_overflow(TextOverflow::Wrap),
+    );
+    tree.append_child(margined_chip, margined_chip_text);
+    tree.append_child(margined_wrap_row, margined_chip);
+    tree.append_child(col, short_bubble);
+    tree.append_child(col, explicit_nl_bubble);
+    tree.append_child(col, long_text_bubble);
+    tree.append_child(col, wrap_row_bubble);
+    tree.append_child(col, single_row_bubble);
+    tree.append_child(col, margined_wrap_row);
+    tree.append_child(root, col);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = engine.compute(&mut tree, Size::new(600.0, 600.0));
+    let margined_row_rect: Rect = tree
+        .get_node(margined_wrap_row)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let margined_chip_rect: Rect = tree
+        .get_node(margined_chip)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    assert!(
+        margined_chip_rect.get_x() + margined_chip_rect.get_width() + 3.0
+            <= margined_row_rect.get_x() + margined_row_rect.get_width() + 0.5,
+        "margined wrapped chip must stay within container right edge: chip={margined_chip_rect:?} row={margined_row_rect:?}"
+    );
+    let short_w: f32 = tree
+        .get_node(short_bubble)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_width();
+    let explicit_nl_w: f32 = tree
+        .get_node(explicit_nl_bubble)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_width();
+    let long_w: f32 = tree
+        .get_node(long_text_bubble)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_width();
+    let wrap_row_w: f32 = tree
+        .get_node(wrap_row_bubble)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_width();
+    let single_row_w: f32 = tree
+        .get_node(single_row_bubble)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_width();
+    assert!(
+        short_w < 120.0,
+        "short bubble should stay compact: {short_w}"
+    );
+    assert!(
+        explicit_nl_w < 120.0,
+        "explicit newline short bubble should stay compact: {explicit_nl_w}"
+    );
+    assert!(
+        long_w >= 599.0,
+        "soft-wrapped text bubble should expand to available width 600: {long_w}"
+    );
+    assert!(
+        wrap_row_w >= 599.0,
+        "multi-line wrapped flex row bubble should expand to available width 600: {wrap_row_w}"
+    );
+    assert!(
+        single_row_w < 150.0,
+        "single-line wrapped flex row should stay compact: {single_row_w}"
+    );
+}
