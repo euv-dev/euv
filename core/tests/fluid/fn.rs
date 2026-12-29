@@ -609,7 +609,8 @@ fn fluid_ocean_eliminates_border_flicker_horizon_aliasing_and_rectangular_sun_gl
 
 #[test]
 fn fluid_origami_boat_watertight_geometry_and_per_pixel_depth_occlusion() {
-    assert_eq!(BOAT_TRI_COUNT, 96);
+    assert_eq!(BOAT_VERT_COUNT, 15);
+    assert_eq!(BOAT_TRI_COUNT, 20);
     assert_eq!(BUOY_TRI_COUNT, 88);
     let mut solver: LiquidFluidSolver = LiquidFluidSolver::default();
     let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();
@@ -634,7 +635,7 @@ fn fluid_origami_boat_watertight_geometry_and_per_pixel_depth_occlusion() {
             let expected_max_verts: usize = (BOAT_TRI_COUNT + BUOY_TRI_COUNT) * 3;
             assert!(
                 verts.len().is_multiple_of(3)
-                    && verts.len() >= (BOAT_TRI_COUNT / 2) * 3
+                    && verts.len() >= BOAT_TRI_COUNT * 3
                     && verts.len() <= expected_max_verts
             );
             if pose_idx == 0 && tilt_step == 0 {
@@ -708,10 +709,9 @@ fn fluid_origami_boat_watertight_geometry_and_per_pixel_depth_occlusion() {
                         let z_over_w: f32 =
                             (b0 * v0[2] / v0[3] + b1 * v1[2] / v1[3] + b2 * v2[2] / v2[3])
                                 / inv_w.max(1.0e-6);
-                        let facet_kind: u8 = BOAT_TRIANGLES[tri_idx].3;
-                        if facet_kind == 0 || facet_kind == 1 {
+                        if (12..16).contains(&tri_idx) {
                             best_front_hull_z = best_front_hull_z.min(z_over_w);
-                        } else if facet_kind == 4 || facet_kind == 3 {
+                        } else if tri_idx < 12 {
                             best_interior_z = best_interior_z.min(z_over_w);
                         }
                     }
@@ -1081,7 +1081,7 @@ fn fluid_water3d_eliminates_partial_sky_pop_and_regional_water_flicker() {
         "metal ocean shader must smoothly fade shoal_w before 68m cutoff"
     );
     assert!(
-        metal_ocean_body.contains("cap1_curv"),
+        metal_ocean_body.contains("cap_curv"),
         "metal ocean shader must inject capillary curvature variance into normal_var"
     );
     assert!(
@@ -1243,12 +1243,13 @@ fn fluid_angle_wrap_non_finite_and_lazy_sky_luts_regressions() {
 }
 
 #[test]
-fn water_world_photorealistic_raymarch_seabed_caustics_yacht_buoy_and_cross_backend_parity() {
+fn water_world_photorealistic_raymarch_seabed_caustics_origami_boat_buoy_and_cross_backend_parity()
+{
     let boat_tris: usize = BOAT_TRIANGLES.len();
     let buoy_tris: usize = BUOY_TRIANGLES.len();
-    assert!(
-        boat_tris >= 80,
-        "water world vessel must be a sculpted multi-part 3D yacht (got {boat_tris} tris)"
+    assert_eq!(
+        boat_tris, 20,
+        "water world vessel must be the restored 20-triangle watertight origami paper boat (got {boat_tris} tris)"
     );
     assert!(
         buoy_tris >= 72,
@@ -1256,13 +1257,19 @@ fn water_world_photorealistic_raymarch_seabed_caustics_yacht_buoy_and_cross_back
     );
     let windows_shader: &str = include_str!("../../src/platform/windows/const.rs");
     let glsl_shared: &str = include_str!("../../src/platform/backend/const.rs");
-    let required_realism_tokens: [&str; 6] = [
+    let required_realism_tokens: [&str; 12] = [
         "euv_seabed_caustics",
         "raymarch_step",
         "beer_trans",
         "crepuscular",
         "ocean_bloom",
         "vignette",
+        "jac",
+        "break_j",
+        "boat_wx",
+        "hull_x",
+        "wind_gust",
+        "spindrift",
     ];
     for &(backend_name, src) in [
         ("metal", MSL_GPU_SCENE_SHADER),
@@ -1274,12 +1281,20 @@ fn water_world_photorealistic_raymarch_seabed_caustics_yacht_buoy_and_cross_back
         for &tok in required_realism_tokens.iter() {
             assert!(
                 src.contains(tok),
-                "{backend_name} water shader missing photorealism token {tok}"
+                "{backend_name} water shader missing photorealism/physics token {tok}"
             );
         }
         assert!(
             !src.contains("float3(0.55, 0.52, 0.48)") && !src.contains("vec3(0.55, 0.52, 0.48)"),
-            "{backend_name} water shader must replace static flat grey triangle reflection with realistic wave-warped hull reflection"
+            "{backend_name} water shader must not use flat grey static triangle reflection"
+        );
+        assert!(
+            !src.contains("cabin_band") && !src.contains("0.12, 0.24, 0.42"),
+            "{backend_name} water shader must replace yacht navy-hull/cabin reflection with folded origami paper boat reflection"
+        );
+        assert!(
+            !src.contains("r_hull * 16.5"),
+            "{backend_name} water shader must replace fake screen-UV bullseye boat rings with world-space dispersive ripples"
         );
     }
     let mut solver: LiquidFluidSolver = LiquidFluidSolver::default();
@@ -1294,4 +1309,174 @@ fn water_world_photorealistic_raymarch_seabed_caustics_yacht_buoy_and_cross_back
     assert_eq!((rw, rh), (160, 120));
     assert_eq!(rgba.len(), 160 * 120 * 4);
     assert!(rgba.iter().skip(3).step_by(4).all(|a: &u8| *a == 255));
+}
+
+#[test]
+fn fluid_ocean_physical_dispersion_amplitude_contrast_world_wake_and_breaking_whitecaps() {
+    let g_acc: f32 = 9.81;
+    let cap_coeff: f32 = 7.4e-5;
+    let mut prev_phase_speed: f32 = f32::INFINITY;
+    let mut forward_energy: f32 = 0.0;
+    let mut total_energy: f32 = 0.0;
+    let mut total_gerstner_qka: f32 = 0.0;
+    for (idx, wave) in OCEAN_WAVE_SPECTRUM.iter().enumerate() {
+        let dir_x: f32 = wave[0];
+        let dir_z: f32 = wave[1];
+        let k_val: f32 = wave[2];
+        let amp: f32 = wave[3];
+        let omega: f32 = wave[4];
+        let dir_len: f32 = dir_x.hypot(dir_z);
+        assert!(
+            (dir_len - 1.0).abs() < 0.005,
+            "wave {idx} direction must be unit length, got {dir_len}"
+        );
+        let expected_omega: f32 = (g_acc * k_val + cap_coeff * k_val * k_val * k_val).sqrt();
+        let rel_err: f32 = (omega - expected_omega).abs() / expected_omega;
+        assert!(
+            rel_err < 0.03,
+            "wave {idx} violates deep-water dispersion omega=sqrt(g*k+(sigma/rho)*k^3): got {omega}, expected {expected_omega}"
+        );
+        let phase_speed: f32 = omega / k_val;
+        assert!(
+            phase_speed < prev_phase_speed,
+            "wave {idx} phase speed {phase_speed} must decrease monotonically with k={k_val}"
+        );
+        prev_phase_speed = phase_speed;
+        let energy: f32 = amp * amp;
+        total_energy += energy;
+        if dir_z > 0.25 {
+            forward_energy += energy;
+        }
+        let q_i: f32 = OCEAN_WAVE_GERSTNER_Q[idx];
+        assert!(
+            q_i > 0.0 && q_i <= 0.85,
+            "wave {idx} Gerstner Q={q_i} must lie in (0, 0.85]"
+        );
+        total_gerstner_qka += q_i * k_val * amp;
+    }
+    assert!(
+        forward_energy / total_energy > 0.92,
+        "dominant ocean swells must propagate coherently without head-on standing waves: forward_ratio={}",
+        forward_energy / total_energy
+    );
+    assert!(
+        total_gerstner_qka < 0.85,
+        "sum(Q*k*A)={total_gerstner_qka} must stay < 0.85 so Gerstner waves never self-fold"
+    );
+    let mut wave_phases: [f32; 8] = [0.0; 8];
+    let sim_t: f32 = 2.4;
+    for (idx, wave) in OCEAN_WAVE_SPECTRUM.iter().enumerate() {
+        wave_phases[idx] = (sim_t * wave[4]).rem_euclid(TAU);
+    }
+    let mut min_h_calm: f32 = f32::INFINITY;
+    let mut max_h_calm: f32 = f32::NEG_INFINITY;
+    let mut min_h_storm: f32 = f32::INFINITY;
+    let mut max_h_storm: f32 = f32::NEG_INFINITY;
+    for iz in 0..24_usize {
+        let wz: f32 = 3.0 + (iz as f32) * 0.95;
+        for ix in 0..24_usize {
+            let wx: f32 = -11.0 + (ix as f32) * 0.95;
+            let calm_eval: [f32; 5] =
+                eval_ocean_waves_aniso(wx, wz, &wave_phases, 1.0, (0.0, 1.0), (0.01, 0.01), 8);
+            let storm_eval: [f32; 5] =
+                eval_ocean_waves_aniso(wx, wz, &wave_phases, 1.75, (0.0, 1.0), (0.01, 0.01), 8);
+            assert!(calm_eval.iter().all(|v: &f32| v.is_finite()));
+            assert!(storm_eval.iter().all(|v: &f32| v.is_finite()));
+            min_h_calm = min_h_calm.min(calm_eval[0]);
+            max_h_calm = max_h_calm.max(calm_eval[0]);
+            min_h_storm = min_h_storm.min(storm_eval[0]);
+            max_h_storm = max_h_storm.max(storm_eval[0]);
+        }
+    }
+    let calm_span: f32 = max_h_calm - min_h_calm;
+    let storm_span: f32 = max_h_storm - min_h_storm;
+    assert!(
+        calm_span >= 0.85,
+        "calm ocean swells must have dramatic peak-to-trough height >= 0.85m, got {calm_span:.3}m"
+    );
+    assert!(
+        storm_span >= 1.35 && storm_span > calm_span * 1.30,
+        "agitated swells must amplify dramatically >= 1.35m, got calm={calm_span:.3}m storm={storm_span:.3}m"
+    );
+    let mut scene_calm: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    let input: InputState = InputState::default();
+    for _ in 0..25_usize {
+        scene_calm.fixed_update(1.0 / 60.0, &input);
+    }
+    let lease_calm: PooledFrameLease = scene_calm
+        .render_to_pooled_frame(640, 360, 1.0)
+        .expect("calm ocean frame");
+    let rw: usize = lease_calm.get_width() as usize;
+    let rh: usize = lease_calm.get_height() as usize;
+    let calm_px: &[u8] = lease_calm.as_slice();
+    let mut lumas: Vec<f32> = Vec::with_capacity(rw * rh / 2);
+    let mut luma_sum: f64 = 0.0;
+    let mut calm_foam_px: usize = 0;
+    for py in (rh * 60 / 100)..(rh * 95 / 100) {
+        for px in (rw * 6 / 100)..(rw * 94 / 100) {
+            let in_boat_box: bool =
+                py < (rh * 76 / 100) && px > (rw * 52 / 100) && px < (rw * 82 / 100);
+            if in_boat_box {
+                continue;
+            }
+            let off: usize = (py * rw + px) * 4;
+            let r_ch: f32 = f32::from(calm_px[off]);
+            let g_ch: f32 = f32::from(calm_px[off + 1]);
+            let b_ch: f32 = f32::from(calm_px[off + 2]);
+            let luma: f32 = 0.2126 * r_ch + 0.7152 * g_ch + 0.0722 * b_ch;
+            lumas.push(luma);
+            luma_sum += f64::from(luma);
+            let outside_sun_lane: bool = px < (rw * 28 / 100) || px > (rw * 52 / 100);
+            if outside_sun_lane && r_ch >= 145.0 && g_ch >= 160.0 && b_ch >= 170.0 {
+                calm_foam_px += 1;
+            }
+        }
+    }
+    lease_calm.release_now();
+    lumas.sort_by(|a: &f32, b: &f32| a.total_cmp(b));
+    let mean_luma: f64 = luma_sum / (lumas.len().max(1) as f64);
+    let p10_luma: f32 = lumas[lumas.len() / 10];
+    let p98_luma: f32 = lumas[(lumas.len() * 98) / 100];
+    assert!(
+        (34.0..=112.0).contains(&mean_luma),
+        "water must have rich deep cinematic exposure (not washed-out bright): mean_luma={mean_luma:.2}"
+    );
+    assert!(
+        p10_luma <= 62.0 && p98_luma >= 165.0 && (p98_luma - p10_luma) >= 110.0,
+        "water must show deep trough-to-crest contrast: p10={p10_luma:.1}, p98={p98_luma:.1}"
+    );
+    let mut scene_storm: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    scene_storm.apply_shake_impulse(22.0, -11.0);
+    scene_storm.apply_stir_impulse(0.35, 0.72, 1.8, -0.9);
+    for step_idx in 0..24_usize {
+        if step_idx % 6 == 0 {
+            scene_storm.apply_shake_impulse(18.0, -9.0);
+            scene_storm.apply_stir_impulse(0.28 + (step_idx as f32) * 0.015, 0.76, 1.6, -0.7);
+        }
+        scene_storm.fixed_update(1.0 / 60.0, &input);
+    }
+    let lease_storm: PooledFrameLease = scene_storm
+        .render_to_pooled_frame(640, 360, 1.0)
+        .expect("storm ocean frame");
+    let storm_px: &[u8] = lease_storm.as_slice();
+    let mut storm_foam_px: usize = 0;
+    for py in (rh * 60 / 100)..(rh * 95 / 100) {
+        for px in (rw * 6 / 100)..(rw * 94 / 100) {
+            let in_boat_box: bool =
+                py < (rh * 76 / 100) && px > (rw * 52 / 100) && px < (rw * 82 / 100);
+            let outside_sun_lane: bool = px < (rw * 28 / 100) || px > (rw * 52 / 100);
+            if in_boat_box || !outside_sun_lane {
+                continue;
+            }
+            let off: usize = (py * rw + px) * 4;
+            if storm_px[off] >= 145 && storm_px[off + 1] >= 160 && storm_px[off + 2] >= 170 {
+                storm_foam_px += 1;
+            }
+        }
+    }
+    lease_storm.release_now();
+    assert!(
+        storm_foam_px >= 220 && storm_foam_px > calm_foam_px,
+        "agitated breaking swells must produce substantial visible whitecaps/foam: calm_foam={calm_foam_px}, storm_foam={storm_foam_px}"
+    );
 }

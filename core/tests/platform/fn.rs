@@ -1314,7 +1314,7 @@ fn gpu_ocean_shaders_enforce_slope_aware_horizon_aa_far_early_out_and_ign_dither
             src.contains("refl_cloud_w")
                 && src.contains("cs_fade")
                 && src.contains("cap_curv")
-                && src.contains("0.0018 + eff_nvar * 0.68")
+                && src.contains("0.0028 + eff_nvar * 0.88")
                 && src.contains("neg_ry_true < 0.098"),
             "{label} ocean shader must smoothly fade cloud reflections/shadows, damp capillary GGX fireflies, and cull far reflections"
         );

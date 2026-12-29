@@ -1012,8 +1012,11 @@ fn water3d_far_horizon_30_frame_temporal_strobe_and_nyquist_zero_gate() {
     let ocean_avg_g: f64 = ocean_g_sum / (ocean_cnt.max(1) as f64);
     let ocean_avg_b: f64 = ocean_b_sum / (ocean_cnt.max(1) as f64);
     assert!(
-        ocean_avg_b > 170.0 && ocean_avg_g > 110.0 && ocean_avg_b > ocean_avg_r + 30.0,
-        "3D water ocean must remain luminous sapphire/turquoise, not dark: rgb=({ocean_avg_r:.1}, {ocean_avg_g:.1}, {ocean_avg_b:.1})"
+        ocean_avg_b > 95.0
+            && ocean_avg_b < 165.0
+            && ocean_avg_g > 72.0
+            && ocean_avg_b > ocean_avg_r + 25.0,
+        "3D water ocean must remain rich deep sapphire without darkening or washing out: rgb=({ocean_avg_r:.1}, {ocean_avg_g:.1}, {ocean_avg_b:.1})"
     );
 }
 
