@@ -1,5 +1,11 @@
 use super::*;
 
+impl Drop for ExternalHttpHandlerTestGuard {
+    fn drop(&mut self) {
+        ReleaseUpdateController::register_http_handler(None);
+    }
+}
+
 impl GuestApp for DemoGuestSdkApp {
     fn init(init: GuestHostInit) -> Self {
         Self {

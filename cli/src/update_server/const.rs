@@ -620,3 +620,64 @@ pub(crate) const OTA_SCHEME_HTTP: &str = "http://";
 
 /// Secure HTTPS scheme prefix checked when normalizing advertised proxy base URLs.
 pub(crate) const OTA_SCHEME_HTTPS: &str = "https://";
+
+/// HTTP request header name for incoming `Accept-Encoding` negotiation.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_ACCEPT_ENCODING_LOWER: &str = "accept-encoding";
+
+/// HTTP response header name for `Content-Encoding`.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_CONTENT_ENCODING: &str = "content-encoding";
+
+/// HTTP response header name for explicit `Content-Length` on pre-compressed blob responses.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_CONTENT_LENGTH: &str = "content-length";
+
+/// HTTP response header name for `Vary`.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_VARY: &str = "vary";
+
+/// Header value indicating representation varies by `Accept-Encoding`.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_VAL_VARY_ACCEPT_ENCODING: &str = "Accept-Encoding";
+
+/// Content-Encoding token identifying gzip-compressed blobs.
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_VAL_ENCODING_GZIP: &str = "gzip";
+
+/// Suffix appended to ETags of gzip-encoded blob representations.
+#[cfg(feature = "update-server")]
+pub(crate) const OTA_GZIP_ETAG_SUFFIX: &str = "-gzip";
+
+/// File extension for pre-compressed `.wasm.gz` sibling blobs.
+pub(crate) const OTA_EXT_WASM_GZ_DOT: &str = ".wasm.gz";
+
+/// File extension for pre-compressed `.gz` sibling blobs.
+pub(crate) const OTA_EXT_GZ_DOT: &str = ".gz";
+
+/// Writer lock payload prefix recording the unique owner acquisition token.
+pub(crate) const OTA_LOCK_TOKEN_PREFIX: &str = "token=";
+
+/// Auxiliary lockfile coordinating atomic stale writer-lock reclamation without TOCTOU races.
+pub(crate) const STORE_WRITER_RECLAIM_LOCK_FILE: &str = "writer.lock.reclaim";
+
+/// JSON error envelope field key for the error code.
+pub(crate) const OTA_JSON_ERR_KEY: &str = "error";
+
+/// JSON error envelope field key for the diagnostic detail message.
+pub(crate) const OTA_JSON_DETAIL_KEY: &str = "detail";
+
+/// Error code emitted in JSON HTTP 409 conflict responses.
+pub(crate) const OTA_ERR_INCOMPATIBLE_CODE: &str = "incompatible";
+
+/// Lowercase substring identifying Unix `AddrInUse` bind errors.
+#[cfg(feature = "update-server")]
+pub(crate) const OTA_ERR_ADDR_IN_USE_LOWER: &str = "address already in use";
+
+/// Lowercase substring identifying symbolic `EADDRINUSE` bind errors.
+#[cfg(feature = "update-server")]
+pub(crate) const OTA_ERR_EADDRINUSE_LOWER: &str = "eaddrinuse";
+
+/// Lowercase substring identifying Windows `AddrInUse` bind errors.
+#[cfg(feature = "update-server")]
+pub(crate) const OTA_ERR_WIN_ADDR_IN_USE_LOWER: &str = "only one usage of each socket address";

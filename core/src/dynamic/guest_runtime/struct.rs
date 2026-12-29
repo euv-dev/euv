@@ -72,6 +72,10 @@ pub struct GuestVersionHistoryEntry {
     #[serde(default)]
     #[get(type(copy))]
     pub(crate) active: bool,
+    /// Optional verified HMAC-SHA256 release signature preserved for historical version switching.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) signature: String,
 }
 
 /// Atomic JSON metadata persisted in `<dir>/hot_app/active-app.json` for cold-start boot and version history.
@@ -89,6 +93,9 @@ pub struct GuestPersistenceMetadata {
     /// Originating repository slug or proxy server URL for `active-app.wasm`.
     #[serde(default)]
     pub(crate) active_source_url: String,
+    /// Native host binary version that installed `active-app.wasm` (used to retire proxy sequence builds on native upgrades).
+    #[serde(default)]
+    pub(crate) installed_host_version: String,
     /// Consecutive unconfirmed cold-start boot attempts against `active-app.wasm`.
     #[get(type(copy))]
     pub(crate) boot_attempts: u32,
@@ -167,6 +174,8 @@ pub struct GuestAppRuntime {
     pub(crate) version: String,
     /// Verified lowercase SHA-256 hex digest of the running module.
     pub(crate) sha256: String,
+    /// Optional verified release HMAC-SHA256 signature preserved for warm LKG persistence.
+    pub(crate) signature: String,
     /// Download source tag (`"github"`, `"proxy"`, or `"local"`).
     pub(crate) source: String,
     /// Originating repository slug or update server URL.
@@ -290,6 +299,18 @@ pub struct GuestHotSwapManager {
     pub(crate) last_viewport: Size,
     /// Most recent DPI scale factor rendered.
     pub(crate) last_scale_factor: f32,
+    /// Most recent logical safe-area insets `[top, right, bottom, left]` observed by the host.
+    pub(crate) last_safe_area: [f32; 4],
+    /// Most recent host dark-mode preference observed by the host.
+    pub(crate) last_dark_mode: bool,
+    /// Monotonic generation counter incremented on every guest activation, swap, rollback, and detach.
+    pub(crate) swap_generation: u64,
+    /// Optional native host state restore callback synchronized from `App::set_native_state_hooks`.
+    #[debug(skip)]
+    pub(crate) native_state_restore: Option<NativeStateRestoreHook>,
+    /// Fallback state envelope captured when transitioning from native UI into a guest module.
+    #[debug(skip)]
+    pub(crate) last_native_envelope: Option<GuestSwapEnvelope>,
     /// In-memory ordered history of installed versions (newest first, synced with `persistence`).
     pub(crate) version_history: Vec<GuestVersionHistoryEntry>,
     /// In-memory content-addressed WASM blob cache keyed by lowercase SHA-256 for zero-disk switching (e.g. Web).

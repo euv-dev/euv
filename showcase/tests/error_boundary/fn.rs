@@ -3394,3 +3394,206 @@ fn guest_hot_swap_preserves_hidpi_viewport_game_ticks_and_interaction() {
     ReactiveRuntime::reset();
     EuvOverlayStack::clear();
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn showcase_hot_update_deep_link_uses_abi_v2_and_guest_delegates_to_host() {
+    ReactiveRuntime::reset();
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port: u16 = listener.local_addr().unwrap().port();
+    let captured_req: Arc<OnceLock<String>> = Arc::new(OnceLock::new());
+    let cap_clone: Arc<OnceLock<String>> = Arc::clone(&captured_req);
+    let server_thread: JoinHandle<()> = spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let _: Result<(), Error> = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf: [u8; 2048] = [0u8; 2048];
+            let n: usize = stream.read(&mut buf).unwrap_or(0);
+            let req_text: String = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let _: Result<(), String> = cap_clone.set(req_text);
+            let _: Result<(), Error> = stream.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            let _: Result<(), Error> = stream.flush();
+        }
+    });
+    let hub: DynamicUpdateHub = DynamicUpdateHub::default();
+    let open_flag: bool = apply_hot_update_deep_link(
+        &hub,
+        &format!("server=http://127.0.0.1:{port}&channel=dev&open=1"),
+    );
+    assert!(open_flag);
+    let mut got_req: Option<String> = None;
+    for _ in 0..80 {
+        if let Some(req) = captured_req.get() {
+            got_req = Some(req.clone());
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    hub.disconnect_hot_updates();
+    let _: thread::Result<()> = server_thread.join();
+    let req_line: String = got_req.expect("expected hot-update client HTTP request");
+    assert!(
+        req_line.contains("abi=2"),
+        "apply_hot_update_deep_link must negotiate Full-App ABI v2 (abi=2), got: {req_line}"
+    );
+    let mut guest: ExampleGuestApp = ExampleGuestApp::init(GuestHostInit::default());
+    guest.handle_event(GuestHostEvent::Window(WindowEvent::DeepLink(
+        DeepLinkEvent::parse("euv://settings").unwrap(),
+    )));
+    assert_eq!(
+        guest.get_state().get_route(),
+        ROUTE_SETTINGS,
+        "WindowEvent::DeepLink(euv://settings) must route active guest to /settings"
+    );
+    guest.handle_event(GuestHostEvent::Window(WindowEvent::DeepLink(
+        DeepLinkEvent::parse(&format!(
+            "euv://hot-update?server=http://127.0.0.1:{port}&proxy=http://127.0.0.1:7890&channel=canary&open=1"
+        ))
+        .unwrap(),
+    )));
+    assert_eq!(guest.get_state().get_route(), ROUTE_DYNAMIC);
+    assert!(
+        !guest
+            .showcase_state
+            .as_ref()
+            .expect("guest showcase state")
+            .get_dynamic_hub()
+            .is_hot_updates_connected(),
+        "active guest must delegate euv://hot-update to host via GuestUpdaterCommand instead of connecting guest hub directly"
+    );
+    let parsed_connect: Option<(GuestUpdaterCommand, bool)> =
+        ExampleGuestApp::parse_deep_link_updater_command(
+            "euv://hot-update?server=http%3A%2F%2F127.0.0.1%3A8787&proxy=http%3A%2F%2F127.0.0.1%3A7890&channel=canary&open=1",
+        );
+    assert_eq!(
+        parsed_connect,
+        Some((
+            GuestUpdaterCommand::ConnectProxy {
+                server_url: "http://127.0.0.1:8787".to_string(),
+                proxy_url: "http://127.0.0.1:7890".to_string(),
+                channel: "canary".to_string(),
+            },
+            true
+        ))
+    );
+    let parsed_disconnect: Option<(GuestUpdaterCommand, bool)> =
+        ExampleGuestApp::parse_deep_link_updater_command("euv://hot-update?server=");
+    assert_eq!(
+        parsed_disconnect,
+        Some((GuestUpdaterCommand::DisconnectProxy, false))
+    );
+    let parsed_pull: Option<(GuestUpdaterCommand, bool)> =
+        ExampleGuestApp::parse_deep_link_updater_command("euv://hot-update");
+    assert_eq!(parsed_pull, Some((GuestUpdaterCommand::PullProxy, true)));
+    assert!(ExampleGuestApp::parse_deep_link_updater_command("euv://settings").is_none());
+    let state_sha: ShowcaseState = ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+    assert!(state_sha.active_guest_sha256().is_empty());
+    let _: Option<(GuestUpdaterCommand, bool)> =
+        ExampleGuestApp::parse_deep_link_updater_command("https://example.invalid/not-euv");
+    let _: Option<(GuestUpdaterCommand, bool)> =
+        ExampleGuestApp::parse_deep_link_updater_command("euv://hot-update?channel=beta");
+    let mut guest_dl: ExampleGuestApp = ExampleGuestApp::init(GuestHostInit::default());
+    guest_dl.handle_event(GuestHostEvent::System(SystemEvent::DeepLink(
+        "euv://hot-update?server=http://127.0.0.1:8787&proxy=http://127.0.0.1:7890&channel=canary&open=true"
+            .to_string(),
+    )));
+    assert_eq!(guest_dl.get_state().get_route(), ROUTE_DYNAMIC);
+    guest_dl.handle_event(GuestHostEvent::System(SystemEvent::DeepLink(
+        "euv://settings".to_string(),
+    )));
+    assert_eq!(guest_dl.get_state().get_route(), ROUTE_SETTINGS);
+    guest_dl.handle_event(GuestHostEvent::System(SystemEvent::DeepLink(
+        "euv://".to_string(),
+    )));
+    assert_eq!(guest_dl.get_state().get_route(), ROUTE_OVERVIEW);
+    guest_dl.handle_event(GuestHostEvent::System(SystemEvent::DeepLink(
+        "euv://nonexistent-route-xyz".to_string(),
+    )));
+    guest_dl.handle_event(GuestHostEvent::Window(WindowEvent::DeepLink(
+        DeepLinkEvent::new(
+            "euv://hot-update?server=&open=0".to_string(),
+            "euv".to_string(),
+            "hot-update".to_string(),
+            String::new(),
+            Default::default(),
+        ),
+    )));
+    ReactiveRuntime::reset();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn showcase_real_compiled_guest_wasm_hotswap_v1_to_v2_when_env_provided() {
+    let (Ok(v1_path), Ok(v2_path)) = (
+        env::var("EUV_REAL_GUEST_WASM_V1"),
+        env::var("EUV_REAL_GUEST_WASM_V2"),
+    ) else {
+        return;
+    };
+    let v1_bytes: Vec<u8> = fs::read(&v1_path).expect("read real compiled guest v1 wasm");
+    let v2_bytes: Vec<u8> = fs::read(&v2_path).expect("read real compiled guest v2 wasm");
+    assert!(v1_bytes.starts_with(b"\0asm"));
+    assert!(v2_bytes.starts_with(b"\0asm"));
+    assert_ne!(
+        DynamicCrypto::sha256_hex(&v1_bytes),
+        DynamicCrypto::sha256_hex(&v2_bytes)
+    );
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, ShowcaseState) =
+        ShowcaseState::create_app(true, RenderMode::Software).expect("create showcase app");
+    let _: FrameStats = app.step_frame().expect("native initial frame");
+    let _: bool = state.get_route().set(ROUTE_SETTINGS.to_string());
+    let _: bool = state.get_counter().set(77);
+    let _: FrameStats = app.step_frame().expect("native route update frame");
+    {
+        let mut mgr: RefMut<'_, GuestHotSwapManager> = state.get_guest_hot_swap().borrow_mut();
+        mgr.stage_wasm_bytes_async_with_source(
+            v1_bytes,
+            "0.99.1".to_string(),
+            None,
+            None,
+            "local".to_string(),
+            v1_path,
+        )
+        .expect("stage real v1 guest wasm");
+    }
+    let mut activated_v1: bool = false;
+    for _ in 0..400 {
+        let _: FrameStats = app.step_frame().expect("step while staging v1");
+        if app.is_guest_hot_swap_active() && !state.active_guest_sha256().is_empty() {
+            activated_v1 = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        activated_v1,
+        "real compiled guest v1 must activate inside wasmi"
+    );
+    let v1_active_sha: String = state.active_guest_sha256();
+    {
+        let mut mgr: RefMut<'_, GuestHotSwapManager> = state.get_guest_hot_swap().borrow_mut();
+        mgr.stage_wasm_bytes_async_with_source(
+            v2_bytes,
+            "0.99.2".to_string(),
+            None,
+            None,
+            "local".to_string(),
+            v2_path,
+        )
+        .expect("stage real v2 guest wasm");
+    }
+    let mut activated_v2: bool = false;
+    for _ in 0..400 {
+        let _: FrameStats = app.step_frame().expect("step while staging v2");
+        let cur_sha: String = state.active_guest_sha256();
+        if app.is_guest_hot_swap_active() && !cur_sha.is_empty() && cur_sha != v1_active_sha {
+            activated_v2 = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(activated_v2, "real compiled guest v2 must hot-swap over v1");
+    ReactiveRuntime::reset();
+}

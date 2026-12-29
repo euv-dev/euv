@@ -246,3 +246,15 @@ pub(crate) const APP_GUEST_NOTIFY_DEFAULT_ID: &str = "guest-notify";
 /// Diagnostic returned when desktop `curl` exits with a non-zero status during guest HTTP forwarding.
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const APP_GUEST_HTTP_ERR_CURL_STATUS: &str = "host HTTP fetch returned non-zero status";
+
+/// Output file flag passed to desktop `curl` so guest HTTP fetches can be aborted cleanly on `http_cancel`.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const APP_GUEST_HTTP_CURL_FLAG_OUTPUT: &str = "-o";
+
+/// Temporary filename prefix for desktop `curl` guest HTTP responses.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const APP_GUEST_HTTP_TMP_PREFIX: &str = "euv-guest-http";
+
+/// Temporary filename suffix for desktop `curl` guest HTTP responses.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const APP_GUEST_HTTP_TMP_EXT: &str = ".tmp";

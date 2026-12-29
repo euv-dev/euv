@@ -349,4 +349,56 @@ pub trait GuestHostBridge: Send + 'static {
     fn drain_pending_updater_commands(&mut self) -> Vec<GuestUpdaterCommand> {
         Vec::new()
     }
+
+    /// Returns `true` when asynchronous host events are queued awaiting delivery to the guest.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether at least one pending host event awaits delivery.
+    fn has_pending_host_events(&self) -> bool {
+        false
+    }
+
+    /// Returns the latest cached guest IME context `(text, sel_utf16_start, sel_utf16_len)`, if active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(String, usize, usize)>` - Active guest UTF-16 IME context when a guest input is focused.
+    fn active_ime_context(&self) -> Option<(String, usize, usize)> {
+        None
+    }
+
+    /// Returns the latest cached guest IME cursor rectangle in logical coordinates, if active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Active guest IME cursor rectangle when a guest input is focused.
+    fn active_ime_cursor_rect(&self) -> Option<Rect> {
+        None
+    }
+
+    /// Drains the latest pending guest IME context update (`Some(Some(...))` to sync, `Some(None)` to clear).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Option<(String, usize, usize)>>` - Pending IME context transition, or `None` when unchanged.
+    fn drain_pending_ime_context(&mut self) -> Option<Option<(String, usize, usize)>> {
+        None
+    }
 }

@@ -335,3 +335,7 @@ pub(crate) const SETTINGS_KEY_WATER_BUOY: &str = "water_buoyant_enabled";
 pub(crate) const SETTINGS_VAL_TRUE: &str = "true";
 /// Canonical text boolean token representing `false` in persisted showcase settings.
 pub(crate) const SETTINGS_VAL_FALSE: &str = "false";
+
+/// Optional environment variable configuring the HMAC-SHA256 verification key for Full-App guest hot-swap bundles.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENV_SHOWCASE_UPDATE_SIGNING_KEY: &str = "EUV_UPDATE_SIGNING_KEY";

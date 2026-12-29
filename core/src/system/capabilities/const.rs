@@ -79,6 +79,7 @@ pub(crate) const FILE_DIALOG_API_HARMONY: &str = "ohos.file.picker.DocumentViewP
 pub(crate) const FILE_DIALOG_API_FALLBACK: &str = "euv.headless.file_dialog";
 
 /// Native clipboard action verb for writing UTF-8 text to the host system clipboard.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const CLIPBOARD_ACTION_WRITE: &str = "write";
 /// State token indicating an active in-progress OS notification.
 pub(crate) const NOTIFY_PROGRESS_STATE_ACTIVE: &str = "active";

@@ -104,6 +104,7 @@ const JNI_EDETACHED: i32 = -2;
 
 thread_local! {
     static ACTIVE_JNI_ENV: Cell<*mut c_void> = const { Cell::new(std::ptr::null_mut()) };
+    static ACTIVE_HTTP_DOWNLOAD_ID: Cell<i64> = const { Cell::new(0) };
 }
 static BRIDGE_INIT_LOCK: Mutex<()> = Mutex::new(());
 static JAVA_VM_REF: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -114,18 +115,65 @@ static CLUSTER_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static WAKE_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static HTTP_DOWNLOAD_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static HTTP_DOWNLOAD_RESULT_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static HTTP_DOWNLOAD_RESULT_ID_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static HTTP_CANCEL_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static HTTP_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+static HTTP_DOWNLOAD_ID_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn guard_jni<R, F: FnOnce() -> R>(default: R, f: F) -> R {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(default)
 }
 
+fn android_call_http_cancel(download_id: i64) {
+    if download_id <= 0 {
+        return;
+    }
+    let cls_ptr: JClass = BRIDGE_CLASS_REF.load(Ordering::Acquire);
+    let cancel_mid: JMethodId = HTTP_CANCEL_METHOD.load(Ordering::Acquire);
+    let vm_raw: *mut c_void = JAVA_VM_REF.load(Ordering::Acquire);
+    if cls_ptr.is_null() || vm_raw.is_null() || cancel_mid.is_null() {
+        return;
+    }
+    let vm: *mut *const JniInvokeInterface = vm_raw.cast();
+    unsafe {
+        let invoke: &JniInvokeInterface = &*(*vm);
+        let mut env_out: *mut c_void = std::ptr::null_mut();
+        let status: i32 = (invoke.get_env)(vm, &mut env_out, JNI_VERSION_1_6);
+        let mut attached: bool = false;
+        let env: JniEnv = if status == JNI_OK && !env_out.is_null() {
+            env_out.cast()
+        } else if status == JNI_EDETACHED {
+            let mut a_env: JniEnv = std::ptr::null_mut();
+            if (invoke.attach_current_thread)(vm, &mut a_env, std::ptr::null_mut()) != JNI_OK
+                || a_env.is_null()
+            {
+                return;
+            }
+            attached = true;
+            a_env
+        } else {
+            return;
+        };
+        let table: &JniNativeInterface = &*(*env);
+        let args: [JValue; 1] = [JValue { j: download_id }];
+        let _: u8 = (table.call_static_boolean_method_a)(env, cls_ptr, cancel_mid, args.as_ptr());
+        let _: bool = jni_clear_pending_exception(env);
+        if attached {
+            let _: i32 = (invoke.detach_current_thread)(vm);
+        }
+    }
+}
+
 fn android_call_http_download(url: &str, dest_path: &str) -> Result<Vec<u8>, String> {
     let cls_ptr: JClass = BRIDGE_CLASS_REF.load(Ordering::Acquire);
+    let result_id_mid: JMethodId = HTTP_DOWNLOAD_RESULT_ID_METHOD.load(Ordering::Acquire);
     let result_mid: JMethodId = HTTP_DOWNLOAD_RESULT_METHOD.load(Ordering::Acquire);
     let legacy_mid: JMethodId = HTTP_DOWNLOAD_METHOD.load(Ordering::Acquire);
     let vm_raw: *mut c_void = JAVA_VM_REF.load(Ordering::Acquire);
-    if cls_ptr.is_null() || vm_raw.is_null() || (result_mid.is_null() && legacy_mid.is_null()) {
+    if cls_ptr.is_null()
+        || vm_raw.is_null()
+        || (result_id_mid.is_null() && result_mid.is_null() && legacy_mid.is_null())
+    {
         return Err(format!(
             "Android JNI HTTP bridge unavailable (cls={}, vm={}, mid={})",
             !cls_ptr.is_null(),
@@ -169,10 +217,25 @@ fn android_call_http_download(url: &str, dest_path: &str) -> Result<Vec<u8>, Str
         {
             Err("Android JNI failed to allocate UTF-8 strings for HTTPS request".to_string())
         } else {
+            let download_id: i64 = ACTIVE_HTTP_DOWNLOAD_ID.with(|slot: &Cell<i64>| slot.get());
+            let use_id_method: bool = !result_id_mid.is_null() && download_id > 0;
+            let args_id: [JValue; 3] = [
+                JValue { j: download_id },
+                JValue { l: j_url },
+                JValue { l: j_dest },
+            ];
             let args: [JValue; 2] = [JValue { l: j_url }, JValue { l: j_dest }];
-            if !result_mid.is_null() {
-                let arr_obj: JObject =
-                    (table.call_static_object_method_a)(env, cls_ptr, result_mid, args.as_ptr());
+            if use_id_method || !result_mid.is_null() {
+                let arr_obj: JObject = if use_id_method {
+                    (table.call_static_object_method_a)(
+                        env,
+                        cls_ptr,
+                        result_id_mid,
+                        args_id.as_ptr(),
+                    )
+                } else {
+                    (table.call_static_object_method_a)(env, cls_ptr, result_mid, args.as_ptr())
+                };
                 if jni_clear_pending_exception(env) {
                     if !arr_obj.is_null() {
                         (table.delete_local_ref)(env, arr_obj);
@@ -246,15 +309,19 @@ fn android_http_download_handler(
     if cancel.load(Ordering::Acquire) {
         return Err("download cancelled".to_string());
     }
-    let has_result_bridge: bool = !HTTP_DOWNLOAD_RESULT_METHOD.load(Ordering::Acquire).is_null();
+    let has_result_bridge: bool = !HTTP_DOWNLOAD_RESULT_ID_METHOD.load(Ordering::Acquire).is_null()
+        || !HTTP_DOWNLOAD_RESULT_METHOD.load(Ordering::Acquire).is_null();
+    let download_id: i64 = HTTP_DOWNLOAD_ID_SEQ.fetch_add(1, Ordering::Relaxed) as i64;
     if dest_path.is_none() && has_result_bridge {
         let url_owned: String = url.to_string();
         let done_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         let res_slot: Arc<Mutex<Option<Result<Vec<u8>, String>>>> = Arc::new(Mutex::new(None));
         let d_clone: Arc<AtomicBool> = Arc::clone(&done_flag);
         let r_clone: Arc<Mutex<Option<Result<Vec<u8>, String>>>> = Arc::clone(&res_slot);
-        std::thread::spawn(move || {
+        let worker: std::thread::JoinHandle<()> = std::thread::spawn(move || {
+            ACTIVE_HTTP_DOWNLOAD_ID.with(|slot: &Cell<i64>| slot.set(download_id));
             let res: Result<Vec<u8>, String> = android_call_http_download(&url_owned, "");
+            ACTIVE_HTTP_DOWNLOAD_ID.with(|slot: &Cell<i64>| slot.set(0));
             if let Ok(mut guard) = r_clone.lock() {
                 *guard = Some(res);
             }
@@ -262,10 +329,22 @@ fn android_http_download_handler(
         });
         while !done_flag.load(Ordering::Acquire) {
             if cancel.load(Ordering::Acquire) {
+                android_call_http_cancel(download_id);
+                let cancel_deadline: std::time::Instant =
+                    std::time::Instant::now() + Duration::from_secs(2);
+                while !done_flag.load(Ordering::Acquire)
+                    && std::time::Instant::now() < cancel_deadline
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                if done_flag.load(Ordering::Acquire) {
+                    let _ = worker.join();
+                }
                 return Err("download cancelled".to_string());
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+        let _ = worker.join();
         if cancel.load(Ordering::Acquire) {
             return Err("download cancelled".to_string());
         }
@@ -292,8 +371,10 @@ fn android_http_download_handler(
     let res_slot: Arc<Mutex<Option<Result<Vec<u8>, String>>>> = Arc::new(Mutex::new(None));
     let d_clone: Arc<AtomicBool> = Arc::clone(&done_flag);
     let r_clone: Arc<Mutex<Option<Result<Vec<u8>, String>>>> = Arc::clone(&res_slot);
-    std::thread::spawn(move || {
+    let worker: std::thread::JoinHandle<()> = std::thread::spawn(move || {
+        ACTIVE_HTTP_DOWNLOAD_ID.with(|slot: &Cell<i64>| slot.set(download_id));
         let res: Result<Vec<u8>, String> = android_call_http_download(&url_owned, &dest_str);
+        ACTIVE_HTTP_DOWNLOAD_ID.with(|slot: &Cell<i64>| slot.set(0));
         if let Ok(mut guard) = r_clone.lock() {
             *guard = Some(res);
         }
@@ -303,6 +384,17 @@ fn android_http_download_handler(
     let mut last_total: u64 = 0;
     while !done_flag.load(Ordering::Acquire) {
         if cancel.load(Ordering::Acquire) {
+            android_call_http_cancel(download_id);
+            let cancel_deadline: std::time::Instant =
+                std::time::Instant::now() + Duration::from_secs(3);
+            while !done_flag.load(Ordering::Acquire)
+                && std::time::Instant::now() < cancel_deadline
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if done_flag.load(Ordering::Acquire) {
+                let _ = worker.join();
+            }
             let _ = std::fs::remove_file(&total_path);
             return Err("download cancelled".to_string());
         }
@@ -319,6 +411,7 @@ fn android_http_download_handler(
         }
         std::thread::sleep(Duration::from_millis(80));
     }
+    let _ = worker.join();
     let _ = std::fs::remove_file(&total_path);
     if cancel.load(Ordering::Acquire) {
         let _ = std::fs::remove_file(&out_path);
@@ -3900,15 +3993,20 @@ pub struct EuvAndroidHandle {
     last_blit_us: u64,
     present_telemetry: AndroidPresentTelemetry,
     failover: MobileFailoverController,
-    last_guest_updater_sync: Option<GuestUpdaterSyncState>,
+    last_guest_updater_sync: Option<(u64, GuestUpdaterSyncState)>,
 }
 
 fn sync_android_guest_updater(h: &mut EuvAndroidHandle) {
     if h.app.is_guest_hot_swap_active() {
+        let swap_gen: u64 = h.app.guest_swap_generation();
         let sync_now: GuestUpdaterSyncState = h.state.build_guest_updater_sync_state();
-        if h.last_guest_updater_sync.as_ref() != Some(&sync_now) {
+        let needs_push: bool = match h.last_guest_updater_sync.as_ref() {
+            Some((prev_gen, prev_sync)) => *prev_gen != swap_gen || prev_sync != &sync_now,
+            None => true,
+        };
+        if needs_push {
             let _: bool = h.app.push_guest_updater_sync(&sync_now);
-            h.last_guest_updater_sync = Some(sync_now);
+            h.last_guest_updater_sync = Some((swap_gen, sync_now));
         }
     } else if h.last_guest_updater_sync.is_some() {
         h.last_guest_updater_sync = None;
@@ -4110,6 +4208,20 @@ fn native_create_inner(
                     c"()Z".as_ptr(),
                 );
                 let _: bool = jni_clear_pending_exception(env);
+                let http_result_id_mid: JMethodId = (table.get_static_method_id)(
+                    env,
+                    global_cls,
+                    c"httpDownloadResultWithId".as_ptr(),
+                    c"(JLjava/lang/String;Ljava/lang/String;)[B".as_ptr(),
+                );
+                let _: bool = jni_clear_pending_exception(env);
+                let http_cancel_mid: JMethodId = (table.get_static_method_id)(
+                    env,
+                    global_cls,
+                    c"cancelHttpDownloadForId".as_ptr(),
+                    c"(J)Z".as_ptr(),
+                );
+                let _: bool = jni_clear_pending_exception(env);
                 let http_result_mid: JMethodId = (table.get_static_method_id)(
                     env,
                     global_cls,
@@ -4142,13 +4254,22 @@ fn native_create_inner(
                         WAKE_METHOD.store(wake_mid, Ordering::Release);
                         Context::register_frame_wakeup(android_request_frame_wakeup);
                     }
+                    if !http_result_id_mid.is_null() {
+                        HTTP_DOWNLOAD_RESULT_ID_METHOD.store(http_result_id_mid, Ordering::Release);
+                    }
+                    if !http_cancel_mid.is_null() {
+                        HTTP_CANCEL_METHOD.store(http_cancel_mid, Ordering::Release);
+                    }
                     if !http_result_mid.is_null() {
                         HTTP_DOWNLOAD_RESULT_METHOD.store(http_result_mid, Ordering::Release);
                     }
                     if !http_mid.is_null() {
                         HTTP_DOWNLOAD_METHOD.store(http_mid, Ordering::Release);
                     }
-                    if !http_result_mid.is_null() || !http_mid.is_null() {
+                    if !http_result_id_mid.is_null()
+                        || !http_result_mid.is_null()
+                        || !http_mid.is_null()
+                    {
                         ReleaseUpdateController::register_http_handler(Some(Arc::new(
                             android_http_download_handler,
                         )));
@@ -5728,88 +5849,7 @@ unsafe fn native_delete_surrounding_utf16_inner(
     }
     let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
     let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
-    let (backspaces, deletes): (usize, usize) = h.app.get_scene().with_read(
-        |tree: &SceneTree| -> (usize, usize) {
-            let Some(focused_id) = tree.get_focus().focused_node() else {
-                return (0, 0);
-            };
-            let Some(node) = tree.get_node(focused_id) else {
-                return (0, 0);
-            };
-            let NodeKind::Input(state) = node.get_kind() else {
-                return (0, 0);
-            };
-            if state.get_disabled() {
-                return (0, 0);
-            }
-            let caret: usize = state.get_caret();
-            if let Some(anchor) = state.get_selection_anchor()
-                && anchor != caret
-            {
-                return (1, 0);
-            }
-            let value: &str = state.get_value().as_str();
-            let mut clamped_caret: usize = caret.min(value.len());
-            while clamped_caret > 0 && !value.is_char_boundary(clamped_caret) {
-                clamped_caret -= 1;
-            }
-            let mut before_clusters: usize = 0;
-            if before_target > 0 && clamped_caret > 0 {
-                let mut cluster_units: Vec<usize> = Vec::new();
-                let mut pos: usize = 0;
-                while pos < clamped_caret {
-                    let next: usize = GlyphKey::next_grapheme_boundary(value, pos);
-                    if next <= pos {
-                        break;
-                    }
-                    let slice_end: usize = next.min(clamped_caret);
-                    let units: usize = value[pos..slice_end]
-                        .chars()
-                        .map(char::len_utf16)
-                        .sum();
-                    cluster_units.push(units);
-                    pos = next;
-                }
-                let mut acc_units: usize = 0;
-                for units in cluster_units.into_iter().rev() {
-                    if acc_units >= before_target {
-                        break;
-                    }
-                    acc_units = acc_units.saturating_add(units);
-                    before_clusters = before_clusters.saturating_add(1);
-                }
-            }
-            let mut after_clusters: usize = 0;
-            if after_target > 0 && clamped_caret < value.len() {
-                let mut pos: usize = clamped_caret;
-                let mut acc_units: usize = 0;
-                while pos < value.len() && acc_units < after_target {
-                    let next: usize = GlyphKey::next_grapheme_boundary(value, pos);
-                    if next <= pos {
-                        break;
-                    }
-                    let units: usize = value[pos..next].chars().map(char::len_utf16).sum();
-                    acc_units = acc_units.saturating_add(units);
-                    after_clusters = after_clusters.saturating_add(1);
-                    pos = next;
-                }
-            }
-            (before_clusters, after_clusters)
-        },
-        (0, 0),
-    );
-    for _ in 0..backspaces {
-        h.app.dispatch_window_event(WindowEvent::KeyDown(
-            h.wid,
-            KeyEvent::new(KeyCode::Backspace, Modifiers::default(), false),
-        ));
-    }
-    for _ in 0..deletes {
-        h.app.dispatch_window_event(WindowEvent::KeyDown(
-            h.wid,
-            KeyEvent::new(KeyCode::Delete, Modifiers::default(), false),
-        ));
-    }
+    h.app.active_ime_delete_surrounding_utf16(before_target, after_target);
 }
 
 #[unsafe(no_mangle)]

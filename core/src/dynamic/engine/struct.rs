@@ -223,6 +223,10 @@ pub(crate) struct UpdateWorkerShared {
     pub(crate) sse_live: AtomicBool,
     /// Lock-free attention flag set ONLY when a ready candidate is pushed or background error state changes.
     pub(crate) ui_attention_flag: Arc<AtomicBool>,
+    /// Active desktop `curl` SSE subprocess handle killed immediately by `UpdateWorkerHandle::stop`.
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    #[debug(skip)]
+    pub(crate) active_sse_child: Mutex<Option<Child>>,
 }
 
 /// Running handle to the dedicated background `UpdateWorker` thread.

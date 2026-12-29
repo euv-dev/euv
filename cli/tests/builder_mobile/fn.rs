@@ -1874,3 +1874,74 @@ fn shared_wasm_host_runner_exercises_showcase_build_opt_fallback_and_reuse() {
     assert_eq!(missing_js.unwrap_err().kind(), ErrorKind::NotFound);
     let _: io::Result<()> = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn mobile_templates_delegate_guest_ime_swap_gen_and_download_cancellation() {
+    let android_rs: &str = include_str!("../../src/builder/android/host_lib.rs.tmpl");
+    assert!(
+        android_rs
+            .contains("h.app.active_ime_delete_surrounding_utf16(before_target, after_target)"),
+        "Android deleteSurrounding must delegate to App::active_ime_delete_surrounding_utf16 for active guest WASM"
+    );
+    assert!(
+        android_rs.contains("h.app.guest_swap_generation()"),
+        "Android guest updater sync must track App::guest_swap_generation()"
+    );
+    assert!(
+        android_rs.contains("cancelHttpDownload"),
+        "Android host bridge must invoke cancelHttpDownload(downloadId) on cancel"
+    );
+    let android_java: &str = include_str!("../../src/builder/android/euv_native_bridge.java.tmpl");
+    assert!(
+        android_java.contains("\"EUV_UPDATE_CACHE_DIR\""),
+        "Android ensureStorageEnvironment must set EUV_UPDATE_CACHE_DIR"
+    );
+    assert!(
+        android_java.contains("ConcurrentHashMap"),
+        "Android bridge must track active HttpURLConnection downloads by ID"
+    );
+    assert!(
+        android_java.contains("public static void cancelHttpDownload(long downloadId)"),
+        "Android bridge must expose cancelHttpDownload(long downloadId)"
+    );
+    let ios_rs: &str = include_str!("../../src/builder/apple/ios_host_lib.rs.tmpl");
+    assert!(
+        ios_rs.contains("h.app.active_ime_context()"),
+        "iOS euv_ios_ime_context must delegate to App::active_ime_context()"
+    );
+    assert!(
+        ios_rs.contains("h.app.active_ime_cursor_rect()"),
+        "iOS euv_ios_get_ime_rect must delegate to App::active_ime_cursor_rect()"
+    );
+    assert!(
+        ios_rs.contains("h.app.active_ime_replace_utf16("),
+        "iOS euv_ios_ime_replace_utf16 must delegate to App::active_ime_replace_utf16()"
+    );
+    assert!(
+        ios_rs.contains("h.app.guest_swap_generation()"),
+        "iOS guest updater sync must track App::guest_swap_generation()"
+    );
+    let ios_m: &str = include_str!("../../src/builder/apple/ios_main.m.tmpl");
+    assert!(
+        ios_m.contains("NSURLSessionDataDelegate"),
+        "iOS HTTP downloader must stream chunks to .part via NSURLSessionDataTask + NSURLSessionDataDelegate"
+    );
+    assert!(
+        ios_m.contains("NSURLErrorNetworkConnectionLost"),
+        "iOS HTTP downloader must retry transient NSURLErrorNetworkConnectionLost errors"
+    );
+    assert!(
+        !ios_m.contains("if ([v isFirstResponder]) {\n                            [v resignFirstResponder];\n                        }"),
+        "iOS ime show must not resignFirstResponder when already first responder"
+    );
+}
+
+#[test]
+fn web_shell_boot_guards_compile_streaming_fallback_against_network_errors() {
+    assert!(WEB_SHELL_BOOT_BODY.contains("WebAssembly.compileStreaming"));
+    assert!(WEB_SHELL_BOOT_BODY.contains("WebAssembly.compile(ab)"));
+    assert!(
+        !WEB_SHELL_BOOT_BODY.contains("try{return await WebAssembly.compileStreaming(wasmResp);}catch(_e){const fb=await fetch(url);"),
+        "WEB_SHELL_BOOT_BODY must not unconditionally refetch on mid-stream network aborts"
+    );
+}

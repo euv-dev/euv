@@ -149,10 +149,24 @@ impl PublishReport {
 
 /// Automatic lockfile release on `UpdateWriterLockGuard` drop.
 impl Drop for UpdateWriterLockGuard {
-    /// Removes the local filesystem writer lock file cleanly.
+    /// Removes the local filesystem writer lock file cleanly only when still owned by this token.
     fn drop(&mut self) {
-        let Self { lock_path } = self;
-        let _: io::Result<()> = fs::remove_file(lock_path);
+        let Self {
+            lock_path,
+            owner_token,
+        } = self;
+        if owner_token.is_empty() {
+            let _: io::Result<()> = fs::remove_file(lock_path);
+            return;
+        }
+        let expected_line: String = format!("{OTA_LOCK_TOKEN_PREFIX}{owner_token}");
+        if let Ok(raw) = fs::read_to_string(&*lock_path)
+            && raw
+                .lines()
+                .any(|line: &str| line.trim() == expected_line.as_str())
+        {
+            let _: io::Result<()> = fs::remove_file(lock_path);
+        }
     }
 }
 
@@ -196,11 +210,15 @@ impl UpdateStore {
         stale_secs: u64,
     ) -> io::Result<UpdateWriterLockGuard> {
         self.init_layout()?;
-        let lock_path: PathBuf = self
-            .get_root()
-            .join(STORE_DIR_STATE)
-            .join(STORE_WRITER_LOCK_FILE);
+        let state_dir: PathBuf = self.get_root().join(STORE_DIR_STATE);
+        let lock_path: PathBuf = state_dir.join(STORE_WRITER_LOCK_FILE);
+        let reclaim_path: PathBuf = state_dir.join(STORE_WRITER_RECLAIM_LOCK_FILE);
         for _ in 0..200 {
+            let owner_token: String = format!(
+                "{}-{}",
+                process::id(),
+                WRITER_LOCK_TOKEN_SEQ.fetch_add(1, Ordering::Relaxed)
+            );
             match OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -209,17 +227,76 @@ impl UpdateStore {
                 Ok(mut file) => {
                     let created_secs: u64 = current_unix_secs();
                     let payload: String = format!(
-                        "{OTA_LOCK_PID_PREFIX}{}\n{OTA_LOCK_CREATED_PREFIX}{created_secs}\n",
+                        "{OTA_LOCK_PID_PREFIX}{}\n{OTA_LOCK_CREATED_PREFIX}{created_secs}\n{OTA_LOCK_TOKEN_PREFIX}{owner_token}\n",
                         process::id()
                     );
                     let _: io::Result<()> = file.write_all(payload.as_bytes());
                     let _: io::Result<()> = file.sync_all();
-                    return Ok(UpdateWriterLockGuard { lock_path });
+                    return Ok(UpdateWriterLockGuard {
+                        lock_path,
+                        owner_token,
+                    });
                 }
                 Err(err) if err.kind() == ErrorKind::AlreadyExists => {
                     if is_writer_lock_stale(&lock_path, stale_secs) {
-                        let _: io::Result<()> = fs::remove_file(&lock_path);
-                        continue;
+                        let Ok(stale_snapshot) = fs::read_to_string(&lock_path) else {
+                            thread::sleep(Duration::from_millis(10));
+                            continue;
+                        };
+                        let reclaim_token: String = format!(
+                            "{}-reclaim-{}",
+                            process::id(),
+                            WRITER_LOCK_TOKEN_SEQ.fetch_add(1, Ordering::Relaxed)
+                        );
+                        match OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(&reclaim_path)
+                        {
+                            Ok(mut rfile) => {
+                                let rpayload: String = format!(
+                                    "{OTA_LOCK_PID_PREFIX}{}\n{OTA_LOCK_CREATED_PREFIX}{}\n{OTA_LOCK_TOKEN_PREFIX}{reclaim_token}\n",
+                                    process::id(),
+                                    current_unix_secs()
+                                );
+                                let _: io::Result<()> = rfile.write_all(rpayload.as_bytes());
+                                let _: io::Result<()> = rfile.sync_all();
+                                let _reclaim_guard: UpdateWriterLockGuard = UpdateWriterLockGuard {
+                                    lock_path: reclaim_path.clone(),
+                                    owner_token: reclaim_token,
+                                };
+                                if let Ok(current_snapshot) = fs::read_to_string(&lock_path)
+                                    && current_snapshot == stale_snapshot
+                                    && is_writer_lock_stale(&lock_path, stale_secs)
+                                {
+                                    let _: io::Result<()> = fs::remove_file(&lock_path);
+                                    if let Ok(mut file) = OpenOptions::new()
+                                        .write(true)
+                                        .create_new(true)
+                                        .open(&lock_path)
+                                    {
+                                        let created_secs: u64 = current_unix_secs();
+                                        let payload: String = format!(
+                                            "{OTA_LOCK_PID_PREFIX}{}\n{OTA_LOCK_CREATED_PREFIX}{created_secs}\n{OTA_LOCK_TOKEN_PREFIX}{owner_token}\n",
+                                            process::id()
+                                        );
+                                        let _: io::Result<()> = file.write_all(payload.as_bytes());
+                                        let _: io::Result<()> = file.sync_all();
+                                        return Ok(UpdateWriterLockGuard {
+                                            lock_path,
+                                            owner_token,
+                                        });
+                                    }
+                                }
+                                continue;
+                            }
+                            Err(rerr) if rerr.kind() == ErrorKind::AlreadyExists => {
+                                if is_writer_lock_stale(&reclaim_path, stale_secs) {
+                                    let _: io::Result<()> = fs::remove_file(&reclaim_path);
+                                }
+                            }
+                            Err(_) => {}
+                        }
                     }
                     thread::sleep(Duration::from_millis(10));
                 }
@@ -971,6 +1048,29 @@ impl UpdateStore {
         channel: &str,
         negotiation: &ClientNegotiation,
     ) -> io::Result<Result<ReleaseManifest, String>> {
+        self.read_compatible_manifest_for_scope(project, channel, negotiation, None)
+    }
+
+    /// Resolves the active release manifest matching `(protocol, host_abi, delivery_mode)` and optional 3-tier scope (`component`, `page`, or `app`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Backing update store reference.
+    /// - `&str` - Logical project identifier.
+    /// - `&str` - Release channel name.
+    /// - `&ClientNegotiation` - Client protocol, ABI, delivery mode, and track negotiation parameters.
+    /// - `Option<UpdateScopeArg>` - Optional client-requested 3-tier update scope filter.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<Result<ReleaseManifest, String>>` - Compatible manifest, incompatibility reason, or I/O error.
+    pub(crate) fn read_compatible_manifest_for_scope(
+        &self,
+        project: &str,
+        channel: &str,
+        negotiation: &ClientNegotiation,
+        requested_scope: Option<UpdateScopeArg>,
+    ) -> io::Result<Result<ReleaseManifest, String>> {
         validate_store_identifier(project)?;
         validate_store_identifier(channel)?;
         if negotiation.get_protocol_version() != DYNAMIC_PROTOCOL_VERSION_V1 {
@@ -1026,7 +1126,10 @@ impl UpdateStore {
                 let mode_ok: bool = !(negotiation.get_delivery_mode()
                     == DeliveryChannelMode::DeclarativeData
                     && manifest.get_delivery_mode() == DeliveryChannelMode::WasmComponent);
-                if abi_ok && mode_ok {
+                let scope_ok: bool = requested_scope.is_none_or(|req_scope: UpdateScopeArg| {
+                    infer_manifest_scope(&manifest, None) == req_scope.as_str()
+                });
+                if abi_ok && mode_ok && scope_ok {
                     return Ok(Ok(manifest));
                 }
             }
@@ -1050,6 +1153,30 @@ impl UpdateStore {
         }
         let bytes: Vec<u8> = fs::read(&path)?;
         Ok(Some(bytes))
+    }
+
+    /// Reads an optional pre-compressed `.wasm.gz` or `.gz` sibling blob for `Content-Encoding: gzip` negotiation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Backing update store reference.
+    /// - `&str` - 64-character lowercase SHA-256 hex digest of the uncompressed blob.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<Option<Vec<u8>>>` - Pre-compressed gzip bytes if a sibling file exists, or `None`.
+    pub(crate) fn read_blob_gzip(&self, sha256: &str) -> io::Result<Option<Vec<u8>>> {
+        let base_path: PathBuf = self.blob_path(sha256)?;
+        let wasm_gz_path: PathBuf =
+            PathBuf::from(format!("{}{OTA_EXT_WASM_GZ_DOT}", base_path.display()));
+        if wasm_gz_path.is_file() {
+            return Ok(Some(fs::read(&wasm_gz_path)?));
+        }
+        let gz_path: PathBuf = PathBuf::from(format!("{}{OTA_EXT_GZ_DOT}", base_path.display()));
+        if gz_path.is_file() {
+            return Ok(Some(fs::read(&gz_path)?));
+        }
+        Ok(None)
     }
 
     /// Reads bounded persisted release events strictly newer than `after_event_id`.
@@ -2376,14 +2503,12 @@ impl ServerHook for ManifestRouteHook {
             ) {
                 Ok(pair) => pair,
                 Err(reason) => {
-                    let payload: String =
-                        format!("{{\"error\":\"incompatible\",\"detail\":\"{reason}\"}}");
                     return send_hyperlane_bytes(
                         stream,
                         ctx,
                         409,
                         UPDATE_MIME_JSON,
-                        payload.into_bytes(),
+                        encode_json_error_body(OTA_ERR_INCOMPATIBLE_CODE, &reason),
                     )
                     .await;
                 }
@@ -2396,10 +2521,12 @@ impl ServerHook for ManifestRouteHook {
         {
             let _: &mut ClientNegotiation = neg.set_preferred_track(Some(track));
         }
-        match state
-            .store()
-            .read_compatible_manifest(&project, &channel, &neg)
-        {
+        match state.store().read_compatible_manifest_for_scope(
+            &project,
+            &channel,
+            &neg,
+            requested_scope,
+        ) {
             Ok(Ok(manifest)) => {
                 let etag: String = manifest.manifest_sha256().unwrap_or_default();
                 let resolved_scope: &str = infer_manifest_scope(&manifest, requested_scope);
@@ -2438,9 +2565,14 @@ impl ServerHook for ManifestRouteHook {
                 send_hyperlane_bytes(stream, ctx, 200, UPDATE_MIME_JSON, body).await
             }
             Ok(Err(reason)) => {
-                let payload: String =
-                    format!("{{\"error\":\"incompatible\",\"detail\":\"{reason}\"}}");
-                send_hyperlane_bytes(stream, ctx, 409, UPDATE_MIME_JSON, payload.into_bytes()).await
+                send_hyperlane_bytes(
+                    stream,
+                    ctx,
+                    409,
+                    UPDATE_MIME_JSON,
+                    encode_json_error_body(OTA_ERR_INCOMPATIBLE_CODE, &reason),
+                )
+                .await
             }
             Err(err) if err.kind() == ErrorKind::NotFound => {
                 send_hyperlane_bytes(
@@ -2571,10 +2703,41 @@ impl ServerHook for BlobRouteHook {
         let range_hdr: Option<String> = ctx
             .get_request()
             .try_get_header_front(UPDATE_HDR_RANGE_LOWER);
+        let accept_encoding: Option<String> = ctx
+            .get_request()
+            .try_get_header_front(UPDATE_HDR_ACCEPT_ENCODING_LOWER);
+        if range_hdr.is_none()
+            && accept_encoding_allows_gzip(accept_encoding.as_deref())
+            && let Ok(Some(gz_bytes)) = state.store().read_blob_gzip(&sha256)
+        {
+            let gz_etag: String = format!("{sha256}{OTA_GZIP_ETAG_SUFFIX}");
+            ctx.get_mut_response()
+                .set_header(CACHE_CONTROL, UPDATE_CACHE_IMMUTABLE)
+                .set_header(UPDATE_HDR_ETAG, format!("\"{gz_etag}\""))
+                .set_header(UPDATE_HDR_VARY, UPDATE_VAL_VARY_ACCEPT_ENCODING)
+                .set_header(UPDATE_HDR_ACCEPT_RANGES, UPDATE_HDR_BYTES);
+            if etag_matches_if_none_match(if_none_match.as_deref(), &gz_etag)
+                || etag_matches_if_none_match(if_none_match.as_deref(), &sha256)
+            {
+                ctx.get_mut_response()
+                    .set_header(UPDATE_HDR_CONTENT_ENCODING, UPDATE_VAL_ENCODING_GZIP);
+                return send_hyperlane_bytes(stream, ctx, 304, UPDATE_MIME_OCTET, Vec::new()).await;
+            }
+            return send_hyperlane_precompressed_bytes(
+                stream,
+                ctx,
+                200,
+                UPDATE_MIME_OCTET,
+                UPDATE_VAL_ENCODING_GZIP,
+                gz_bytes,
+            )
+            .await;
+        }
         let total_len: usize = blob_bytes.len();
         ctx.get_mut_response()
             .set_header(CACHE_CONTROL, UPDATE_CACHE_IMMUTABLE)
             .set_header(UPDATE_HDR_ETAG, format!("\"{sha256}\""))
+            .set_header(UPDATE_HDR_VARY, UPDATE_VAL_VARY_ACCEPT_ENCODING)
             .set_header(UPDATE_HDR_ACCEPT_RANGES, UPDATE_HDR_BYTES);
         if etag_matches_if_none_match(if_none_match.as_deref(), &sha256) {
             return send_hyperlane_bytes(stream, ctx, 304, UPDATE_MIME_OCTET, Vec::new()).await;
@@ -2710,24 +2873,24 @@ impl ServerHook for EventsRouteHook {
             )
             .await;
         };
-        let replay_events: Vec<StoredReleaseEvent> = match last_event_id
+        let last_event_id_num: Option<u64> = last_event_id
             .as_deref()
-            .and_then(|raw: &str| raw.trim().parse::<u64>().ok())
-        {
+            .and_then(|raw: &str| raw.trim().parse::<u64>().ok());
+        let initial_last_event_id: u64 = last_event_id_num.unwrap_or(0);
+        let replay_events: Vec<StoredReleaseEvent> = match last_event_id_num {
             Some(cursor) => state
                 .store()
                 .read_events_after(&project, &channel, cursor)
                 .unwrap_or_default(),
             None => Vec::new(),
         };
-        let shutdown_rx: Receiver<bool> = state.subscribe_shutdown();
         let _: Result<(), SseError> = serve_release_sse_stream(
             stream,
             ctx,
             replay_events,
+            initial_last_event_id,
             subscription,
-            state.sse_config(),
-            shutdown_rx,
+            &state,
         )
         .await;
         stream.set_closed(true);
@@ -2792,7 +2955,12 @@ impl ServerHook for HealthRouteHook {
             .await;
         };
         let payload: Vec<u8> = match build_health_response(state.store(), state.is_running()) {
-            Ok(health) => to_vec(&health).unwrap_or_default(),
+            Ok(mut health) => {
+                let _: &mut UpdateHealthResponse = health
+                    .set_server_url(state.server_url())
+                    .set_advertised_urls(state.advertised_urls());
+                to_vec(&health).unwrap_or_default()
+            }
             Err(_) => {
                 return send_hyperlane_bytes(
                     stream,

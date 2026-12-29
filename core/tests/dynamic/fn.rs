@@ -1892,9 +1892,523 @@ fn native_https_ota_get_and_sse_curl_paths_handle_refused_endpoints_and_headers(
     )
     .unwrap();
     let deadline: Instant = Instant::now() + Duration::from_secs(3);
-    while handle.sse_connect_count() == 0 && Instant::now() < deadline {
+    while handle.last_error().is_none() && Instant::now() < deadline {
         sleep(Duration::from_millis(20));
     }
-    assert!(handle.sse_connect_count() >= 1);
+    assert_eq!(handle.sse_connect_count(), 0);
+    assert!(!handle.is_sse_live());
+    assert!(handle.last_error().is_some());
     handle.stop();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn red_bug14_persist_sha_check_gzip_warm_already_staging_queue_and_bounded_stop() {
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d: Duration| d.as_nanos())
+        .unwrap_or(1);
+    let tmp_dir: PathBuf = env::temp_dir().join(format!("euv-red-bug14-{stamp}"));
+    let _: io::Result<()> = fs::create_dir_all(&tmp_dir);
+    let valid_bytes: Vec<u8> = b"verified-blob-payload-0123456789".to_vec();
+    let expected_sha: String = sha256_hex(&valid_bytes);
+    let blob_path: PathBuf = tmp_dir.join("blobs").join(&expected_sha);
+    fs::create_dir_all(blob_path.parent().unwrap()).expect("mkdir blobs");
+    let corrupt_same_len: Vec<u8> = vec![b'X'; valid_bytes.len()];
+    fs::write(&blob_path, &corrupt_same_len).expect("write corrupt same len");
+    let blob_listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind blob server");
+    let blob_addr: SocketAddr = blob_listener.local_addr().unwrap();
+    let served_bytes: Vec<u8> = valid_bytes.clone();
+    let srv_handle: JoinHandle<()> = spawn(move || {
+        if let Ok((mut stream, _)) = blob_listener.accept() {
+            let mut req_buf: [u8; 512] = [0u8; 512];
+            let _: io::Result<usize> = stream.read(&mut req_buf);
+            let head: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                served_bytes.len()
+            );
+            let _: io::Result<()> = stream.write_all(head.as_bytes());
+            let _: io::Result<()> = stream.write_all(&served_bytes);
+            let _: io::Result<()> = stream.flush();
+        }
+    });
+    let mut art: BlobArtifact = BlobArtifact::new(
+        "asset".to_string(),
+        "1.0.0".to_string(),
+        expected_sha.clone(),
+        valid_bytes.len() as u64,
+        ArtifactKind::AssetBundle,
+    );
+    let _: &mut BlobArtifact = art.set_min_host_abi(1).set_max_host_abi(2);
+    let mut manifest: ReleaseManifest = ReleaseManifest::new(
+        DYNAMIC_MANIFEST_SCHEMA_V1,
+        "demo".to_string(),
+        "prod".to_string(),
+        default_track_for(DYNAMIC_HOST_ABI_V1, DeliveryChannelMode::WasmComponent),
+        1,
+        DeliveryChannelMode::WasmComponent,
+    );
+    let _: &mut ReleaseManifest = manifest
+        .set_min_host_abi(1)
+        .set_max_host_abi(2)
+        .set_artifacts(BTreeMap::from([("asset@1.0.0".to_string(), art)]));
+    let _: &mut ReleaseManifest = manifest.sign(b"blob-key").unwrap();
+    let mut cache_cfg: UpdateClientConfig = UpdateClientConfig::with_defaults(
+        format!("http://{blob_addr}"),
+        "demo".to_string(),
+        "prod".to_string(),
+        b"blob-key".to_vec(),
+    );
+    let _: &mut UpdateClientConfig = cache_cfg.set_cache_dir(Some(tmp_dir.clone()));
+    let worker_shared: UpdateWorkerShared = UpdateWorkerShared {
+        config: cache_cfg,
+        mailbox: CandidateMailbox::new(4, 0),
+        blob_cache: RwLock::new(HashMap::new()),
+        fetched_hashes_log: RwLock::new(Vec::new()),
+        last_event_id: RwLock::new(None),
+        last_prepared_manifest: RwLock::new(None),
+        last_error: RwLock::new(None),
+        pending_snapshot: RwLock::new(None),
+        migrator: Arc::new(DefaultStateMigrator::default()),
+        running: AtomicBool::new(true),
+        reconcile_requested: AtomicBool::new(false),
+        sse_connect_count: AtomicU64::new(0),
+        sse_live: AtomicBool::new(false),
+        ui_attention_flag: Arc::new(AtomicBool::new(false)),
+        active_sse_child: tokio::sync::Mutex::new(None),
+    };
+    let transport: HttpReleaseTransport =
+        HttpReleaseTransport::new(format!("http://{blob_addr}"), 2_000);
+    let _: PreparedReleaseCandidate =
+        prepare_release_with_shared(&worker_shared, &transport, manifest, None)
+            .expect("prepare persists verified blob");
+    let _: thread::Result<()> = srv_handle.join();
+    let on_disk: Vec<u8> = fs::read(&blob_path).expect("read blob");
+    assert_eq!(on_disk, valid_bytes);
+    let raw_wasm: Vec<u8> = b"\x00asm\x01\x00\x00\x00".to_vec();
+    let mut raw_gz: Vec<u8> = vec![
+        0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x01,
+    ];
+    let len_u16: u16 = raw_wasm.len() as u16;
+    raw_gz.extend_from_slice(&len_u16.to_le_bytes());
+    raw_gz.extend_from_slice(&(!len_u16).to_le_bytes());
+    raw_gz.extend_from_slice(&raw_wasm);
+    let mut crc: u32 = 0xffff_ffffu32;
+    for &byte in raw_wasm.iter() {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            let mask: u32 = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320u32 & mask);
+        }
+    }
+    raw_gz.extend_from_slice(&(!crc).to_le_bytes());
+    raw_gz.extend_from_slice(&(raw_wasm.len() as u32).to_le_bytes());
+    let gz_sha: String = sha256_hex(&raw_gz);
+    let gz_art: BlobArtifact = BlobArtifact::new(
+        "app".to_string(),
+        "0.1.0".to_string(),
+        gz_sha,
+        raw_gz.len() as u64,
+        ArtifactKind::WasmComponent,
+    );
+    let warm_res: Result<WarmedArtifact, DynamicReleaseError> =
+        warm_verified_artifact(&gz_art, &raw_gz, 2, &WasmSandboxConfig::default());
+    assert!(
+        !matches!(
+            warm_res,
+            Err(DynamicReleaseError::BrokenDependencyClosure(ref msg)) if msg.contains("magic")
+        ),
+        "warm_verified_artifact must inflate gzip magic before parsing wasm: {warm_res:?}"
+    );
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind closed");
+    let closed_port: u16 = listener.local_addr().unwrap().port();
+    drop(listener);
+    let mut stop_cfg: UpdateClientConfig = UpdateClientConfig::with_defaults(
+        format!("http://127.0.0.1:{closed_port}"),
+        "app".to_string(),
+        "prod".to_string(),
+        b"k".to_vec(),
+    );
+    let _: &mut UpdateClientConfig = stop_cfg
+        .set_http_timeout_ms(200)
+        .set_reconnect_backoff_ms(30_000);
+    let mut handle: UpdateWorkerHandle = start_updates_with_attention(
+        stop_cfg,
+        Arc::new(DefaultStateMigrator::default()),
+        None,
+        Arc::new(AtomicBool::new(false)),
+    )
+    .expect("start worker");
+    sleep(Duration::from_millis(80));
+    let stop_start: Instant = Instant::now();
+    handle.stop();
+    assert!(stop_start.elapsed() < Duration::from_secs(2));
+    assert_eq!(
+        parse_sse_http_header_block(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: hi\n\n"
+        )
+        .expect("parse 200"),
+        Some((52, 200, false))
+    );
+    assert_eq!(
+        parse_sse_http_header_block(b"HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\n\r\n")
+            .expect("parse 409"),
+        Some((44, 409, false))
+    );
+    assert_eq!(
+        parse_sse_http_header_block(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .expect("parse proxy connect"),
+        Some((39, 200, true))
+    );
+    assert_eq!(
+        parse_mobile_handler_http_status("download failed: HTTP 409 incompatible"),
+        Some(409)
+    );
+    assert_eq!(parse_mobile_handler_http_status("HTTP 404"), Some(404));
+    assert_eq!(parse_mobile_handler_http_status("socket timeout"), None);
+    let gz_listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind gz server");
+    let gz_addr: SocketAddr = gz_listener.local_addr().unwrap();
+    let raw_wasm_sha: String = sha256_hex(&raw_wasm);
+    let gz_served: Vec<u8> = raw_gz.clone();
+    let gz_srv: JoinHandle<()> = spawn(move || {
+        if let Ok((mut stream, _)) = gz_listener.accept() {
+            let mut req_buf: [u8; 512] = [0u8; 512];
+            let _: io::Result<usize> = stream.read(&mut req_buf);
+            let head: String = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                gz_served.len()
+            );
+            let _: io::Result<()> = stream.write_all(head.as_bytes());
+            let _: io::Result<()> = stream.write_all(&gz_served);
+            let _: io::Result<()> = stream.flush();
+        }
+    });
+    let gz_transport: HttpReleaseTransport =
+        HttpReleaseTransport::new(format!("http://{gz_addr}"), 2_000);
+    let fetched_inflated: Vec<u8> = gz_transport
+        .fetch_blob(&raw_wasm_sha, 0)
+        .expect("fetch_blob inflates gzipped wasm");
+    let _: thread::Result<()> = gz_srv.join();
+    assert_eq!(fetched_inflated, raw_wasm);
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn build_signed_guest_candidate(
+    seq: u64,
+    sign_key: &[u8],
+    guest_sha: &str,
+    guest_bytes: &[u8],
+) -> PreparedReleaseCandidate {
+    let mut art: BlobArtifact = BlobArtifact::new(
+        "app".to_string(),
+        format!("0.80.{seq}"),
+        guest_sha.to_string(),
+        guest_bytes.len() as u64,
+        ArtifactKind::WasmComponent,
+    );
+    let _: &mut BlobArtifact = art.set_min_host_abi(2).set_max_host_abi(2);
+    let route: RouteManifest = RouteManifest::new("/".to_string(), format!("app@0.80.{seq}"));
+    let mut manifest: ReleaseManifest = ReleaseManifest::new(
+        DYNAMIC_MANIFEST_SCHEMA_V1,
+        "showcase".to_string(),
+        "prod".to_string(),
+        default_track_for(2, DeliveryChannelMode::WasmComponent),
+        seq,
+        DeliveryChannelMode::WasmComponent,
+    );
+    let _: &mut ReleaseManifest = manifest
+        .set_min_host_abi(2)
+        .set_max_host_abi(2)
+        .set_artifacts(BTreeMap::from([(format!("app@0.80.{seq}"), art)]))
+        .set_routes(BTreeMap::from([("/".to_string(), route)]));
+    let _: &mut ReleaseManifest = manifest.sign(sign_key).unwrap();
+    let manifest_sha: String = sha256_hex(to_string(&manifest).unwrap().as_bytes());
+    let mut warmed: BTreeMap<String, WarmedArtifact> = BTreeMap::new();
+    let _: Option<WarmedArtifact> = warmed.insert(
+        format!("app@0.80.{seq}"),
+        WarmedArtifact::GuestApp(Arc::new(guest_bytes.to_vec())),
+    );
+    PreparedReleaseCandidate {
+        manifest,
+        manifest_sha256: manifest_sha,
+        warmed_artifacts: warmed,
+        affected_routes: vec!["/".to_string()],
+        newly_fetched_hashes: vec![guest_sha.to_string()],
+        reused_cached_hashes: Vec::new(),
+        migrated_ui_states: BTreeMap::new(),
+        snapshot_business_revision: 0,
+        snapshot_entity_revisions: BTreeMap::new(),
+        prepared_on_thread: "test".to_string(),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn red_bug14_and_bug10_hub_queues_already_staging_and_enforces_proxy_hmac_key() {
+    let key: Vec<u8> = b"proxy-hmac-key".to_vec();
+    let wrong_key: Vec<u8> = b"wrong-hmac-key".to_vec();
+    let guest_bytes: Vec<u8> = b"\x00asm\x01\x00\x00\x00".to_vec();
+    let guest_sha: String = sha256_hex(&guest_bytes);
+    let hub: DynamicUpdateHub = DynamicUpdateHub::default();
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+        GuestHotSwapManager::new(GuestRuntimeConfig::default()).with_signature_key(key.clone()),
+    ));
+    hub.bind_guest_hot_swap(Rc::clone(&mgr_rc));
+    let bad_cand: PreparedReleaseCandidate =
+        build_signed_guest_candidate(1, &wrong_key, &guest_sha, &guest_bytes);
+    assert!(matches!(
+        hub.apply_prepared_release(&bad_cand),
+        Err(DynamicReleaseError::InvalidSignature(_))
+    ));
+    let (_hold_tx, hold_rx): GuestStagingChannel = channel();
+    mgr_rc.borrow_mut().staging_rx = Some(hold_rx);
+    let good_cand: PreparedReleaseCandidate =
+        build_signed_guest_candidate(2, &key, &guest_sha, &guest_bytes);
+    let deferred_count: usize = hub
+        .apply_prepared_release(&good_cand)
+        .expect("already staging queues candidate instead of dropping");
+    assert_eq!(deferred_count, 0);
+    assert!(hub.has_pending_hot_update());
+    let still_deferred: Option<PreparedReleaseCandidate> = hub
+        .poll_hot_updates_at_safe_boundary(&InteractionSafePoint::default())
+        .expect("poll while still staging keeps candidate deferred");
+    assert!(still_deferred.is_none());
+    mgr_rc.borrow_mut().staging_rx = None;
+    let retried: Option<PreparedReleaseCandidate> = hub
+        .poll_hot_updates_at_safe_boundary(&InteractionSafePoint::default())
+        .expect("poll retries queued candidate once staging clears");
+    assert!(retried.is_some());
+    assert!(mgr_rc.borrow().is_staging());
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+#[test]
+fn parse_sse_http_header_block_covers_crlf_lf_redirects_proxy_and_errors() {
+    assert_eq!(
+        parse_sse_http_header_block(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream").unwrap(),
+        None
+    );
+    let ok_crlf: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: hi\n";
+    assert_eq!(
+        parse_sse_http_header_block(ok_crlf).unwrap(),
+        Some((ok_crlf.len() - 9, 200, false))
+    );
+    let ok_lf: &[u8] = b"HTTP/1.1 200 OK\nContent-Type: text/event-stream\n\ndata: hi\n";
+    assert_eq!(
+        parse_sse_http_header_block(ok_lf).unwrap(),
+        Some((ok_lf.len() - 9, 200, false))
+    );
+    let proxy_hdr: &[u8] = b"HTTP/1.1 200 Connection established\r\n\r\n";
+    assert_eq!(
+        parse_sse_http_header_block(proxy_hdr).unwrap(),
+        Some((proxy_hdr.len(), 200, true))
+    );
+    let redirect_hdr: &[u8] = b"HTTP/1.1 302 Found\r\nLocation: https://a.test/sse\r\n\r\n";
+    assert_eq!(
+        parse_sse_http_header_block(redirect_hdr).unwrap(),
+        Some((redirect_hdr.len(), 302, true))
+    );
+    let info_hdr: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+    assert_eq!(
+        parse_sse_http_header_block(info_hdr).unwrap(),
+        Some((info_hdr.len(), 100, true))
+    );
+    let err_503: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\n\r\n";
+    assert_eq!(
+        parse_sse_http_header_block(err_503).unwrap(),
+        Some((err_503.len(), 503, false))
+    );
+    assert!(parse_sse_http_header_block(&[0xff, 0xfe, b'\r', b'\n', b'\r', b'\n']).is_err());
+    assert!(parse_sse_http_header_block(b"   \r\n\r\n").is_err());
+    assert!(parse_sse_http_header_block(b"HTTP/1.1 NaN Bad\r\n\r\n").is_err());
+
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d: Duration| d.as_nanos())
+        .unwrap_or(29);
+    let cache_dir: PathBuf = env::temp_dir().join(format!("euv-hub-persist-cov-{stamp}"));
+    let _: io::Result<()> = fs::create_dir_all(&cache_dir);
+    let key: Vec<u8> = b"hub-persist-cov-key".to_vec();
+    let guest_bytes: Vec<u8> = b"\x00asm\x01\x00\x00\x00".to_vec();
+    let guest_sha: String = sha256_hex(&guest_bytes);
+    let hub: DynamicUpdateHub = DynamicUpdateHub::default();
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+        GuestHotSwapManager::new(GuestRuntimeConfig::default()).with_signature_key(key.clone()),
+    ));
+    hub.bind_guest_hot_swap(Rc::clone(&mgr_rc));
+    hub.inner.borrow_mut().hot_update_cache_dir = Some(cache_dir.clone());
+    let (_hold_tx, hold_rx): GuestStagingChannel = channel();
+    mgr_rc.borrow_mut().staging_rx = Some(hold_rx);
+    let cand: PreparedReleaseCandidate =
+        build_signed_guest_candidate(7, &key, &guest_sha, &guest_bytes);
+    assert_eq!(hub.apply_prepared_release(&cand).unwrap(), 0);
+    mgr_rc.borrow_mut().staging_rx = None;
+    let applied: Option<PreparedReleaseCandidate> = hub
+        .poll_hot_updates_at_safe_boundary(&InteractionSafePoint::default())
+        .expect("poll applies and persists active manifest");
+    assert!(applied.is_some());
+
+    let mut empty_manifest: ReleaseManifest = ReleaseManifest::new(
+        DYNAMIC_MANIFEST_SCHEMA_V1,
+        "showcase".to_string(),
+        "prod".to_string(),
+        default_track_for(2, DeliveryChannelMode::WasmComponent),
+        8,
+        DeliveryChannelMode::WasmComponent,
+    );
+    let _: &mut ReleaseManifest = empty_manifest.set_min_host_abi(2).set_max_host_abi(2);
+    let _: &mut ReleaseManifest = empty_manifest.sign(&key).unwrap();
+    let empty_sha: String = sha256_hex(to_string(&empty_manifest).unwrap().as_bytes());
+    let empty_cand: PreparedReleaseCandidate = PreparedReleaseCandidate {
+        manifest: empty_manifest,
+        manifest_sha256: empty_sha,
+        warmed_artifacts: BTreeMap::new(),
+        affected_routes: Vec::new(),
+        newly_fetched_hashes: Vec::new(),
+        reused_cached_hashes: Vec::new(),
+        migrated_ui_states: BTreeMap::new(),
+        snapshot_business_revision: 0,
+        snapshot_entity_revisions: BTreeMap::new(),
+        prepared_on_thread: "test".to_string(),
+    };
+    hub.inner.borrow_mut().deferred_hot_candidate = Some(empty_cand);
+    let zero_res: Option<PreparedReleaseCandidate> = hub
+        .poll_hot_updates_at_safe_boundary(&InteractionSafePoint::default())
+        .expect("zero-route candidate returns Ok(Some)");
+    assert!(zero_res.is_some());
+
+    let bad_gz_bytes: Vec<u8> = vec![0x1f, 0x8b, 0x08, 0x00, 0xde, 0xad, 0xbe, 0xef];
+    let bad_gz_sha: String = sha256_hex(&bad_gz_bytes);
+    let bad_art: BlobArtifact = BlobArtifact::new(
+        "app".to_string(),
+        "0.80.9".to_string(),
+        bad_gz_sha.clone(),
+        bad_gz_bytes.len() as u64,
+        ArtifactKind::WasmComponent,
+    );
+    let mut gz_manifest: ReleaseManifest = ReleaseManifest::new(
+        DYNAMIC_MANIFEST_SCHEMA_V1,
+        "showcase".to_string(),
+        "prod".to_string(),
+        default_track_for(2, DeliveryChannelMode::WasmComponent),
+        9,
+        DeliveryChannelMode::WasmComponent,
+    );
+    let _: &mut ReleaseManifest = gz_manifest
+        .set_min_host_abi(2)
+        .set_max_host_abi(2)
+        .set_artifacts(BTreeMap::from([("app@0.80.9".to_string(), bad_art)]));
+    let _: &mut ReleaseManifest = gz_manifest.sign(&key).unwrap();
+    let mut worker_cfg: UpdateClientConfig = UpdateClientConfig::with_defaults(
+        "http://127.0.0.1:1".to_string(),
+        "showcase".to_string(),
+        "prod".to_string(),
+        key.clone(),
+    );
+    let _: &mut UpdateClientConfig = worker_cfg
+        .set_host_abi(2)
+        .set_delivery_mode(DeliveryChannelMode::WasmComponent);
+    let mut cache_map: HashMap<String, Arc<Vec<u8>>> = HashMap::new();
+    let _: Option<Arc<Vec<u8>>> = cache_map.insert(bad_gz_sha.clone(), Arc::new(bad_gz_bytes));
+    let bad_shared: UpdateWorkerShared = UpdateWorkerShared {
+        config: worker_cfg.clone(),
+        mailbox: CandidateMailbox::new(4, 0),
+        blob_cache: RwLock::new(cache_map),
+        fetched_hashes_log: RwLock::new(Vec::new()),
+        last_event_id: RwLock::new(None),
+        last_prepared_manifest: RwLock::new(None),
+        last_error: RwLock::new(None),
+        pending_snapshot: RwLock::new(None),
+        migrator: Arc::new(DefaultStateMigrator::default()),
+        running: AtomicBool::new(true),
+        reconcile_requested: AtomicBool::new(false),
+        sse_connect_count: AtomicU64::new(0),
+        sse_live: AtomicBool::new(false),
+        ui_attention_flag: Arc::new(AtomicBool::new(false)),
+        active_sse_child: tokio::sync::Mutex::new(None),
+    };
+    let dummy_transport: HttpReleaseTransport =
+        HttpReleaseTransport::new("http://127.0.0.1:1".to_string(), 1_000);
+    assert!(prepare_release_with_shared(&bad_shared, &dummy_transport, gz_manifest, None).is_err());
+
+    let mut raw_guest_wasm: Vec<u8> = b"\x00asm\x01\x00\x00\x00".to_vec();
+    let exp_name: &[u8] = GUEST_EXPORT_ABI_VERSION.as_bytes();
+    let mut exp_body: Vec<u8> = vec![1, exp_name.len() as u8];
+    exp_body.extend_from_slice(exp_name);
+    exp_body.extend_from_slice(&[0x00, 0x00]);
+    raw_guest_wasm.extend_from_slice(&[0x01, 0x04, 0x01, 0x60, 0x00, 0x00]);
+    raw_guest_wasm.extend_from_slice(&[0x03, 0x02, 0x01, 0x00]);
+    raw_guest_wasm.push(0x07);
+    raw_guest_wasm.push(exp_body.len() as u8);
+    raw_guest_wasm.extend_from_slice(&exp_body);
+    raw_guest_wasm.extend_from_slice(&[0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b]);
+    let mut gz_guest_bytes: Vec<u8> = vec![0x1f, 0x8b, 0x08, 0x00, 0, 0, 0, 0, 0, 0xff];
+    let len_u16: u16 = raw_guest_wasm.len() as u16;
+    gz_guest_bytes.push(0x01);
+    gz_guest_bytes.extend_from_slice(&len_u16.to_le_bytes());
+    gz_guest_bytes.extend_from_slice(&(!len_u16).to_le_bytes());
+    gz_guest_bytes.extend_from_slice(&raw_guest_wasm);
+    let mut crc: u32 = 0xffff_ffff;
+    for byte in raw_guest_wasm.iter() {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = if (crc & 1) != 0 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    crc ^= 0xffff_ffff;
+    gz_guest_bytes.extend_from_slice(&crc.to_le_bytes());
+    gz_guest_bytes.extend_from_slice(&(raw_guest_wasm.len() as u32).to_le_bytes());
+    let gz_guest_sha: String = sha256_hex(&gz_guest_bytes);
+    let gz_ok_art: BlobArtifact = BlobArtifact::new(
+        "app".to_string(),
+        "0.80.10".to_string(),
+        gz_guest_sha.clone(),
+        gz_guest_bytes.len() as u64,
+        ArtifactKind::WasmComponent,
+    );
+    let mut gz_ok_manifest: ReleaseManifest = ReleaseManifest::new(
+        DYNAMIC_MANIFEST_SCHEMA_V1,
+        "showcase".to_string(),
+        "prod".to_string(),
+        default_track_for(2, DeliveryChannelMode::WasmComponent),
+        10,
+        DeliveryChannelMode::WasmComponent,
+    );
+    let _: &mut ReleaseManifest = gz_ok_manifest
+        .set_min_host_abi(2)
+        .set_max_host_abi(2)
+        .set_artifacts(BTreeMap::from([("app@0.80.10".to_string(), gz_ok_art)]));
+    let _: &mut ReleaseManifest = gz_ok_manifest.sign(&key).unwrap();
+    let mut ok_cache_map: HashMap<String, Arc<Vec<u8>>> = HashMap::new();
+    let _: Option<Arc<Vec<u8>>> = ok_cache_map.insert(gz_guest_sha, Arc::new(gz_guest_bytes));
+    let ok_shared: UpdateWorkerShared = UpdateWorkerShared {
+        config: worker_cfg,
+        mailbox: CandidateMailbox::new(4, 0),
+        blob_cache: RwLock::new(ok_cache_map),
+        fetched_hashes_log: RwLock::new(Vec::new()),
+        last_event_id: RwLock::new(None),
+        last_prepared_manifest: RwLock::new(None),
+        last_error: RwLock::new(None),
+        pending_snapshot: RwLock::new(None),
+        migrator: Arc::new(DefaultStateMigrator::default()),
+        running: AtomicBool::new(true),
+        reconcile_requested: AtomicBool::new(false),
+        sse_connect_count: AtomicU64::new(0),
+        sse_live: AtomicBool::new(false),
+        ui_attention_flag: Arc::new(AtomicBool::new(false)),
+        active_sse_child: tokio::sync::Mutex::new(None),
+    };
+    let prepared_gz: PreparedReleaseCandidate =
+        prepare_release_with_shared(&ok_shared, &dummy_transport, gz_ok_manifest, None)
+            .expect("inflate gzip guest artifact cleanly");
+    assert!(matches!(
+        prepared_gz.get_warmed_artifacts().get("app@0.80.10"),
+        Some(WarmedArtifact::GuestApp(bytes)) if bytes.as_slice() == raw_guest_wasm.as_slice()
+    ));
+    let _: io::Result<()> = fs::remove_dir_all(&cache_dir);
 }

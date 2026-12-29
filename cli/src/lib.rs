@@ -69,6 +69,8 @@ use std::{
     thread::{self, JoinHandle, Scope, ScopedJoinHandle},
     time::{self, Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[cfg(all(test, feature = "update-server"))]
+use update_server::{accept_encoding_allows_gzip, is_addr_in_use_error_text, resolve_bind_addr};
 
 #[cfg(all(test, not(feature = "update-server")))]
 use euv_core::DynamicUpdateHub;

@@ -513,6 +513,10 @@ pub struct App {
     /// True when a newly delivered event or swap requires invoking `GuestHotSwapManager::render_into` on the next frame.
     #[get(type(copy))]
     pub(crate) guest_needs_redraw: bool,
+    /// Tracks whether the previous frame was driven by an active guest runtime so external detaches force a clean native redraw.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) last_guest_was_active: bool,
     /// Optional custom host HTTP callback forwarded into every `AppGuestHostBridge` created for active WASM guests.
     #[debug(skip)]
     #[get(skip)]
@@ -562,9 +566,15 @@ pub struct AppGuestHostBridge {
     /// Monotonic handle allocator for asynchronous host storage and HTTP operations.
     pub(crate) next_async_op_id: u64,
     /// Active HTTP request cooperative cancellation flags keyed by `request_id`.
-    pub(crate) active_http_requests: HashMap<u64, Arc<AtomicBool>>,
+    pub(crate) active_http_requests: GuestHttpCancelMap,
+    /// Latest cached guest UTF-16 IME context `(text, sel_utf16_start, sel_utf16_len)` while a guest input is focused.
+    pub(crate) guest_ime_context: Arc<RwLock<Option<GuestImeContext>>>,
+    /// Latest cached guest logical IME cursor rectangle while a guest input is focused.
+    pub(crate) guest_ime_rect: Arc<RwLock<Option<Rect>>>,
+    /// Pending guest IME context update (`Some(Some(...))` to sync, `Some(None)` to clear) forwarded to the host `PlatformBackend`.
+    pub(crate) pending_ime_context: PendingGuestImeContextSlot,
     /// Completed asynchronous host events (`StorageResult`, `HttpChunk`, `HttpError`, `ClipboardData`, `AudioEvent`) queued for host/guest delivery.
-    pub(crate) pending_host_events: Arc<RwLock<Vec<GuestHostEvent>>>,
+    pub(crate) pending_host_events: GuestHostEventQueue,
     /// Queued host `WindowCommand` entries emitted by guest `set_cursor`, `set_ime_rect`, and `push_window_command` imports.
     pub(crate) pending_window_commands: Arc<RwLock<Vec<WindowCommand>>>,
     /// Queued `GuestUpdaterCommand` entries emitted by guest updater UI over `push_window_command`.

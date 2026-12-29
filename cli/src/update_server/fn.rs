@@ -275,7 +275,6 @@ pub(crate) fn start_update_server(config: UpdateServerConfig) -> io::Result<Upda
             .with_proxy_base(config.get_proxy_base().clone())
             .with_default_scope(config.get_default_scope()),
     );
-    state.sync_store_events_to_sse();
     let runtime_ref: runtime::Runtime = runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -303,7 +302,11 @@ pub(crate) fn start_update_server(config: UpdateServerConfig) -> io::Result<Upda
                 }
                 Err(err) => {
                     unregister_server_state_for_addr(candidate_addr);
-                    last_err = Some(Error::new(ErrorKind::AddrInUse, err.to_string()));
+                    let err_msg: String = err.to_string();
+                    if !is_addr_in_use_error_text(&err_msg) {
+                        return Err(Error::other(err_msg));
+                    }
+                    last_err = Some(Error::new(ErrorKind::AddrInUse, err_msg));
                 }
             }
         }
@@ -323,6 +326,22 @@ pub(crate) fn start_update_server(config: UpdateServerConfig) -> io::Result<Upda
                 Err(err) => return Err(err),
             };
             let candidate_addr: SocketAddr = probe.local_addr()?;
+            if candidate_addr.ip().is_unspecified() {
+                let loopback_host: &str = if candidate_addr.is_ipv6() {
+                    "::1"
+                } else {
+                    "127.0.0.1"
+                };
+                match bind_single_tcp_listener(loopback_host, candidate_addr.port()) {
+                    Ok(loopback_probe) => drop(loopback_probe),
+                    Err(err) if err.kind() == ErrorKind::AddrInUse => {
+                        drop(probe);
+                        last_err = Some(err);
+                        continue;
+                    }
+                    Err(_) => {}
+                }
+            }
             drop(probe);
             register_server_state_for_addr(candidate_addr, Arc::clone(&state));
             let mut server_cfg: ServerConfig = ServerConfig::default();
@@ -336,7 +355,11 @@ pub(crate) fn start_update_server(config: UpdateServerConfig) -> io::Result<Upda
                 }
                 Err(err) => {
                     unregister_server_state_for_addr(candidate_addr);
-                    last_err = Some(Error::new(ErrorKind::AddrInUse, err.to_string()));
+                    let err_msg: String = err.to_string();
+                    if !is_addr_in_use_error_text(&err_msg) {
+                        return Err(Error::other(err_msg));
+                    }
+                    last_err = Some(Error::new(ErrorKind::AddrInUse, err_msg));
                 }
             }
         }
@@ -584,6 +607,23 @@ pub(crate) fn build_advertised_server_urls(
     (local_url, dedup)
 }
 
+/// Determines whether a server bind error message indicates TCP `AddrInUse`.
+///
+/// # Arguments
+///
+/// - `&str` - Error message returned by `Server::run`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the error represents an occupied socket address.
+#[cfg(feature = "update-server")]
+pub(crate) fn is_addr_in_use_error_text(message: &str) -> bool {
+    let lower: String = message.to_ascii_lowercase();
+    lower.contains(OTA_ERR_ADDR_IN_USE_LOWER)
+        || lower.contains(OTA_ERR_EADDRINUSE_LOWER)
+        || lower.contains(OTA_ERR_WIN_ADDR_IN_USE_LOWER)
+}
+
 /// Resolves a bindable `SocketAddr` for `(host, port)`, probing an ephemeral port when `port == 0`.
 ///
 /// # Arguments
@@ -595,14 +635,19 @@ pub(crate) fn build_advertised_server_urls(
 ///
 /// - `io::Result<SocketAddr>` - Resolved concrete socket address.
 #[cfg(feature = "update-server")]
-fn resolve_bind_addr(host: &str, port: u16) -> io::Result<SocketAddr> {
+pub(crate) fn resolve_bind_addr(host: &str, port: u16) -> io::Result<SocketAddr> {
+    let effective_host: &str = if host.eq_ignore_ascii_case(OTA_HOST_LOCALHOST_NAME) {
+        OTA_HOST_LOCALHOST
+    } else {
+        host
+    };
     if port != 0 {
-        let raw: String = format!("{host}:{port}");
+        let raw: String = format!("{effective_host}:{port}");
         return raw
             .parse::<SocketAddr>()
             .map_err(|err: AddrParseError| Error::new(ErrorKind::InvalidInput, err.to_string()));
     }
-    let probe: TcpListener = TcpListener::bind(format!("{host}:0"))?;
+    let probe: TcpListener = TcpListener::bind(format!("{effective_host}:0"))?;
     let addr: SocketAddr = probe.local_addr()?;
     drop(probe);
     Ok(addr)
@@ -662,10 +707,91 @@ pub(crate) fn resolve_server_state(stream: &Stream) -> Option<Arc<UpdateServerSt
         if let Some(found) = guard.get(&local_addr) {
             return Some(Arc::clone(found));
         }
+        if let Some((_, found)) =
+            guard
+                .iter()
+                .find(|(bound_addr, _): &(&SocketAddr, &Arc<UpdateServerState>)| {
+                    bound_addr.port() == local_addr.port()
+                        && bound_addr.ip().is_unspecified()
+                        && bound_addr.is_ipv4() == local_addr.is_ipv4()
+                })
+        {
+            return Some(Arc::clone(found));
+        }
+        if let Some((_, found)) =
+            guard
+                .iter()
+                .find(|(bound_addr, _): &(&SocketAddr, &Arc<UpdateServerState>)| {
+                    bound_addr.port() == local_addr.port() && bound_addr.ip().is_unspecified()
+                })
+        {
+            return Some(Arc::clone(found));
+        }
     }
     let lock: &RwLock<Option<Arc<UpdateServerState>>> = DEFAULT_UPDATE_SERVER_STATE.get()?;
     let guard: RwLockReadGuard<'_, Option<Arc<UpdateServerState>>> = SafeSync::rwlock_read(lock)?;
     guard.clone()
+}
+
+/// Evaluates whether an HTTP `Accept-Encoding` header allows `gzip` with non-zero quality weight.
+///
+/// # Arguments
+///
+/// - `Option<&str>` - Optional incoming `Accept-Encoding` header value.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `gzip` is explicitly accepted with positive quality factor.
+#[cfg(feature = "update-server")]
+pub(crate) fn accept_encoding_allows_gzip(header: Option<&str>) -> bool {
+    let Some(raw) = header else {
+        return false;
+    };
+    for part in raw.split(',') {
+        let encoding: &str = part.split(';').next().unwrap_or("").trim();
+        if !encoding.eq_ignore_ascii_case(UPDATE_VAL_ENCODING_GZIP) {
+            continue;
+        }
+        let mut q_val: f32 = 1.0;
+        for param in part.split(';').skip(1) {
+            let trimmed: &str = param.trim();
+            if let Some((k, v)) = trimmed.split_once('=')
+                && k.trim().eq_ignore_ascii_case("q")
+                && let Ok(parsed) = v.trim().parse::<f32>()
+            {
+                q_val = parsed;
+            }
+        }
+        if q_val > 0.0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Encodes a properly JSON-escaped error response body `{"error": "...", "detail": "..."}`.
+///
+/// # Arguments
+///
+/// - `&str` - Short machine-readable error code.
+/// - `&str` - Human-readable diagnostic detail string.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - UTF-8 JSON payload bytes.
+pub(crate) fn encode_json_error_body(error_code: &str, detail: &str) -> Vec<u8> {
+    let mut obj: Map<String, Value> = Map::new();
+    let _: Option<Value> = obj.insert(
+        OTA_JSON_ERR_KEY.to_string(),
+        Value::String(error_code.to_string()),
+    );
+    let _: Option<Value> = obj.insert(
+        OTA_JSON_DETAIL_KEY.to_string(),
+        Value::String(detail.to_string()),
+    );
+    to_string(&Value::Object(obj))
+        .map(String::into_bytes)
+        .unwrap_or_default()
 }
 
 /// Background task polling the filesystem store pointers and event log so separate CLI `publish`/`rollback` processes trigger SSE automatically.
@@ -693,9 +819,9 @@ async fn run_pointer_watcher_task(state: Arc<UpdateServerState>, poll_ms: u64) {
 /// - `&mut Stream` - Active Hyperlane client stream.
 /// - `&mut Context` - Active Hyperlane request context.
 /// - `Vec<StoredReleaseEvent>` - Persisted events strictly newer than the client's `Last-Event-ID`.
+/// - `u64` - Client's `Last-Event-ID` cursor (`0` when absent) preventing duplicate re-delivery.
 /// - `SseSubscription` - Live Hyperlane SSE subscription attached before replay read.
-/// - `&SseConfig` - Heartbeat and reconnect configuration.
-/// - `Receiver<bool>` - Shutdown watch receiver terminating the stream cleanly on server stop.
+/// - `&UpdateServerState` - Shared server state providing SSE config, identity URLs, and shutdown signal.
 ///
 /// # Returns
 ///
@@ -705,10 +831,12 @@ pub(crate) async fn serve_release_sse_stream(
     stream: &mut Stream,
     ctx: &mut Context,
     replay_events: Vec<StoredReleaseEvent>,
+    initial_last_event_id: u64,
     mut subscription: SseSubscription,
-    config: &SseConfig,
-    mut shutdown_rx: Receiver<bool>,
+    state: &UpdateServerState,
 ) -> Result<(), SseError> {
+    let config: &SseConfig = state.sse_config();
+    let mut shutdown_rx: Receiver<bool> = state.subscribe_shutdown();
     if *shutdown_rx.borrow() {
         return Ok(());
     }
@@ -729,9 +857,19 @@ pub(crate) async fn serve_release_sse_stream(
             SseEvent::comment_only(UPDATE_SSE_CONNECTED_COMMENT).with_retry(config.get_retry_ms());
         SseStream::send_event_buffered(stream, &hint, &mut scratch).await?;
     }
-    let mut last_sent_seq: u64 = 0;
+    let server_url: String = state.server_url();
+    let advertised_urls: Vec<String> = state.advertised_urls();
+    let mut last_sent_seq: u64 = initial_last_event_id;
     for rec in replay_events.into_iter() {
-        if let Ok(json) = to_string(rec.get_event()) {
+        let mut enriched: ReleaseActivatedEvent = rec.get_event().clone();
+        if enriched.get_server_url().is_empty() && !server_url.is_empty() {
+            let _: &mut ReleaseActivatedEvent = enriched.set_server_url(server_url.clone());
+        }
+        if enriched.get_advertised_urls().is_empty() && !advertised_urls.is_empty() {
+            let _: &mut ReleaseActivatedEvent =
+                enriched.set_advertised_urls(advertised_urls.clone());
+        }
+        if let Ok(json) = to_string(&enriched) {
             let ui_event: SseEvent = SseEvent::new(json)
                 .with_id(rec.get_event_id().to_string())
                 .with_event(SSE_EVENT_RELEASE_ACTIVATED);
@@ -836,6 +974,48 @@ pub(crate) async fn send_hyperlane_bytes(
         .set_body(body);
     let data: ResponseData = ctx.build_response();
     if stream.try_send(&data).await.is_err() {
+        stream.set_closed(true);
+        return Status::Reject;
+    }
+    Status::Continue
+}
+
+/// Sends a pre-compressed HTTP response body verbatim with `Content-Encoding` and exact `Content-Length` without triggering Hyperlane re-compression.
+///
+/// # Arguments
+///
+/// - `&mut Stream` - Active client stream.
+/// - `&mut Context` - Active Hyperlane context.
+/// - `usize` - HTTP status code.
+/// - `&str` - Response `Content-Type` header.
+/// - `&str` - Response `Content-Encoding` header value (e.g. `"gzip"`).
+/// - `Vec<u8>` - Already-compressed wire body bytes.
+///
+/// # Returns
+///
+/// - `Status` - `Status::Continue` or `Status::Reject` upon transport error.
+#[cfg(feature = "update-server")]
+pub(crate) async fn send_hyperlane_precompressed_bytes(
+    stream: &mut Stream,
+    ctx: &mut Context,
+    status_code: usize,
+    content_type: &str,
+    content_encoding: &str,
+    body: Vec<u8>,
+) -> Status {
+    apply_update_cors_headers(ctx);
+    let is_head: bool = ctx.get_request().get_method().is_head();
+    ctx.get_mut_response()
+        .set_status_code(status_code)
+        .set_header(CONTENT_TYPE, content_type)
+        .set_header(UPDATE_HDR_CONTENT_ENCODING, content_encoding)
+        .set_header(UPDATE_HDR_CONTENT_LENGTH, body.len().to_string());
+    let head: ResponseData = ctx.get_mut_response().build_head();
+    if stream.try_send(&head).await.is_err() {
+        stream.set_closed(true);
+        return Status::Reject;
+    }
+    if !is_head && !body.is_empty() && stream.try_send(&body).await.is_err() {
         stream.set_closed(true);
         return Status::Reject;
     }
@@ -1190,21 +1370,17 @@ pub(crate) fn infer_manifest_scope(
     {
         return UPDATE_SCOPE_APP;
     }
-    if let Some(req) = requested_scope {
-        return req.as_str();
-    }
     if let Some(route_manifest) = manifest.get_routes().values().next() {
         if route_manifest
             .get_entry_module()
             .starts_with(SLOT_CONTAINER_MODULE_ID)
+            || !route_manifest.get_slot_bindings().is_empty()
         {
             return UPDATE_SCOPE_COMPONENT;
         }
-        if route_manifest.get_slot_bindings().is_empty() {
-            return UPDATE_SCOPE_PAGE;
-        }
+        return UPDATE_SCOPE_PAGE;
     }
-    UPDATE_SCOPE_COMPONENT
+    requested_scope.map_or(UPDATE_SCOPE_COMPONENT, UpdateScopeArg::as_str)
 }
 
 /// Compiles a Rust dynamic widget crate targeting `wasm32-unknown-unknown`, validates its host ABI and sandbox constraints, writes the `.wasm` artifact, and optionally publishes it to a local `UpdateStore`.
@@ -1961,8 +2137,7 @@ pub(crate) fn handle_embedded_v1_ota_request(
                             OTA_HTTP_STATUS_CONFLICT,
                             OTA_HTTP_MIME_JSON,
                             Vec::new(),
-                            format!("{{\"error\":\"incompatible\",\"detail\":\"{reason}\"}}")
-                                .into_bytes(),
+                            encode_json_error_body(OTA_ERR_INCOMPATIBLE_CODE, &reason),
                         ));
                     }
                 };
@@ -1981,7 +2156,12 @@ pub(crate) fn handle_embedded_v1_ota_request(
             {
                 let _: &mut ClientNegotiation = neg.set_preferred_track(Some(track.clone()));
             }
-            return match store.read_compatible_manifest(project, channel, &neg) {
+            return match store.read_compatible_manifest_for_scope(
+                project,
+                channel,
+                &neg,
+                requested_scope,
+            ) {
                 Ok(Ok(manifest)) => {
                     let etag: String = manifest.manifest_sha256().unwrap_or_default();
                     let resolved_scope: &str = infer_manifest_scope(&manifest, requested_scope);
@@ -2022,7 +2202,7 @@ pub(crate) fn handle_embedded_v1_ota_request(
                     OTA_HTTP_STATUS_CONFLICT,
                     OTA_HTTP_MIME_JSON,
                     Vec::new(),
-                    format!("{{\"error\":\"incompatible\",\"detail\":\"{reason}\"}}").into_bytes(),
+                    encode_json_error_body(OTA_ERR_INCOMPATIBLE_CODE, &reason),
                 )),
                 Err(err) if err.kind() == ErrorKind::NotFound => Some(EmbeddedOtaResponse::new(
                     404,

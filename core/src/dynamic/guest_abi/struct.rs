@@ -27,6 +27,14 @@ pub struct GuestHostInit {
     #[serde(default)]
     #[get(type(copy))]
     pub(crate) host_is_simulator: bool,
+    /// Whether the host soft keyboard is currently visible during guest initialization.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) keyboard_visible: bool,
+    /// Current host soft-keyboard height in logical pixels during guest initialization.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) keyboard_height: f32,
     /// Preferred BCP-47 locale tag (e.g. `"en-US"`).
     pub(crate) locale: String,
     /// Logical guest application version string.

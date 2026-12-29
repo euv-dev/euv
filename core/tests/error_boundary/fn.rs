@@ -363,8 +363,15 @@ fn capabilities_progress_notification_and_installer_validation() {
     let _: io::Result<()> = fs::remove_file(&tmp_apk);
 }
 
+fn lock_external_http_handler() -> ExternalHttpHandlerTestGuard {
+    let guard: RwLockWriteGuard<'static, ()> = EXTERNAL_HTTP_TEST_LOCK.blocking_write();
+    ReleaseUpdateController::register_http_handler(None);
+    ExternalHttpHandlerTestGuard { _guard: guard }
+}
+
 #[test]
 fn release_updater_covers_parsing_selection_verification_lifecycle_and_local_curl() {
+    let _http_guard: ExternalHttpHandlerTestGuard = lock_external_http_handler();
     assert!(ReleaseInfo::is_newer("0.73.24", "v0.73.25"));
     assert!(!ReleaseInfo::is_newer("0.73.25", "0.73.25"));
     assert!(!ReleaseInfo::is_newer("0.73.26", "0.73.25"));
@@ -1629,11 +1636,12 @@ fn assert_updater_wasm_live_mount_persistence_and_abi_rejection() {
     let mut upgraded_ctrl: ReleaseUpdateController =
         ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.74.2".to_string());
     upgraded_ctrl.set_download_dir(stage_dir.clone());
-    let preserved_same_ver: ReleaseUpdateSnapshot = upgraded_ctrl
-        .restore_persisted_wasm(Some(&restart_mgr), RELEASE_HOT_UPDATE_SLOT)
-        .expect("pinned dynamic wasm must not auto-retire");
-    assert_eq!(preserved_same_ver.get_wasm_version(), 74_002);
-    assert!(active_wasm_manifest_path(&stage_dir).exists());
+    assert!(
+        upgraded_ctrl
+            .restore_persisted_wasm(Some(&restart_mgr), RELEASE_HOT_UPDATE_SLOT)
+            .is_none()
+    );
+    assert!(!active_wasm_manifest_path(&stage_dir).exists());
     let record: PersistedWasmRecord = PersistedWasmRecord::new(
         "0.74.2".to_string(),
         74_002,
@@ -3013,8 +3021,7 @@ fn release_updater_full_app_wasm_ready_lkg_restore_rollback_clear_and_export_par
     let staged_snap: ReleaseUpdateSnapshot = ctrl
         .poll(None, RELEASE_HOT_UPDATE_SLOT)
         .expect("poll wasm ready ok");
-    assert_eq!(staged_snap.get_phase(), ReleaseUpdatePhase::AppliedWasm);
-    assert!(staged_snap.get_full_app_wasm_active());
+    assert_eq!(staged_snap.get_phase(), ReleaseUpdatePhase::Verifying);
     assert!(wait_eb_guest_staged(&mgr_rc));
     let _: DisplayList = mgr_rc
         .borrow_mut()
@@ -3025,6 +3032,11 @@ fn release_updater_full_app_wasm_ready_lkg_restore_rollback_clear_and_export_par
             1.0,
         )
         .expect("commit v2 so lkg stack non-empty");
+    let committed_snap: ReleaseUpdateSnapshot = ctrl
+        .poll(None, RELEASE_HOT_UPDATE_SLOT)
+        .expect("poll after v2 commit");
+    assert_eq!(committed_snap.get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert!(committed_snap.get_full_app_wasm_active());
     tx.send(ReleaseUpdateEvent::WasmReady {
         version: "0.75.3".to_string(),
         asset_name: "euv-0.75.3-guest.wasm".to_string(),
@@ -4151,6 +4163,7 @@ fn app_guest_display_list_and_host_event_bridge_drives_full_reactive_app() {
 
 #[test]
 fn app_guest_host_bridge_native_text_persistent_kv_and_http_forwarding() {
+    let _http_guard: ExternalHttpHandlerTestGuard = lock_external_http_handler();
     let storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
     let seen_urls: Arc<RwLock<Vec<String>>> = Arc::new(RwLock::new(Vec::new()));
     let seen_clone: Arc<RwLock<Vec<String>>> = Arc::clone(&seen_urls);
@@ -4231,29 +4244,40 @@ fn app_guest_host_bridge_native_text_persistent_kv_and_http_forwarding() {
     assert!(json_req_id > raw_req_id);
     let bad_req_id: u64 = bridge.http_start(b"ftp://invalid.test/file");
     assert_eq!(bad_req_id, 0);
+    let mut http_events: Vec<GuestHostEvent> = Vec::new();
+    let http_deadline: Instant = Instant::now() + Duration::from_secs(3);
+    while http_events.len() < 3 && Instant::now() < http_deadline {
+        http_events.extend(bridge.drain_pending_events());
+        if http_events.len() < 3 {
+            sleep(Duration::from_millis(5));
+        }
+    }
     bridge.http_cancel(raw_req_id);
-
-    let http_events: Vec<GuestHostEvent> = bridge.drain_pending_events();
     assert_eq!(http_events.len(), 3);
-    assert!(matches!(
-        &http_events[0],
+    assert!(http_events.iter().any(|ev: &GuestHostEvent| matches!(
+        ev,
         GuestHostEvent::HttpChunk { request_id, status: 200, chunk, done: true, .. }
             if *request_id == raw_req_id && chunk.as_slice() == b"ok:https://example.test/raw"
-    ));
-    assert!(matches!(
-        &http_events[1],
+    )));
+    assert!(http_events.iter().any(|ev: &GuestHostEvent| matches!(
+        ev,
         GuestHostEvent::HttpChunk { request_id, status: 200, chunk, done: true, .. }
             if *request_id == json_req_id && chunk.as_slice() == b"ok:https://example.test/json"
-    ));
-    assert!(matches!(&http_events[2], GuestHostEvent::HttpError { .. }));
-    let recorded: Vec<String> = SafeSync::rwlock_read(&seen_urls)
+    )));
+    assert!(
+        http_events
+            .iter()
+            .any(|ev: &GuestHostEvent| matches!(ev, GuestHostEvent::HttpError { .. }))
+    );
+    let mut recorded: Vec<String> = SafeSync::rwlock_read(&seen_urls)
         .map(|g: RwLockReadGuard<'_, Vec<String>>| g.clone())
         .unwrap_or_default();
+    recorded.sort();
     assert_eq!(
         recorded,
         vec![
-            "https://example.test/raw".to_string(),
-            "https://example.test/json".to_string()
+            "https://example.test/json".to_string(),
+            "https://example.test/raw".to_string()
         ]
     );
 }
@@ -4826,19 +4850,27 @@ fn headless_e2e_device_max_refresh_pacing_and_guest_bridge_full_matrix() {
         len_prefixed.extend_from_slice(url_bytes);
         let req_id: u64 = bridge.http_start(&len_prefixed);
         assert!(req_id > 0);
-        let drained: Vec<GuestHostEvent> = bridge.drain_pending_events();
+        let mut drained: Vec<GuestHostEvent> = Vec::new();
+        let wait_dl: Instant = Instant::now() + Duration::from_secs(3);
+        while drained.len() < 2 && Instant::now() < wait_dl {
+            drained.extend(bridge.drain_pending_events());
+            if drained.len() < 2 {
+                sleep(Duration::from_millis(5));
+            }
+        }
         assert_eq!(drained.len(), 2);
-        assert!(matches!(
-            &drained[1],
+        assert!(drained.iter().any(|ev: &GuestHostEvent| matches!(
+            ev,
             GuestHostEvent::HttpChunk { request_id, status: 200, chunk, done: true, .. }
                 if *request_id == req_id && chunk.as_slice() == b"body:https://api.example.test/v1/health"
-        ));
+        )));
     }
 }
 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn app_guest_host_bridge_and_event_rebind_covers_all_variants_and_local_curl() {
+    let _http_guard: ExternalHttpHandlerTestGuard = lock_external_http_handler();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 240).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -4962,7 +4994,14 @@ fn app_guest_host_bridge_and_event_rebind_covers_all_variants_and_local_curl() {
     assert!(bridge.http_start(b"http://127.0.0.1/cancel") > 0);
     assert!(bridge.http_start(b"http://127.0.0.1/fail") > 0);
     bridge.http_cancel(999_999);
-    let custom_events: Vec<GuestHostEvent> = bridge.drain_pending_events();
+    let mut custom_events: Vec<GuestHostEvent> = Vec::new();
+    let custom_dl: Instant = Instant::now() + Duration::from_secs(3);
+    while custom_events.len() < 4 && Instant::now() < custom_dl {
+        custom_events.extend(bridge.drain_pending_events());
+        if custom_events.len() < 4 {
+            sleep(Duration::from_millis(5));
+        }
+    }
     assert!(custom_events.len() >= 4);
 
     assert_eq!(bridge.storage_op(&[]), 0);
@@ -5484,9 +5523,13 @@ fn assert_release_updater_resumes_stalled_and_failed_downloads_on_foreground_ret
     assert!(saw_part);
     assert!(ctrl.on_foreground().is_none());
     ctrl.on_background();
+    assert!(ctrl.on_foreground().is_none());
+    ctrl.on_background();
+    ctrl.last_progress_ms =
+        (context_monotonic_wall_ms() as i64) - (UPDATER_FOREGROUND_STALL_MS as i64) - 100;
     let resumed_snap: ReleaseUpdateSnapshot = ctrl
         .on_foreground()
-        .expect("foreground return must resume backgrounded active download");
+        .expect("foreground return must resume stalled backgrounded download");
     assert_eq!(resumed_snap.get_phase(), ReleaseUpdatePhase::Downloading);
     assert_eq!(resumed_snap.get_downloaded_bytes(), 256);
     assert_eq!(resumed_snap.get_detail(), UPDATER_DETAIL_RESUMING);
@@ -5914,4 +5957,774 @@ fn hot_update_url_matching_handles_loopback_ports_paths_and_events() {
         "http://127.0.0.1:8787",
         &evt
     ));
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn red_bug4_foreground_keeps_healthy_download_serializes_part_and_computes_resumed_pct() {
+    let _http_guard: ExternalHttpHandlerTestGuard = lock_external_http_handler();
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d: Duration| d.as_nanos())
+        .unwrap_or(1);
+    let tmp_dir: PathBuf = env::temp_dir().join(format!("euv-red-bug4-{stamp}"));
+    let ver_dir: PathBuf = tmp_dir.join("0.99.2");
+    let _: io::Result<()> = fs::create_dir_all(&ver_dir);
+    let part_file: PathBuf = ver_dir.join("EuvShowcase-0.99.2-macos-arm64.dmg.part");
+    fs::write(&part_file, vec![0x55u8; 512]).expect("seed half part");
+    let release_json: String = json!([{
+        "tag_name": "v0.99.2",
+        "name": "v0.99.2",
+        "body": "Bug 4 test",
+        "html_url": "https://github.com/euv-dev/euv/releases/tag/v0.99.2",
+        "published_at": "2026-12-23T00:00:00Z",
+        "draft": false,
+        "prerelease": false,
+        "assets": [{
+            "name": "EuvShowcase-0.99.2-macos-arm64.dmg",
+            "browser_download_url": "https://example.invalid/app.dmg",
+            "size": 1024,
+            "content_type": "application/octet-stream"
+        }]
+    }])
+    .to_string();
+    let in_flight_count: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let max_concurrent: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let call_idx: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let in_flight_cb: Arc<AtomicUsize> = Arc::clone(&in_flight_count);
+    let max_conc_cb: Arc<AtomicUsize> = Arc::clone(&max_concurrent);
+    let call_idx_cb: Arc<AtomicUsize> = Arc::clone(&call_idx);
+    let json_cb: String = release_json.clone();
+    ReleaseUpdateController::register_http_handler(Some(Arc::new(
+        move |_url: &str,
+              dest: Option<&Path>,
+              on_prog: &dyn Fn(u64, u64),
+              cancel: &AtomicBool|
+              -> Result<Vec<u8>, String> {
+            if dest.is_none() {
+                return Ok(json_cb.as_bytes().to_vec());
+            }
+            let active_now: usize = in_flight_cb.fetch_add(1, Ordering::SeqCst) + 1;
+            let _: usize = max_conc_cb.fetch_max(active_now, Ordering::SeqCst);
+            let idx: usize = call_idx_cb.fetch_add(1, Ordering::SeqCst);
+            let res: Result<Vec<u8>, String> = if idx == 0 {
+                on_prog(512, 1024);
+                for _ in 0..80 {
+                    if cancel.load(Ordering::Acquire) {
+                        sleep(Duration::from_millis(60));
+                        in_flight_cb.fetch_sub(1, Ordering::SeqCst);
+                        return Err(UPDATER_ERR_CANCELLED.to_string());
+                    }
+                    sleep(Duration::from_millis(10));
+                }
+                Err("timeout".to_string())
+            } else {
+                let dest_p: &Path = dest.unwrap();
+                fs::write(dest_p, vec![0xAAu8; 1024]).expect("write final");
+                on_prog(1024, 1024);
+                Ok(Vec::new())
+            };
+            in_flight_cb.fetch_sub(1, Ordering::SeqCst);
+            res
+        },
+    )));
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.76.0".to_string());
+    ctrl.set_download_dir(tmp_dir.clone());
+    ctrl.set_target(ReleaseTarget::new(
+        PlatformKind::MacOs,
+        "aarch64".to_string(),
+        false,
+    ));
+    assert!(ctrl.start_check());
+    for _ in 0..60 {
+        if let Some(snap) = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT)
+            && snap.get_phase() == ReleaseUpdatePhase::Available
+        {
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
+    let notif: ProgressNotificationRecord =
+        SystemCapabilities::last_progress_notification().expect("initial download notification");
+    assert_eq!(notif.3, Some(50));
+    for _ in 0..60 {
+        if let Some(snap) = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT)
+            && snap.get_downloaded_bytes() == 512
+        {
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    ctrl.on_background();
+    assert!(
+        ctrl.on_foreground().is_none(),
+        "on_foreground must not kill a healthy actively streaming download"
+    );
+    ctrl.on_background();
+    ctrl.last_progress_ms =
+        (context_monotonic_wall_ms() as i64) - (UPDATER_FOREGROUND_STALL_MS as i64) - 500;
+    let resumed: ReleaseUpdateSnapshot = ctrl
+        .on_foreground()
+        .expect("stalled download must resume on foreground");
+    assert_eq!(resumed.get_phase(), ReleaseUpdatePhase::Downloading);
+    for _ in 0..100 {
+        if let Some(snap) = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT)
+            && snap.get_phase() == ReleaseUpdatePhase::ReadyToInstall
+        {
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    assert_eq!(max_concurrent.load(Ordering::SeqCst), 1);
+    ReleaseUpdateController::register_http_handler(None);
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn red_bug7_guest_http_bridge_uses_external_handler_async_and_cleans_up_requests() {
+    let _http_guard: ExternalHttpHandlerTestGuard = lock_external_http_handler();
+    let entered: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let entered_cb: Arc<AtomicBool> = Arc::clone(&entered);
+    ReleaseUpdateController::register_http_handler(Some(Arc::new(
+        move |url: &str,
+              _dest: Option<&Path>,
+              _on_prog: &dyn Fn(u64, u64),
+              cancel: &AtomicBool|
+              -> Result<Vec<u8>, String> {
+            entered_cb.store(true, Ordering::Release);
+            if url.contains("slow-cancel") {
+                for _ in 0..100 {
+                    if cancel.load(Ordering::Acquire) {
+                        return Err(APP_GUEST_HTTP_ERR_CANCELLED.to_string());
+                    }
+                    sleep(Duration::from_millis(5));
+                }
+            } else {
+                sleep(Duration::from_millis(80));
+            }
+            Ok(format!("ext:{url}").into_bytes())
+        },
+    )));
+    let mut bridge: AppGuestHostBridge = AppGuestHostBridge::new();
+    let started: Instant = Instant::now();
+    let req_id: u64 = bridge.http_start(b"https://mobile.example.invalid/ping");
+    let elapsed_ms: u128 = started.elapsed().as_millis();
+    assert!(req_id > 0);
+    assert!(elapsed_ms < 50);
+    let mut got_chunk: bool = false;
+    let deadline: Instant = Instant::now() + Duration::from_secs(3);
+    while !got_chunk && Instant::now() < deadline {
+        for ev in bridge.drain_pending_events().into_iter() {
+            if matches!(
+                ev,
+                GuestHostEvent::HttpChunk { request_id, ref chunk, done: true, .. }
+                    if request_id == req_id && chunk.as_slice() == b"ext:https://mobile.example.invalid/ping"
+            ) {
+                got_chunk = true;
+            }
+        }
+        if !got_chunk {
+            sleep(Duration::from_millis(10));
+        }
+    }
+    assert!(got_chunk);
+    assert!(entered.load(Ordering::Acquire));
+    assert_eq!(
+        SafeSync::rwlock_read(&bridge.active_http_requests)
+            .map(|g: RwLockReadGuard<'_, HashMap<u64, Arc<AtomicBool>>>| g.len())
+            .unwrap_or(99),
+        0
+    );
+    let cancel_id: u64 = bridge.http_start(b"https://mobile.example.invalid/slow-cancel");
+    assert!(cancel_id > 0);
+    bridge.http_cancel(cancel_id);
+    assert_eq!(
+        SafeSync::rwlock_read(&bridge.active_http_requests)
+            .map(|g: RwLockReadGuard<'_, HashMap<u64, Arc<AtomicBool>>>| g.len())
+            .unwrap_or(99),
+        0
+    );
+    ReleaseUpdateController::register_http_handler(None);
+}
+
+#[test]
+fn core_bug8_platform_storage_guest_host_queries_and_mirrors_cache() {
+    let _: u64 = GuestSdkHost::guest_storage_clear_with("", |_: &[u8]| 0);
+    let handle_a: PlatformStorageHandle = PlatformStorageHandle::guest_host();
+    let handle_b: PlatformStorageHandle = PlatformStorageHandle::guest_host();
+    assert!(handle_a.get("prefs_theme").is_none());
+    let _: Option<String> = GuestSdkHost::guest_storage_get_with("prefs_theme", |_: &[u8]| 77);
+    GuestSdkHost::ingest_storage_result(77, true, b"dark");
+    assert_eq!(handle_a.get("prefs_theme").as_deref(), Some("dark"));
+    assert_eq!(handle_b.get("prefs_theme").as_deref(), Some("dark"));
+    assert!(handle_a.set("prefs_theme", "light").is_ok());
+    assert_eq!(handle_b.get("prefs_theme").as_deref(), Some("light"));
+    assert!(handle_b.remove("prefs_theme").is_ok());
+    assert!(handle_a.get("prefs_theme").is_none());
+    assert!(handle_a.set("k1", "v1").is_ok());
+    assert!(handle_a.clear().is_ok());
+    assert!(handle_b.get("k1").is_none());
+    let _: u64 = GuestSdkHost::guest_storage_clear_with("", |_: &[u8]| 0);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn red_bug9_and_bug11_gzip_asset_deferred_apply_effective_version_clear_and_rollback() {
+    let rel_json: String = json!({
+        "tag_name": "v0.79.0",
+        "name": "v0.79.0",
+        "body": "Gzip preferred",
+        "html_url": "https://github.com/euv-dev/euv/releases/tag/v0.79.0",
+        "published_at": "2026-12-25T00:00:00Z",
+        "prerelease": false,
+        "assets": [
+            {"name": "euv-0.79.0-guest.wasm", "browser_download_url": "https://example.invalid/g.wasm", "size": 5000, "content_type": "application/wasm"},
+            {"name": "euv-0.79.0-guest.wasm.gz", "browser_download_url": "https://example.invalid/g.wasm.gz", "size": 1500, "content_type": "application/gzip"}
+        ]
+    })
+    .to_string();
+    let rel_info: ReleaseInfo = ReleaseInfo::from_github_json(&rel_json).expect("parse rel");
+    let sel: ReleaseAssetSelection = rel_info.select_assets(&ReleaseTarget::current());
+    assert_eq!(
+        sel.wasm().map(|a: &ReleaseAsset| a.get_name().as_str()),
+        Some("euv-0.79.0-guest.wasm.gz")
+    );
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d: Duration| d.as_nanos())
+        .unwrap_or(3);
+    let tmp_dir: PathBuf = env::temp_dir().join(format!("euv-red-bug9-11-{stamp}"));
+    let _: io::Result<()> = fs::create_dir_all(&tmp_dir);
+    let wasm_v1: Vec<u8> =
+        build_eb_guest_v2_wasm("0.75.0", Color::rgba(10, 40, 80, 255), false, false);
+    let wasm_v2: Vec<u8> =
+        build_eb_guest_v2_wasm("0.75.1", Color::rgba(20, 80, 40, 255), false, false);
+    let sha_v1: String = DynamicCrypto::sha256_hex(&wasm_v1);
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(tmp_dir.clone());
+    let _: GuestPersistenceMetadata = store
+        .record_active_with_source(
+            "0.75.0",
+            &sha_v1,
+            "",
+            GUEST_SOURCE_GITHUB,
+            "euv-dev/euv",
+            &wasm_v1,
+        )
+        .expect("persist v1");
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.74.0".to_string());
+    ctrl.set_download_dir(tmp_dir.clone());
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(GuestHotSwapManager::new(
+        GuestRuntimeConfig::default(),
+    )));
+    ctrl.bind_guest_hot_swap(Rc::clone(&mgr_rc));
+    let restored: ReleaseUpdateSnapshot = ctrl
+        .restore_persisted_app_wasm()
+        .expect("restore persisted v1");
+    assert_eq!(restored.get_downloaded_bytes(), wasm_v1.len() as u64);
+    assert!(wait_eb_guest_staged(&mgr_rc));
+    let _: DisplayList = mgr_rc
+        .borrow_mut()
+        .commit_staged_swap(
+            &GuestHostInit::default(),
+            Box::new(AppGuestHostBridge::new()),
+            Size::new(240.0, 160.0),
+            1.0,
+        )
+        .expect("commit v1");
+    let _: Option<ReleaseUpdateSnapshot> = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT);
+    let (tx, rx): (
+        mpsc::Sender<ReleaseUpdateEvent>,
+        mpsc::Receiver<ReleaseUpdateEvent>,
+    ) = mpsc::channel();
+    ctrl.rx = Some(rx);
+    tx.send(ReleaseUpdateEvent::Checked(Box::new(rel_info)))
+        .expect("send checked v0.79.0");
+    let after_check: ReleaseUpdateSnapshot = ctrl
+        .poll(None, RELEASE_HOT_UPDATE_SLOT)
+        .expect("poll checked");
+    assert_eq!(after_check.get_latest_version(), "0.79.0");
+    assert_eq!(after_check.effective_version(), "0.75.0");
+    tx.send(ReleaseUpdateEvent::WasmReady {
+        version: "0.75.1".to_string(),
+        asset_name: "euv-0.75.1-guest.wasm".to_string(),
+        local_path: tmp_dir.join("v2.wasm").to_string_lossy().into_owned(),
+        wasm_bytes: wasm_v2.clone(),
+        sha256_verified: true,
+    })
+    .expect("send wasm ready v2");
+    let staging_snap: ReleaseUpdateSnapshot = ctrl
+        .poll(None, RELEASE_HOT_UPDATE_SLOT)
+        .expect("poll staging v2");
+    assert_ne!(staging_snap.get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert_eq!(staging_snap.effective_version(), "0.75.0");
+    assert!(wait_eb_guest_staged(&mgr_rc));
+    let _: DisplayList = mgr_rc
+        .borrow_mut()
+        .commit_staged_swap(
+            &GuestHostInit::default(),
+            Box::new(AppGuestHostBridge::new()),
+            Size::new(240.0, 160.0),
+            1.0,
+        )
+        .expect("commit v2");
+    let applied_v2: ReleaseUpdateSnapshot = ctrl
+        .poll(None, RELEASE_HOT_UPDATE_SLOT)
+        .expect("poll after commit v2");
+    assert_eq!(applied_v2.get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert_eq!(applied_v2.effective_version(), "0.75.1");
+    let sha_v2: String = DynamicCrypto::sha256_hex(&wasm_v2);
+    let rolled: ReleaseUpdateSnapshot = ctrl.rollback_app_wasm().expect("user rollback to v1");
+    assert_eq!(rolled.effective_version(), "0.75.0");
+    assert_eq!(rolled.get_active_sha256(), &sha_v1);
+    assert!(rolled.get_error().is_empty());
+    assert!(!mgr_rc.borrow().is_quarantined(&sha_v2));
+    assert!(ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT).is_none());
+    assert!(ctrl.snapshot().get_error().is_empty());
+    let (_keep_tx, keep_rx): GuestStagingChannel = mpsc::channel();
+    mgr_rc.borrow_mut().staging_rx = Some(keep_rx);
+    ctrl.clear_app_wasm();
+    assert!(!mgr_rc.borrow().is_staging());
+    assert!(ctrl.snapshot().get_active_sha256().is_empty());
+    assert!(ctrl.snapshot().get_active_source().is_empty());
+    assert!(
+        ctrl.snapshot()
+            .get_version_history()
+            .iter()
+            .all(|e: &GuestVersionHistoryEntry| !e.get_active())
+    );
+    let cold_dir: PathBuf = tmp_dir.join("cold-rb");
+    let _: io::Result<()> = fs::create_dir_all(&cold_dir);
+    let cold_store: GuestPersistenceStore = GuestPersistenceStore::new(cold_dir.clone());
+    let _: GuestPersistenceMetadata = cold_store
+        .record_active_with_source(
+            "0.75.0",
+            &sha_v1,
+            "",
+            GUEST_SOURCE_GITHUB,
+            "euv-dev/euv",
+            &wasm_v1,
+        )
+        .expect("persist cold v1");
+    let _: GuestPersistenceMetadata = cold_store
+        .record_active_with_source(
+            "0.75.1",
+            &sha_v2,
+            "",
+            GUEST_SOURCE_GITHUB,
+            "euv-dev/euv",
+            &wasm_v2,
+        )
+        .expect("persist cold v2");
+    let restored_native_flag: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let restored_native_cb: Rc<Cell<bool>> = Rc::clone(&restored_native_flag);
+    let cold_mgr: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+        GuestHotSwapManager::new(GuestRuntimeConfig::default()).with_persistence(cold_store),
+    ));
+    cold_mgr.borrow_mut().set_native_state_restore(Some(Rc::new(
+        move |_env: GuestSwapEnvelope| {
+            restored_native_cb.set(true);
+            Ok(())
+        },
+    )));
+    cold_mgr
+        .borrow_mut()
+        .load_initial(
+            wasm_v2.clone(),
+            "0.75.1".to_string(),
+            Some(&sha_v2),
+            None,
+            &GuestHostInit::default(),
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("cold boot v2 with empty lkg_stack");
+    assert_eq!(cold_mgr.borrow().lkg_depth(), 0);
+    let mut cold_ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.74.0".to_string());
+    cold_ctrl.set_download_dir(cold_dir.clone());
+    cold_ctrl.bind_guest_hot_swap(Rc::clone(&cold_mgr));
+    let cold_rb: ReleaseUpdateSnapshot = cold_ctrl
+        .rollback_app_wasm()
+        .expect("cold rollback falls back to disk versions/");
+    assert_eq!(cold_rb.effective_version(), "0.75.0");
+    assert!(cold_rb.get_error().is_empty());
+    assert!(wait_eb_guest_staged(&cold_mgr));
+    let _: DisplayList = cold_mgr
+        .borrow_mut()
+        .commit_staged_swap(
+            &GuestHostInit::default(),
+            Box::new(AppGuestHostBridge::new()),
+            Size::new(240.0, 160.0),
+            1.0,
+        )
+        .expect("commit disk-fallback v1");
+    cold_ctrl.clear_app_wasm();
+    assert!(restored_native_flag.get());
+    let keyed_mgr: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+        GuestHotSwapManager::new(GuestRuntimeConfig::default())
+            .with_signature_key(b"github-key-test".to_vec()),
+    ));
+    let mut keyed_ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.74.0".to_string());
+    keyed_ctrl.set_download_dir(tmp_dir.join("keyed-gh"));
+    keyed_ctrl.bind_guest_hot_swap(Rc::clone(&keyed_mgr));
+    let (ktx, krx): (
+        mpsc::Sender<ReleaseUpdateEvent>,
+        mpsc::Receiver<ReleaseUpdateEvent>,
+    ) = mpsc::channel();
+    keyed_ctrl.rx = Some(krx);
+    ktx.send(ReleaseUpdateEvent::WasmReady {
+        version: "0.75.1".to_string(),
+        asset_name: "euv-0.75.1-guest.wasm".to_string(),
+        local_path: tmp_dir
+            .join("gh-verified.wasm")
+            .to_string_lossy()
+            .into_owned(),
+        wasm_bytes: wasm_v2.clone(),
+        sha256_verified: true,
+    })
+    .expect("send verified gh wasm");
+    let _: Option<ReleaseUpdateSnapshot> = keyed_ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT);
+    assert!(wait_eb_guest_staged(&keyed_mgr));
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn guest_bridge_async_http_start_cancel_and_updater_sync_state_branches() {
+    let _http_guard: ExternalHttpHandlerTestGuard = lock_external_http_handler();
+    let mut bridge: AppGuestHostBridge = AppGuestHostBridge::new();
+    assert!(!bridge.has_pending_host_events());
+    let invalid_id: u64 = bridge.http_start(b"ftp://unsupported.invalid/resource");
+    assert_eq!(invalid_id, 0);
+    assert!(bridge.has_pending_host_events());
+    let invalid_events: Vec<GuestHostEvent> = bridge.drain_pending_host_events();
+    assert!(matches!(
+        invalid_events.first(),
+        Some(GuestHostEvent::HttpError { .. })
+    ));
+    assert!(!bridge.has_pending_host_events());
+
+    let cancel_seen: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let cancel_seen_cb: Arc<AtomicBool> = Arc::clone(&cancel_seen);
+    ReleaseUpdateController::register_http_handler(Some(Arc::new(
+        move |url: &str,
+              _dest: Option<&Path>,
+              _progress: &dyn Fn(u64, u64),
+              cancel: &AtomicBool|
+              -> Result<Vec<u8>, String> {
+            if url.contains("slow-cancel") {
+                for _ in 0..80 {
+                    if cancel.load(Ordering::Acquire) {
+                        cancel_seen_cb.store(true, Ordering::Release);
+                        return Ok(b"cancelled-late".to_vec());
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                return Ok(b"slow-done".to_vec());
+            }
+            if url.contains("fail-err") {
+                return Err("synthetic-upstream-502".to_string());
+            }
+            Ok(b"ok-payload".to_vec())
+        },
+    )));
+
+    let ok_req: u64 = bridge.http_start(b"https://example.test/ok");
+    assert_ne!(ok_req, 0);
+    let mut ok_events: Vec<GuestHostEvent> = Vec::new();
+    for _ in 0..200 {
+        ok_events.extend(bridge.drain_pending_host_events());
+        if !ok_events.is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(matches!(
+        ok_events.first(),
+        Some(GuestHostEvent::HttpChunk {
+            request_id,
+            status: 200,
+            done: true,
+            chunk,
+            ..
+        }) if *request_id == ok_req && chunk == b"ok-payload"
+    ));
+
+    let err_req: u64 = bridge.http_start(b"https://example.test/fail-err");
+    assert_ne!(err_req, 0);
+    let mut err_events: Vec<GuestHostEvent> = Vec::new();
+    for _ in 0..200 {
+        err_events.extend(bridge.drain_pending_host_events());
+        if !err_events.is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(matches!(
+        err_events.first(),
+        Some(GuestHostEvent::HttpError { request_id, message })
+            if *request_id == err_req && message.contains("synthetic-upstream-502")
+    ));
+
+    let cancel_req: u64 = bridge.http_start(b"https://example.test/slow-cancel");
+    assert_ne!(cancel_req, 0);
+    bridge.http_cancel(cancel_req);
+    let mut cancel_events: Vec<GuestHostEvent> = Vec::new();
+    for _ in 0..200 {
+        cancel_events.extend(bridge.drain_pending_host_events());
+        if !cancel_events.is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(matches!(
+        cancel_events.first(),
+        Some(GuestHostEvent::HttpError { request_id, .. }) if *request_id == cancel_req
+    ));
+    let _: bool = cancel_seen.load(Ordering::Acquire);
+    ReleaseUpdateController::register_http_handler(None);
+
+    let ok_listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind ok http");
+    let ok_port: u16 = ok_listener.local_addr().unwrap().port();
+    let ok_srv: JoinHandle<()> = spawn(move || {
+        if let Ok((mut s, _)) = ok_listener.accept() {
+            let mut buf: [u8; 512] = [0u8; 512];
+            let _: io::Result<usize> = s.read(&mut buf);
+            let _: io::Result<()> = s.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong",
+            );
+        }
+    });
+    let curl_ok_req: u64 = bridge.http_start(format!("http://127.0.0.1:{ok_port}/ping").as_bytes());
+    assert_ne!(curl_ok_req, 0);
+    let mut curl_ok_events: Vec<GuestHostEvent> = Vec::new();
+    for _ in 0..400 {
+        curl_ok_events.extend(bridge.drain_pending_host_events());
+        if !curl_ok_events.is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let _: Result<(), Box<dyn Any + Send>> = ok_srv.join();
+    assert!(matches!(
+        curl_ok_events.first(),
+        Some(GuestHostEvent::HttpChunk { request_id, chunk, .. })
+            if *request_id == curl_ok_req && chunk == b"pong"
+    ));
+
+    let err_listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind err http");
+    let err_port: u16 = err_listener.local_addr().unwrap().port();
+    let err_srv: JoinHandle<()> = spawn(move || {
+        if let Ok((mut s, _)) = err_listener.accept() {
+            let mut buf: [u8; 512] = [0u8; 512];
+            let _: io::Result<usize> = s.read(&mut buf);
+            let _: io::Result<()> = s.write_all(
+                b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 3\r\nConnection: close\r\n\r\nerr",
+            );
+        }
+    });
+    let curl_err_req: u64 =
+        bridge.http_start(format!("http://127.0.0.1:{err_port}/fail").as_bytes());
+    assert_ne!(curl_err_req, 0);
+    let mut curl_err_events: Vec<GuestHostEvent> = Vec::new();
+    for _ in 0..400 {
+        curl_err_events.extend(bridge.drain_pending_host_events());
+        if !curl_err_events.is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let _: Result<(), Box<dyn Any + Send>> = err_srv.join();
+    assert!(matches!(
+        curl_err_events.first(),
+        Some(GuestHostEvent::HttpError { request_id, .. }) if *request_id == curl_err_req
+    ));
+
+    let slow_listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind slow http");
+    let slow_port: u16 = slow_listener.local_addr().unwrap().port();
+    let slow_stop: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let slow_stop_srv: Arc<AtomicBool> = Arc::clone(&slow_stop);
+    let slow_srv: JoinHandle<()> = spawn(move || {
+        if let Ok((mut s, _)) = slow_listener.accept() {
+            let mut buf: [u8; 512] = [0u8; 512];
+            let _: io::Result<usize> = s.read(&mut buf);
+            for _ in 0..200 {
+                if slow_stop_srv.load(Ordering::Acquire) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    });
+    let curl_cancel_req: u64 =
+        bridge.http_start(format!("http://127.0.0.1:{slow_port}/hang").as_bytes());
+    assert_ne!(curl_cancel_req, 0);
+    thread::sleep(Duration::from_millis(30));
+    bridge.http_cancel(curl_cancel_req);
+    let mut curl_cancel_events: Vec<GuestHostEvent> = Vec::new();
+    for _ in 0..400 {
+        curl_cancel_events.extend(bridge.drain_pending_host_events());
+        if !curl_cancel_events.is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    slow_stop.store(true, Ordering::Release);
+    let _: Result<(), Box<dyn Any + Send>> = slow_srv.join();
+    assert!(matches!(
+        curl_cancel_events.first(),
+        Some(GuestHostEvent::HttpError { request_id, .. }) if *request_id == curl_cancel_req
+    ));
+
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d: Duration| d.as_nanos())
+        .unwrap_or(19);
+    let tmp_dir: PathBuf = env::temp_dir().join(format!("euv-guest-sync-cov-{stamp}"));
+    let _: io::Result<()> = fs::create_dir_all(&tmp_dir);
+    let wasm_v1: Vec<u8> =
+        build_eb_guest_v2_wasm("0.76.0", Color::rgba(16, 24, 32, 255), false, false);
+    let wasm_v2: Vec<u8> =
+        build_eb_guest_v2_wasm("0.76.1", Color::rgba(32, 48, 64, 255), false, false);
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(GuestHotSwapManager::new(
+        GuestRuntimeConfig::default(),
+    )));
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.75.0".to_string());
+    ctrl.set_download_dir(tmp_dir.clone());
+    ctrl.bind_guest_hot_swap(Rc::clone(&mgr_rc));
+    mgr_rc
+        .borrow_mut()
+        .load_initial(
+            wasm_v1,
+            "0.76.0".to_string(),
+            None,
+            None,
+            &GuestHostInit::default(),
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("load v1");
+    let _: Option<ReleaseUpdateSnapshot> = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT);
+    assert_eq!(ctrl.snapshot().get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert_eq!(ctrl.snapshot().get_active_wasm_version(), "0.76.0");
+
+    mgr_rc
+        .borrow_mut()
+        .stage_wasm_bytes_async(wasm_v2, "0.76.1".to_string(), None, None)
+        .expect("stage v2");
+    assert!(wait_eb_guest_staged(&mgr_rc));
+    let _: DisplayList = mgr_rc
+        .borrow_mut()
+        .commit_staged_swap(
+            &GuestHostInit::default(),
+            Box::new(AppGuestHostBridge::new()),
+            Size::new(320.0, 240.0),
+            1.0,
+        )
+        .expect("commit v2");
+    let _: Option<ReleaseUpdateSnapshot> = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT);
+    assert_eq!(ctrl.snapshot().get_active_wasm_version(), "0.76.1");
+
+    mgr_rc
+        .borrow_mut()
+        .rollback_to_lkg("fault-trap-rollback")
+        .expect("fault rollback to v1");
+    let _: Option<ReleaseUpdateSnapshot> = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT);
+    assert_eq!(ctrl.snapshot().get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert_eq!(ctrl.snapshot().get_error(), "fault-trap-rollback");
+
+    {
+        let mut mgr_guard: RefMut<'_, GuestHotSwapManager> = mgr_rc.borrow_mut();
+        let _: Option<GuestAppRuntime> = mgr_guard.active.take();
+        mgr_guard.state = GuestHotSwapState::RolledBack {
+            version: String::new(),
+            sha256: String::new(),
+            reason: UPDATER_ROLLBACK_REASON_USER.to_string(),
+        };
+    }
+    let _: Option<ReleaseUpdateSnapshot> = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT);
+    assert_eq!(ctrl.snapshot().get_phase(), ReleaseUpdatePhase::Idle);
+    assert!(ctrl.snapshot().get_error().is_empty());
+
+    {
+        let mut mgr_guard: RefMut<'_, GuestHotSwapManager> = mgr_rc.borrow_mut();
+        mgr_guard.state = GuestHotSwapState::RolledBack {
+            version: String::new(),
+            sha256: String::new(),
+            reason: "unrecoverable-trap".to_string(),
+        };
+    }
+    let _: Option<ReleaseUpdateSnapshot> = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT);
+    assert_eq!(ctrl.snapshot().get_phase(), ReleaseUpdatePhase::Failed);
+    assert_eq!(ctrl.snapshot().get_error(), "unrecoverable-trap");
+
+    {
+        let mut mgr_guard: RefMut<'_, GuestHotSwapManager> = mgr_rc.borrow_mut();
+        mgr_guard.last_error = Some("pending-commit-failed".to_string());
+    }
+    ctrl.pending_guest_ready_notify = Some("ready-pending".to_string());
+    let _: Option<ReleaseUpdateSnapshot> = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT);
+    assert_eq!(ctrl.snapshot().get_phase(), ReleaseUpdatePhase::Failed);
+    assert_eq!(ctrl.snapshot().get_error(), "pending-commit-failed");
+
+    {
+        let mut mgr_guard: RefMut<'_, GuestHotSwapManager> = mgr_rc.borrow_mut();
+        mgr_guard.last_error = None;
+        mgr_guard.state = GuestHotSwapState::Active {
+            version: "0.76.0".to_string(),
+            sha256: "abc".to_string(),
+            healthy_frames: 3,
+        };
+    }
+    let _: Option<ReleaseUpdateSnapshot> = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT);
+    {
+        let mut mgr_guard: RefMut<'_, GuestHotSwapManager> = mgr_rc.borrow_mut();
+        let _: Option<GuestAppRuntime> = mgr_guard.active.take();
+        mgr_guard.state = GuestHotSwapState::Idle;
+    }
+    let _: Option<ReleaseUpdateSnapshot> = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT);
+    assert!(!ctrl.snapshot().get_full_app_wasm_active());
+
+    let mut host_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = host_cfg.set_mode(AppMode::Headless);
+    let mut host_app: App = App::new(host_cfg).expect("create host app");
+    let app_mgr: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+        GuestHotSwapManager::new(GuestRuntimeConfig::default()),
+    ));
+    host_app.enable_guest_hot_swap(Rc::clone(&app_mgr));
+    let wasm_app: Vec<u8> =
+        build_eb_guest_v2_wasm("0.76.2", Color::rgba(20, 30, 40, 255), false, false);
+    app_mgr
+        .borrow_mut()
+        .load_initial(
+            wasm_app,
+            "0.76.2".to_string(),
+            None,
+            None,
+            &host_app.build_guest_host_init("0.76.2"),
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("load host app guest");
+    let _: FrameStats = host_app.step_frame().expect("active guest frame");
+    {
+        let mut guard: RefMut<'_, GuestHotSwapManager> = app_mgr.borrow_mut();
+        let rt: &mut GuestAppRuntime = guard.active_runtime_mut().expect("active rt");
+        let _: Option<()> = rt.with_bridge_mut(|b: &mut dyn GuestHostBridge| {
+            let _: u64 = b.http_start(b"invalid-url-scheme");
+        });
+        assert!(guard.has_pending_bridge_host_events());
+    }
+    let _: FrameStats = host_app.step_frame().expect("drain async host event frame");
+    {
+        let mut guard: RefMut<'_, GuestHotSwapManager> = app_mgr.borrow_mut();
+        let _: Option<GuestAppRuntime> = guard.active.take();
+    }
+    let _: FrameStats = host_app
+        .step_frame()
+        .expect("transition active guest -> native clears ime");
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
 }

@@ -231,9 +231,46 @@ pub(crate) const OTA_CURL_FLAG_PROXY: &str = "--proxy";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const OTA_CURL_FLAG_PROXY_HEADER: &str = "--proxy-header";
 
-/// `curl` flag failing immediately on HTTP status codes `>= 400` for SSE streams.
+/// `curl` flag prepending HTTP response status line and headers to stdout so SSE streams verify HTTP 200 before going live.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const OTA_CURL_FLAG_FAIL: &str = "-f";
+pub(crate) const OTA_CURL_FLAG_INCLUDE: &str = "-i";
+
+/// Gzip binary header magic bytes (`1F 8B`) triggering transparent decompression for `.wasm.gz` OTA artifacts.
+pub(crate) const OTA_GZIP_MAGIC: &[u8; 2] = &[0x1f, 0x8b];
+
+/// Error diagnostic when inflating a gzip-compressed OTA WebAssembly artifact fails.
+pub(crate) const ERR_GZIP_INFLATE: &str = "failed to inflate gzip-compressed OTA wasm artifact";
+
+/// Error diagnostic when the bound `GuestHotSwapManager` is mutably borrowed during release application.
+pub(crate) const ERR_GUEST_MGR_BUSY: &str = "guest hot-swap manager busy";
+
+/// LF-only HTTP header terminator accepted alongside `HTTP_HEADER_END_MARKER` when parsing `curl -i` output.
+#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const OTA_HEADER_END_LF: &[u8; 2] = b"\n\n";
+
+/// Lowercase proxy tunnel status phrase skipped when `curl -i` tunnels HTTPS SSE through an HTTP forward proxy.
+#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const OTA_PROXY_ESTABLISHED_LOWER: &str = "connection established";
+
+/// Maximum milliseconds `UpdateWorkerHandle::stop` waits for the background worker thread to join before returning cleanly.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_STOP_JOIN_MAX_MS: u64 = 500;
+
+/// Incremental sleep slice in milliseconds during SSE reconnect backoff so worker stop signals take effect immediately.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_BACKOFF_SLICE_MS: u64 = 50;
+
+/// Prefix matched when extracting HTTP status codes from mobile native HTTP bridge error diagnostics.
+#[cfg(any(
+    test,
+    not(any(
+        target_arch = "wasm32",
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows"
+    ))
+))]
+pub(crate) const OTA_HTTP_ERR_PREFIX: &str = "HTTP ";
 
 /// `curl` short unbuffered streaming flag for HTTPS SSE sessions.
 #[cfg(not(target_arch = "wasm32"))]

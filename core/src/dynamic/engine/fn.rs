@@ -225,6 +225,8 @@ pub(crate) fn start_updates_with_attention(
         sse_connect_count: AtomicU64::new(0),
         sse_live: AtomicBool::new(false),
         ui_attention_flag,
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        active_sse_child: Mutex::new(None),
     });
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -549,12 +551,22 @@ fn persist_verified_blob(cache_dir: &Path, sha256: &str, bytes: &[u8]) {
     let target: PathBuf = cache_blob_path(cache_dir, sha256);
     if let Ok(meta) = fs::metadata(&target)
         && meta.len() == bytes.len() as u64
+        && let Ok(existing) = fs::read(&target)
+        && constant_time_eq(sha256_hex(&existing).as_bytes(), sha256.as_bytes())
     {
         return;
     }
     let tmp: PathBuf = blobs_dir.join(format!("{sha256}{HOT_UPDATE_CACHE_TMP_SUFFIX}"));
-    if fs::write(&tmp, bytes).is_ok() {
-        let _: io::Result<()> = fs::rename(&tmp, &target);
+    let wrote_synced: bool = match File::create(&tmp) {
+        Ok(mut file) => file.write_all(bytes).is_ok() && file.sync_all().is_ok(),
+        Err(_) => false,
+    };
+    if wrote_synced {
+        if fs::rename(&tmp, &target).is_err() {
+            let _: io::Result<()> = fs::remove_file(&tmp);
+        }
+    } else {
+        let _: io::Result<()> = fs::remove_file(&tmp);
     }
 }
 
@@ -942,14 +954,54 @@ pub(crate) fn https_get_once_with_proxy(
                 .and_then(|guard: RwLockReadGuard<'_, Option<ReleaseHttpHandler>>| guard.clone());
         if let Some(handler) = custom_opt {
             let cancel: AtomicBool = AtomicBool::new(false);
-            let body: Vec<u8> = handler(&url, None, &|_: u64, _: u64| {}, &cancel)
-                .map_err(DynamicReleaseError::NetworkError)?;
-            return Ok((200, body));
+            return match handler(&url, None, &|_: u64, _: u64| {}, &cancel) {
+                Ok(body) => Ok((200, body)),
+                Err(err_msg) => {
+                    if let Some(status_code) = parse_mobile_handler_http_status(&err_msg) {
+                        Ok((status_code, err_msg.into_bytes()))
+                    } else {
+                        Err(DynamicReleaseError::NetworkError(err_msg))
+                    }
+                }
+            };
         }
         Err(DynamicReleaseError::NetworkError(
             ERR_HTTPS_TRANSPORT_UNAVAILABLE.to_string(),
         ))
     }
+}
+
+/// Extracts an HTTP status code (such as `304`, `404`, `409`, or `416`) from a mobile native HTTP handler error string.
+///
+/// # Arguments
+///
+/// - `&str` - Error diagnostic string returned by a mobile `ReleaseHttpHandler`.
+///
+/// # Returns
+///
+/// - `Option<u16>` - Parsed 3-digit HTTP status code in `100..=599`, or `None` when absent.
+#[cfg(any(
+    test,
+    not(any(
+        target_arch = "wasm32",
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows"
+    ))
+))]
+#[must_use]
+pub(crate) fn parse_mobile_handler_http_status(err_msg: &str) -> Option<u16> {
+    let pos: usize = err_msg.find(OTA_HTTP_ERR_PREFIX)?;
+    let rest: &str = err_msg[pos + OTA_HTTP_ERR_PREFIX.len()..].trim_start();
+    let digits: &str = rest
+        .split(|ch: char| !ch.is_ascii_digit())
+        .next()
+        .unwrap_or("");
+    if digits.len() != 3 {
+        return None;
+    }
+    let code: u16 = digits.parse::<u16>().ok()?;
+    (100..=599).contains(&code).then_some(code)
 }
 
 /// Executes a single synchronous HTTP/1.1 or HTTPS GET request against `authority` (directly or via proxy) and returns `(status_code, body)`.
@@ -1190,15 +1242,28 @@ pub(crate) fn warm_verified_artifact(
     }
     match artifact.get_kind() {
         ArtifactKind::WasmComponent => {
-            if wasm_exports_symbol(bytes, GUEST_EXPORT_ABI_VERSION) {
-                return Ok(WarmedArtifact::GuestApp(Arc::new(bytes.to_vec())));
+            let inflated_opt: Option<Vec<u8>> = if bytes.starts_with(OTA_GZIP_MAGIC) {
+                let raw: Vec<u8> = inflate_gzip(bytes).map_err(|err: String| {
+                    DynamicReleaseError::BrokenDependencyClosure(format!(
+                        "{ERR_GZIP_INFLATE}: {err}"
+                    ))
+                })?;
+                Some(raw)
+            } else {
+                None
+            };
+            let wasm_slice: &[u8] = inflated_opt.as_deref().unwrap_or(bytes);
+            if wasm_exports_symbol(wasm_slice, GUEST_EXPORT_ABI_VERSION) {
+                let owned: Vec<u8> = inflated_opt.unwrap_or_else(|| bytes.to_vec());
+                return Ok(WarmedArtifact::GuestApp(Arc::new(owned)));
             }
-            let parsed: WasmParsedModule =
-                parse_wasm_binary(bytes, sandbox_config).map_err(|err: WasmDynamicError| {
+            let parsed: WasmParsedModule = parse_wasm_binary(wasm_slice, sandbox_config).map_err(
+                |err: WasmDynamicError| {
                     DynamicReleaseError::BrokenDependencyClosure(format!(
                         "{ERR_WASM_ARTIFACT_ABI}: {err}"
                     ))
-                })?;
+                },
+            )?;
             let abi_out: WasmExecutionOutput =
                 execute_wasm_export(&parsed, WASM_EXPORT_ABI, &[], sandbox_config).map_err(
                     |err: WasmDynamicError| {
@@ -1469,18 +1534,27 @@ fn run_update_worker_loop(shared: Arc<UpdateWorkerShared>) {
     if let Some(auth) = shared.config.proxy_auth_str() {
         let _: &mut HttpReleaseTransport = transport.set_proxy_auth(Some(auth.to_string()));
     }
-    let backoff: Duration = Duration::from_millis(shared.config.get_reconnect_backoff_ms().max(25));
+    let backoff_ms: u64 = shared.config.get_reconnect_backoff_ms().max(25);
     while shared.running.load(Ordering::Acquire) {
         if shared.reconcile_requested.swap(false, Ordering::AcqRel) {
             reconcile_manifest_once(&shared, &transport);
         }
-        let _: Result<(), DynamicReleaseError> = stream_sse_session(&shared, &transport);
+        if let Err(err) = stream_sse_session(&shared, &transport)
+            && shared.running.load(Ordering::Acquire)
+        {
+            record_worker_error(&shared, Some(err));
+        }
         set_worker_sse_live(&shared, false);
         if !shared.running.load(Ordering::Acquire) {
             break;
         }
         shared.reconcile_requested.store(true, Ordering::Release);
-        sleep(backoff);
+        let mut remaining_ms: u64 = backoff_ms;
+        while remaining_ms > 0 && shared.running.load(Ordering::Acquire) {
+            let slice_ms: u64 = remaining_ms.min(OTA_BACKOFF_SLICE_MS);
+            sleep(Duration::from_millis(slice_ms));
+            remaining_ms = remaining_ms.saturating_sub(slice_ms);
+        }
     }
 }
 
@@ -1657,7 +1731,7 @@ pub(crate) fn build_ota_curl_sse_args(
     let connect_secs: String = connect_timeout_ms.max(1_000).div_ceil(1_000).to_string();
     let mut args: Vec<String> = vec![
         OTA_CURL_FLAG_SILENT_SHOW_ERR.to_string(),
-        OTA_CURL_FLAG_FAIL.to_string(),
+        OTA_CURL_FLAG_INCLUDE.to_string(),
         OTA_CURL_FLAG_NO_BUFFER_SHORT.to_string(),
         OTA_CURL_FLAG_NO_BUFFER_LONG.to_string(),
         OTA_CURL_FLAG_LOCATION.to_string(),
@@ -1740,7 +1814,57 @@ fn handle_sse_wire_line(
     }
 }
 
-/// Opens a persistent HTTPS SSE stream via unbuffered `curl -sS -N --no-buffer` with prompt Unix fd polling and child cleanup.
+/// Parses one leading HTTP response header block emitted by `curl -i` into `(consumed_bytes, status_code, is_intermediate_hop)`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Accumulated leading bytes from `curl -i` stdout.
+///
+/// # Returns
+///
+/// - `Result<Option<(usize, u16, bool)>, DynamicReleaseError>` - `Ok(None)` when header terminator has not arrived yet, `Ok(Some((end_offset, status, intermediate)))` once parsed, or `Err` on malformed HTTP status line.
+#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) fn parse_sse_http_header_block(
+    buf: &[u8],
+) -> Result<Option<(usize, u16, bool)>, DynamicReleaseError> {
+    let sep_pos: Option<(usize, usize)> = buf
+        .windows(HTTP_HEADER_END_MARKER.len())
+        .position(|w: &[u8]| w == HTTP_HEADER_END_MARKER)
+        .map(|p: usize| (p, HTTP_HEADER_END_MARKER.len()))
+        .or_else(|| {
+            buf.windows(OTA_HEADER_END_LF.len())
+                .position(|w: &[u8]| w == OTA_HEADER_END_LF)
+                .map(|p: usize| (p, OTA_HEADER_END_LF.len()))
+        });
+    let Some((header_end, sep_len)) = sep_pos else {
+        return Ok(None);
+    };
+    let head_str: &str = from_utf8(&buf[..header_end])
+        .map_err(|_| DynamicReleaseError::NetworkError(ERR_MALFORMED_HTTP_RESP.to_string()))?;
+    let status_line: &str = head_str
+        .lines()
+        .find(|line: &&str| !line.trim().is_empty())
+        .ok_or_else(|| DynamicReleaseError::NetworkError(ERR_MALFORMED_HTTP_RESP.to_string()))?;
+    let status_code: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|tok: &str| tok.parse::<u16>().ok())
+        .ok_or_else(|| DynamicReleaseError::NetworkError(ERR_MALFORMED_HTTP_RESP.to_string()))?;
+    let is_proxy_connect: bool = status_code == 200
+        && status_line
+            .to_ascii_lowercase()
+            .contains(OTA_PROXY_ESTABLISHED_LOWER);
+    let is_redirect: bool = [301_u16, 302, 303, 307, 308].contains(&status_code);
+    let is_informational: bool = (100..200).contains(&status_code);
+    let is_intermediate: bool = if is_proxy_connect {
+        true
+    } else {
+        is_redirect || is_informational
+    };
+    Ok(Some((header_end + sep_len, status_code, is_intermediate)))
+}
+
+/// Opens a persistent HTTPS SSE stream via unbuffered `curl -sS -i -N --no-buffer` verifying HTTP 200 before going live.
 ///
 /// # Arguments
 ///
@@ -1775,7 +1899,7 @@ fn stream_https_sse_session(
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|err: io::Error| {
                 if err.kind() == ErrorKind::NotFound {
@@ -1793,17 +1917,19 @@ fn stream_https_sse_session(
                 ERR_MALFORMED_HTTP_RESP.to_string(),
             ));
         };
-        let _: u64 = shared.sse_connect_count.fetch_add(1, Ordering::AcqRel);
-        set_worker_sse_live(shared, true);
-        reconcile_manifest_once(shared, transport);
+        {
+            let mut slot: MutexGuard<'_, Option<Child>> = shared.active_sse_child.blocking_lock();
+            *slot = Some(child);
+        }
         let mut cur_id: Option<String> = None;
         let mut cur_event: Option<String> = None;
         let mut cur_data: String = String::new();
-        let mut pending_bytes: Vec<u8> = Vec::with_capacity(256);
+        let mut pending_bytes: Vec<u8> = Vec::with_capacity(512);
         let mut scratch: [u8; 2048] = [0u8; 2048];
+        let mut headers_verified: bool = false;
         let mut session_res: Result<(), DynamicReleaseError> = Ok(());
         while shared.running.load(Ordering::Acquire) {
-            if shared.reconcile_requested.swap(false, Ordering::AcqRel) {
+            if headers_verified && shared.reconcile_requested.swap(false, Ordering::AcqRel) {
                 reconcile_manifest_once(shared, transport);
             }
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -1835,7 +1961,7 @@ fn stream_https_sse_session(
             }
             match stdout_pipe.read(&mut scratch) {
                 Ok(0) => {
-                    if !pending_bytes.is_empty() {
+                    if headers_verified && !pending_bytes.is_empty() {
                         let tail: Vec<u8> = take(&mut pending_bytes);
                         let line: String = String::from_utf8_lossy(&tail).into_owned();
                         handle_sse_wire_line(
@@ -1851,6 +1977,41 @@ fn stream_https_sse_session(
                 }
                 Ok(n) => {
                     pending_bytes.extend_from_slice(&scratch[..n]);
+                    if !headers_verified {
+                        loop {
+                            match parse_sse_http_header_block(&pending_bytes) {
+                                Ok(None) => break,
+                                Ok(Some((consumed, status_code, is_intermediate))) => {
+                                    let _: Vec<u8> = pending_bytes.drain(..consumed).collect();
+                                    if is_intermediate {
+                                        continue;
+                                    }
+                                    if status_code != 200 {
+                                        session_res = Err(DynamicReleaseError::NetworkError(
+                                            format!("{ERR_HTTP_NON_OK}: HTTP {status_code}"),
+                                        ));
+                                        break;
+                                    }
+                                    headers_verified = true;
+                                    let _: u64 =
+                                        shared.sse_connect_count.fetch_add(1, Ordering::AcqRel);
+                                    set_worker_sse_live(shared, true);
+                                    reconcile_manifest_once(shared, transport);
+                                    break;
+                                }
+                                Err(err) => {
+                                    session_res = Err(err);
+                                    break;
+                                }
+                            }
+                        }
+                        if session_res.is_err() {
+                            break;
+                        }
+                        if !headers_verified {
+                            continue;
+                        }
+                    }
                     while let Some(nl_pos) = pending_bytes.iter().position(|b: &u8| *b == b'\n') {
                         let line_bytes: Vec<u8> = pending_bytes.drain(..=nl_pos).collect();
                         let line: String = String::from_utf8_lossy(&line_bytes).into_owned();
@@ -1872,8 +2033,34 @@ fn stream_https_sse_session(
             }
         }
         drop(stdout_pipe);
-        let _: io::Result<()> = child.kill();
-        let _: io::Result<ExitStatus> = child.wait();
+        let child_opt: Option<Child> = {
+            let mut slot: MutexGuard<'_, Option<Child>> = shared.active_sse_child.blocking_lock();
+            slot.take()
+        };
+        let mut stderr_text: String = String::new();
+        let exit_status: Option<ExitStatus> = if let Some(mut active_child) = child_opt {
+            if !shared.running.load(Ordering::Acquire) || session_res.is_err() || headers_verified {
+                let _: io::Result<()> = active_child.kill();
+            }
+            let wait_res: Option<ExitStatus> = active_child.wait().ok();
+            if let Some(mut err_pipe) = active_child.stderr.take() {
+                let _: io::Result<usize> = err_pipe.read_to_string(&mut stderr_text);
+            }
+            wait_res
+        } else {
+            None
+        };
+        if session_res.is_ok() && !headers_verified && shared.running.load(Ordering::Acquire) {
+            let detail: String = stderr_text.trim().to_string();
+            let err_msg: String = if !detail.is_empty() {
+                detail
+            } else if let Some(status) = exit_status {
+                format!("{ERR_HTTP_NON_OK}: curl exited {:?}", status.code())
+            } else {
+                ERR_MALFORMED_HTTP_RESP.to_string()
+            };
+            session_res = Err(DynamicReleaseError::NetworkError(err_msg));
+        }
         session_res
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
