@@ -205,3 +205,72 @@ fn engine3d_flat_45k_tri_world_avoids_unused_smooth_reservation() {
         "45k-tri flat world scratch exceeded 20 MiB: {total_bytes} B"
     );
 }
+
+#[test]
+fn cinematic_open_world_city_keeps_chunk_smooth_capacity_stable_zero_alloc() {
+    let mut world: World3D = World3D::create_open_world_city();
+    world.ensure_bvh();
+    let mut quality: RenderQualityConfig =
+        RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    let _: &mut RenderQualityConfig = quality
+        .set_ray_tracing(RayTracingMode::FullPathTracedGi)
+        .set_resolution_scale(1.25);
+    let pool: RenderBufferPool = RenderBufferPool::with_capacity(3);
+    pool.preallocate(600, 300);
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let mut fence_id: u64 = 0;
+    for warm_step in 0..4usize {
+        fence_id += 1;
+        let mut camera: Camera3D = world.get_camera();
+        camera.set_yaw(camera.get_yaw() + (warm_step as f32) * 0.08);
+        world.set_camera(camera);
+        if let Some(lease) =
+            renderer.render_world_into_pool(&mut world, 480, 240, &quality, &pool, fence_id)
+        {
+            lease.submit_in_flight();
+            let _: usize = pool.retire_fence(fence_id);
+        }
+    }
+    let initial_chunk_caps: Vec<usize> = renderer
+        .geom_chunks_scratch
+        .iter()
+        .map(|chunk: &GeomChunkScratch| chunk.smooth_tris.capacity())
+        .collect();
+    let max_initial_cap: usize = initial_chunk_caps.iter().copied().max().unwrap_or(0);
+    assert!(
+        max_initial_cap > 3_072,
+        "open-world city per-chunk smooth reservation must exceed 3072 (got {max_initial_cap})"
+    );
+    allocation_probe::r#fn::begin_allocations();
+    for step in 0..12usize {
+        fence_id += 1;
+        let mut camera: Camera3D = world.get_camera();
+        camera.set_yaw(camera.get_yaw() + ((step as f32) + 1.0) * 0.14);
+        world.set_camera(camera);
+        if let Some(lease) =
+            renderer.render_world_into_pool(&mut world, 480, 240, &quality, &pool, fence_id)
+        {
+            lease.submit_in_flight();
+            let _: usize = pool.retire_fence(fence_id);
+        }
+    }
+    let (allocation_count, allocation_bytes): (u64, u64) =
+        allocation_probe::r#fn::end_allocations();
+    let final_chunk_caps: Vec<usize> = renderer
+        .geom_chunks_scratch
+        .iter()
+        .map(|chunk: &GeomChunkScratch| chunk.smooth_tris.capacity())
+        .collect();
+    assert_eq!(
+        final_chunk_caps, initial_chunk_caps,
+        "chunk smooth_tris capacities grew during cinematic camera sweep"
+    );
+    assert_eq!(
+        allocation_count, 0,
+        "cinematic city sweep allocations={allocation_count}"
+    );
+    assert_eq!(
+        allocation_bytes, 0,
+        "cinematic city sweep bytes={allocation_bytes}"
+    );
+}

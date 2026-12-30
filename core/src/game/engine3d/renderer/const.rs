@@ -212,7 +212,7 @@ pub(crate) const ENGINE3D_CHUNK_SMOOTH_MAX_CAP: usize = 4_096;
 
 /// Maximum per-chunk smooth triangle scratch reservation on native builds.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ENGINE3D_NATIVE_CHUNK_SMOOTH_MAX_CAP: usize = 3_072;
+pub(crate) const ENGINE3D_NATIVE_CHUNK_SMOOTH_MAX_CAP: usize = 8_192;
 
 /// Maximum per-chunk projected vertex scratch reservation on WebAssembly builds.
 #[cfg(target_arch = "wasm32")]
