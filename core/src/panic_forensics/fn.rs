@@ -438,6 +438,15 @@ fn store_and_emit_panic_record(record: PanicForensicsRecord) {
         if let Some(json_line) = serialized_line.as_deref() {
             let line_msg: String = format!("{PANIC_FORENSICS_STDERR_PREFIX} {json_line}");
             GuestSdkHost::host_log(PANIC_GUEST_LOG_LEVEL_ERROR, &line_msg);
+        } else {
+            let fallback_msg: String = format!(
+                "{PANIC_FORENSICS_STDERR_PREFIX} panic at {}:{}:{}: {}",
+                record.get_location_file(),
+                record.get_location_line(),
+                record.get_location_col(),
+                record.get_message(),
+            );
+            GuestSdkHost::host_log(PANIC_GUEST_LOG_LEVEL_ERROR, &fallback_msg);
         }
     }
     #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]

@@ -36,39 +36,24 @@ pub(crate) fn lookup_theme_color(colors: &Map<String, Value>, key: &str) -> Opti
         .and_then(parse_vscode_hex_color)
 }
 
-/// Reads an optional string property from a JSON object map.
+/// Lowercases all keys in a string map while preserving associated icon definition IDs.
 ///
 /// # Arguments
 ///
-/// - `&Map<String, Value>` - Source JSON object.
-/// - `&str` - Property key.
+/// - `HashMap<String, String>` - Source map deserialized from a VS Code icon manifest.
 ///
 /// # Returns
 ///
-/// - `Option<String>` - Owned string value when present.
-pub(crate) fn read_json_string(obj: &Map<String, Value>, key: &str) -> Option<String> {
-    obj.get(key).and_then(Value::as_str).map(str::to_string)
-}
-
-/// Reads an object property mapping string keys (lowercased) to icon definition IDs.
-///
-/// # Arguments
-///
-/// - `&Map<String, Value>` - Source JSON object.
-/// - `&str` - Nested map key (such as `"fileNames"` or `"folderNames"`).
-///
-/// # Returns
-///
-/// - `HashMap<String, String>` - Lowercased lookup map from name/extension to icon definition ID.
-pub(crate) fn read_json_string_map(obj: &Map<String, Value>, key: &str) -> HashMap<String, String> {
-    let mut out: HashMap<String, String> = HashMap::new();
-    let Some(map): Option<&Map<String, Value>> = obj.get(key).and_then(Value::as_object) else {
-        return out;
-    };
-    for (entry_key, entry_val) in map {
-        if let Some(icon_id) = entry_val.as_str() {
-            let _: Option<String> = out.insert(entry_key.to_ascii_lowercase(), icon_id.to_string());
-        }
+/// - `HashMap<String, String>` - Lookup map keyed by ASCII-lowercased names or extensions.
+pub(crate) fn lowercase_string_map(src: HashMap<String, String>) -> HashMap<String, String> {
+    let mut out: HashMap<String, String> = HashMap::with_capacity(src.len());
+    for (entry_key, icon_id) in src.into_iter() {
+        let lower_key: String = if entry_key.bytes().all(|byte: u8| !byte.is_ascii_uppercase()) {
+            entry_key
+        } else {
+            entry_key.to_ascii_lowercase()
+        };
+        let _: Option<String> = out.insert(lower_key, icon_id);
     }
     out
 }
@@ -532,7 +517,7 @@ pub(crate) fn decode_vscode_icons_bundle_bytes_into(
     }
     let compressed: &[u8] = bundle_bytes.get(VSCODE_ICONS_BUNDLE_HEADER_LEN..)?;
     let mut decoder: ZlibDecoder<&[u8]> = ZlibDecoder::new(compressed);
-    let mut raw: Vec<u8> = Vec::new();
+    let mut raw: Vec<u8> = Vec::with_capacity(compressed.len().saturating_mul(4));
     let _: usize = decoder.read_to_end(&mut raw).ok()?;
     let mut cursor: usize = 0;
     let manifest_len: usize = read_bundle_u32_le(&raw, &mut cursor)? as usize;
@@ -542,14 +527,16 @@ pub(crate) fn decode_vscode_icons_bundle_bytes_into(
     let languages_slice: &[u8] = read_bundle_slice(&raw, &mut cursor, languages_len)?;
     let languages_json: String = String::from_utf8(languages_slice.to_vec()).ok()?;
     let svg_count: usize = read_bundle_u32_le(&raw, &mut cursor)? as usize;
-    let mut svg_by_name: HashMap<String, Vec<u8>> = HashMap::with_capacity(svg_count);
+    let mut svg_by_name: HashMap<String, (usize, usize)> = HashMap::with_capacity(svg_count);
     for _ in 0..svg_count {
         let name_len: usize = usize::from(read_bundle_u16_le(&raw, &mut cursor)?);
         let name_slice: &[u8] = read_bundle_slice(&raw, &mut cursor, name_len)?;
         let name: String = String::from_utf8(name_slice.to_vec()).ok()?;
         let svg_len: usize = read_bundle_u32_le(&raw, &mut cursor)? as usize;
-        let svg_slice: &[u8] = read_bundle_slice(&raw, &mut cursor, svg_len)?;
-        let _: Option<Vec<u8>> = svg_by_name.insert(name, svg_slice.to_vec());
+        let svg_start: usize = cursor;
+        let _: &[u8] = read_bundle_slice(&raw, &mut cursor, svg_len)?;
+        let svg_end: usize = cursor;
+        let _: Option<(usize, usize)> = svg_by_name.insert(name, (svg_start, svg_end));
     }
     let manifest_dir: PathBuf = root
         .join(VSCODE_ICONS_MANIFEST_DIST_DIR)
@@ -563,6 +550,7 @@ pub(crate) fn decode_vscode_icons_bundle_bytes_into(
     Some(EmbeddedVscodeIconsBundle {
         theme: Arc::new(theme),
         manifest_json,
+        raw_payload: Arc::new(raw),
         svg_by_name,
         icons_dir: root.join(VSCODE_ICONS_SUBDIR_NAME),
     })
@@ -599,6 +587,7 @@ pub(crate) fn embedded_vscode_icons_bundle() -> &'static EmbeddedVscodeIconsBund
                     VSCODE_DEFAULT_ICON_THEME_ID,
                 )),
                 manifest_json: String::new(),
+                raw_payload: Arc::new(Vec::new()),
                 svg_by_name: HashMap::new(),
                 icons_dir: virtual_root.join(VSCODE_ICONS_SUBDIR_NAME),
             }
@@ -611,6 +600,7 @@ pub(crate) fn embedded_vscode_icons_bundle() -> &'static EmbeddedVscodeIconsBund
 /// # Returns
 ///
 /// - `Arc<VscodeIconTheme>` - Parsed `vscode-icons` theme with full folder, file, extension, light override, and language mappings.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn embedded_vscode_icon_theme() -> Arc<VscodeIconTheme> {
     Arc::clone(embedded_vscode_icons_bundle().get_theme())
@@ -630,10 +620,18 @@ pub(crate) fn embedded_vscode_icon_theme() -> Arc<VscodeIconTheme> {
 pub(crate) fn resolve_vscode_icon_raster_px(logical_size: f32, scale_factor: f32) -> u32 {
     let clamped_scale: f32 = scale_factor.clamp(1.0, 4.0);
     let base_side: f32 = logical_size.max(VSCODE_EXPLORER_ICON_SIZE);
-    ((base_side * clamped_scale).round() as u32).clamp(
+    let raw_px: u32 = ((base_side * clamped_scale).round() as u32).clamp(
         VSCODE_EXPLORER_ICON_MIN_RASTER_PX,
         VSCODE_EXPLORER_ICON_MAX_RASTER_PX,
-    )
+    );
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        raw_px.min(VSCODE_EXPLORER_ICON_GUEST_MAX_RASTER_PX)
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    {
+        raw_px
+    }
 }
 
 /// Converts a single normalized sRGB channel value in `[0.0, 1.0]` into linear light for gamma-correct 2x2 SSAA icon downsampling.
@@ -699,7 +697,9 @@ pub(crate) fn rasterize_vscode_svg_bytes(
     let tree: Tree = Tree::from_data(svg_bytes, &options, &resolvers).ok()?;
     let src_w: f32 = tree.size().width().max(1.0);
     let src_h: f32 = tree.size().height().max(1.0);
-    let ss_scale: u32 = if size_px.saturating_mul(2) <= VSCODE_EXPLORER_ICON_SSAA_MAX_PX {
+    let ss_scale: u32 = if cfg!(all(target_arch = "wasm32", feature = "guest-wasm")) {
+        1
+    } else if size_px.saturating_mul(2) <= VSCODE_EXPLORER_ICON_SSAA_MAX_PX {
         2
     } else {
         1
@@ -957,7 +957,7 @@ pub(crate) fn rasterize_svg_path_uncached(
     }
     let bundle_name: &str = file_name?;
     let bundle: &EmbeddedVscodeIconsBundle = embedded_vscode_icons_bundle();
-    let embedded_bytes: &Vec<u8> = bundle.get_svg_by_name().get(bundle_name)?;
+    let embedded_bytes: &[u8] = bundle.svg_bytes(bundle_name)?;
     rasterize_vscode_svg_bytes_adapted(embedded_bytes, size_px, dimmed, needs_light_default_adapt)
 }
 
@@ -1104,9 +1104,28 @@ pub(crate) fn vscode_user_extension_dirs() -> Vec<PathBuf> {
 /// - `Arc<VscodeIconTheme>` - Cached icon theme complete with `iconDefinitions`, `light` overrides, and `languageIds`.
 #[must_use]
 pub(crate) fn active_vscode_icon_theme() -> Arc<VscodeIconTheme> {
-    VSCODE_ACTIVE_ICON_THEME
-        .get_or_init(|| Arc::new(discover_active_vscode_icon_theme()))
-        .clone()
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        VSCODE_ACTIVE_ICON_THEME
+            .get_or_init(|| Arc::new(discover_active_vscode_icon_theme()))
+            .clone()
+    }
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+    {
+        VSCODE_ACTIVE_ICON_THEME
+            .get_or_init(embedded_vscode_icon_theme)
+            .clone()
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        VSCODE_ACTIVE_ICON_THEME
+            .get_or_init(|| {
+                Arc::new(VscodeIconTheme::with_builtin_languages(
+                    VSCODE_DEFAULT_ICON_THEME_ID,
+                ))
+            })
+            .clone()
+    }
 }
 
 /// Performs one-time filesystem discovery of the active VS Code icon theme and language ID tables.
@@ -1178,14 +1197,40 @@ pub(crate) fn discover_active_vscode_icon_theme() -> VscodeIconTheme {
     theme
 }
 
-/// WebAssembly icon theme provider returning the complete compiled-in 1,664-icon `vscode-icons` bundle.
+/// Resolves a crisp semantic RGB color for a directory or file entry when rendering lightweight vector explorer icons.
+///
+/// # Arguments
+///
+/// - `&str` - File or folder display basename.
+/// - `bool` - `true` when the entry represents a directory.
+/// - `Color` - Fallback tint when no semantic folder or extension match applies.
 ///
 /// # Returns
 ///
-/// - `VscodeIconTheme` - Decoded embedded `vscode-icons` theme with full icon and language mappings.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn discover_active_vscode_icon_theme() -> VscodeIconTheme {
-    (*embedded_vscode_icon_theme()).clone()
+/// - `Color` - Semantic icon tint preserving crisp visual differentiation across languages and folder roles.
+#[must_use]
+pub(crate) fn vscode_semantic_fallback_color(
+    display_name: &str,
+    is_dir: bool,
+    fallback: Color,
+) -> Color {
+    let lower: String = display_name.to_ascii_lowercase();
+    if is_dir {
+        for &(dir_key, rgb) in VSCODE_SEMANTIC_DIR_COLORS.iter() {
+            if lower == dir_key {
+                return vscode_rgb_alpha(rgb, 255);
+            }
+        }
+        return vscode_rgb_alpha(VSCODE_SEMANTIC_DEFAULT_DIR_RGB, 255);
+    }
+    if let Some((_, ext)) = lower.rsplit_once('.') {
+        for &(ext_key, rgb) in VSCODE_SEMANTIC_EXT_COLORS.iter() {
+            if ext == ext_key {
+                return vscode_rgb_alpha(rgb, 255);
+            }
+        }
+    }
+    fallback
 }
 
 /// Returns the cached VS Code Explorer color palette for `mode`, dynamically reading the user's active
@@ -1511,7 +1556,7 @@ where
         let fallback_icon_fg: Color = if dimmed_icon {
             palette.get_git_ignored()
         } else {
-            palette.get_chevron_fg()
+            vscode_semantic_fallback_color(&display_name, is_dir, palette.get_chevron_fg())
         };
         let paint_icon = move |bounds: Rect, dl: &mut DisplayList| {
             let target_px: u32 = resolve_vscode_icon_raster_px(

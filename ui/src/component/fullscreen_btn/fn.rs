@@ -215,6 +215,36 @@ pub(crate) fn draw_fullscreen_collapse_icon(
     );
 }
 
+/// Renders a crisp, optically centered vector close (`✕`) icon inside `bounds` for prominent fullscreen exit pill buttons.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical canvas bounding box.
+/// - `&mut DisplayList` - Destination draw command list.
+/// - `Color` - Foreground stroke color.
+pub(crate) fn draw_fullscreen_close_icon(
+    bounds: Rect,
+    display_list: &mut DisplayList,
+    color: Color,
+) {
+    let (ox, oy, tex_u, base_stroke, _): (f32, f32, f32, f32, f32) = resolve_fs_icon_frame(bounds);
+    let stroke_width: f32 = (base_stroke * 1.15).clamp(1.6, 2.4);
+    fs_icon_line(
+        display_list,
+        fs_icon_pt(ox, oy, tex_u, 6.0, 6.0),
+        fs_icon_pt(ox, oy, tex_u, 18.0, 18.0),
+        color,
+        stroke_width,
+    );
+    fs_icon_line(
+        display_list,
+        fs_icon_pt(ox, oy, tex_u, 18.0, 6.0),
+        fs_icon_pt(ox, oy, tex_u, 6.0, 18.0),
+        color,
+        stroke_width,
+    );
+}
+
 /// Renders either the expand or collapse fullscreen vector icon selected by `mode`.
 ///
 /// # Arguments
@@ -254,12 +284,25 @@ pub(crate) fn resolve_fullscreen_button_surface(
     hovered: bool,
     pressed: bool,
 ) -> SurfaceColors {
-    let role: InteractionRole = match mode {
-        EuvFullscreenButtonMode::Enter | EuvFullscreenButtonMode::Exit => {
-            InteractionRole::OutlineSurface
+    match mode {
+        EuvFullscreenButtonMode::Enter => {
+            palette.interaction_colors(InteractionRole::OutlineSurface, false, hovered, pressed)
         }
-    };
-    palette.interaction_colors(role, false, hovered, pressed)
+        EuvFullscreenButtonMode::Exit => {
+            let base: SurfaceColors = palette.interaction_colors(
+                InteractionRole::SecondarySurface,
+                false,
+                hovered,
+                pressed,
+            );
+            let strong_border: Color = blend_over(
+                base.get_fg()
+                    .with_alpha(FULLSCREEN_EXIT_BORDER_CONTRAST_ALPHA),
+                base.get_border(),
+            );
+            SurfaceColors::new(base.get_bg(), base.get_fg(), strong_border)
+        }
+    }
 }
 
 /// Resolves the default accessible label for `mode`.
@@ -279,7 +322,7 @@ pub(crate) const fn fullscreen_button_default_label(mode: EuvFullscreenButtonMod
     }
 }
 
-/// Builds the canonical square icon-only `Style` shared by every fullscreen enter and exit button.
+/// Builds the canonical `Style` for fullscreen enter (compact square toolbar icon) and exit (generous `>= 36px` high-contrast `"✕ Exit"` pill) buttons.
 ///
 /// # Arguments
 ///
@@ -290,7 +333,7 @@ pub(crate) const fn fullscreen_button_default_label(mode: EuvFullscreenButtonMod
 ///
 /// # Returns
 ///
-/// - `Style` - Canonical `EuvEChart`-aligned square button style.
+/// - `Style` - Canonical fullscreen enter or exit button style with keyboard focus ring.
 #[must_use]
 pub(crate) fn fullscreen_button_base_style(
     tokens: ThemeTokens,
@@ -300,22 +343,59 @@ pub(crate) fn fullscreen_button_base_style(
 ) -> Style {
     let palette: ThemePalette = tokens.get_palette();
     let geometry: ThemeGeometry = tokens.get_geometry();
-    let btn_sz: f32 = geometry.get_control_sm();
     let surface: SurfaceColors = resolve_fullscreen_button_surface(palette, mode, hovered, pressed);
-    style! {
-        Flex::Direction(FlexDirection::Row)
-        Width::Size(Length::Number(btn_sz))
-        Height::Size(Length::Number(btn_sz))
-        Flex::Shrink(FlexFactor::None)
-        Flex::JustifyContent(JustifyContent::Center)
-        Flex::AlignItems(AlignItems::Center)
-        Paint::Radius(Length::Number(geometry.get_radius_sm()))
-        Paint::Background(surface.get_bg())
-        Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
-        Layout::Overflow(Overflow::Hidden)
-        Interact::Cursor(CursorIcon::Pointer)
-        Interact::PointerEvents(PointerEvents::Auto)
-        Interact::StopEvent(Toggle::On)
+    let focus_ring: Border = Border::new(
+        geometry
+            .get_ring_width()
+            .max(FULLSCREEN_FOCUS_RING_MIN_WIDTH),
+        palette.get_ring(),
+    );
+    match mode {
+        EuvFullscreenButtonMode::Enter => {
+            let btn_sz: f32 = geometry.get_control_sm();
+            style! {
+                Flex::Direction(FlexDirection::Row)
+                Width::Size(Length::Number(btn_sz))
+                Height::Size(Length::Number(btn_sz))
+                Flex::Shrink(FlexFactor::None)
+                Flex::JustifyContent(JustifyContent::Center)
+                Flex::AlignItems(AlignItems::Center)
+                Paint::Radius(Length::Number(geometry.get_radius_sm()))
+                Paint::Background(surface.get_bg())
+                Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
+                Paint::FocusRing(focus_ring)
+                Layout::Overflow(Overflow::Hidden)
+                Interact::Cursor(CursorIcon::Pointer)
+                Interact::PointerEvents(PointerEvents::Auto)
+                Interact::StopEvent(Toggle::On)
+            }
+        }
+        EuvFullscreenButtonMode::Exit => {
+            let exit_h: f32 = geometry
+                .get_control_md()
+                .max(FULLSCREEN_EXIT_BTN_MIN_HEIGHT);
+            let border_w: f32 = geometry
+                .get_border_width()
+                .max(FULLSCREEN_EXIT_BORDER_MIN_WIDTH);
+            style! {
+                Flex::Direction(FlexDirection::Row)
+                Width::Min(Length::Number(FULLSCREEN_EXIT_BTN_MIN_WIDTH))
+                Height::Size(Length::Number(exit_h))
+                Flex::Shrink(FlexFactor::None)
+                Space::Padding(Edges::symmetric(0.0, SPACE_MD))
+                Space::Gap(Length::Number(FULLSCREEN_EXIT_ICON_TEXT_GAP))
+                Flex::JustifyContent(JustifyContent::Center)
+                Flex::AlignItems(AlignItems::Center)
+                Paint::Radius(Length::Number(RADIUS_PILL))
+                Paint::Background(surface.get_bg())
+                Paint::Border(Border::new(border_w, surface.get_border()))
+                Paint::FocusRing(focus_ring)
+                Layout::Overflow(Overflow::Hidden)
+                Interact::Cursor(CursorIcon::Pointer)
+                Interact::PointerEvents(PointerEvents::Auto)
+                Interact::StopEvent(Toggle::On)
+            }
+        }
     }
 }
 
@@ -819,7 +899,7 @@ pub(crate) fn sync_toolbar_header_theme(
     }
 }
 
-/// Starts the unified smooth monotonic enter transition (`opacity 0 -> 1`, `scale 0.96 -> 1.0`, `MOTION_EASE_ENTER`) on a fullscreen portal without disturbing descendant transitions.
+/// Prepares a fullscreen portal for immediate Frame 0 opaque occlusion culling (`opacity: 1.0`, `scale: 1.0`) while optionally running a lightweight inner-content fade when reduced motion is off.
 ///
 /// # Arguments
 ///
@@ -861,132 +941,69 @@ pub(crate) fn animate_fullscreen_portal_enter(tree: &mut SceneTree, portal: Node
         }
         tree.mark_dirty(stale_portal, DIRTY_LAYOUT | DIRTY_PAINT);
     }
-    let dur: f32 = motion_duration(FULLSCREEN_PORTAL_TRANSITION_SECS);
     tree.cancel_node_transitions(portal);
-    if dur <= 0.001 {
-        if let Some(node) = tree.get_node_mut(portal) {
-            let _: &mut PaintStyle = node
-                .get_mut_style()
-                .get_mut_paint()
-                .set_opacity(1.0)
-                .set_transform(Transform2D::default());
-        }
-        return;
-    }
-    let enter_start_opacity: f32 = 0.02;
     if let Some(node) = tree.get_node_mut(portal) {
         let _: &mut PaintStyle = node
             .get_mut_style()
             .get_mut_paint()
-            .set_opacity(enter_start_opacity)
-            .set_transform(Transform2D::new(
-                0.0,
-                0.0,
-                FULLSCREEN_PORTAL_ENTER_SCALE,
-                FULLSCREEN_PORTAL_ENTER_SCALE,
-                0.0,
-            ));
+            .set_opacity(1.0)
+            .set_transform(Transform2D::default());
     }
-    let mut enter_tr: NodeTransition = NodeTransition::for_node(portal)
-        .with_duration(dur)
-        .with_opacity(enter_start_opacity, 1.0)
-        .with_scale(FULLSCREEN_PORTAL_ENTER_SCALE, 1.0);
-    let _: &mut NodeTransition = enter_tr.set_easing(MOTION_EASE_ENTER);
-    tree.start_transition(enter_tr);
+    let dur: f32 = motion_duration(FULLSCREEN_PORTAL_TRANSITION_SECS);
+    if dur > 0.001
+        && let Some(content_node) = tree.first_child(portal)
+    {
+        tree.cancel_node_transitions(content_node);
+        if let Some(child_mut) = tree.get_node_mut(content_node) {
+            let _: &mut PaintStyle = child_mut
+                .get_mut_style()
+                .get_mut_paint()
+                .set_opacity(FULLSCREEN_PORTAL_CONTENT_ENTER_OPACITY);
+        }
+        let mut content_tr: NodeTransition = NodeTransition::for_node(content_node)
+            .with_duration(dur)
+            .with_opacity(FULLSCREEN_PORTAL_CONTENT_ENTER_OPACITY, 1.0);
+        let _: &mut NodeTransition = content_tr.set_easing(MOTION_EASE_ENTER);
+        tree.start_transition(content_tr);
+    }
 }
 
-/// Starts the unified smooth monotonic exit transition (`opacity cur -> 0`, `scale cur -> 0.96`, `MOTION_EASE_EXIT`, `hide_on_complete = true`) on a fullscreen portal and releases pointer hit-testing immediately.
+/// Immediately dismisses a fullscreen portal (`Display::None`, `PointerEvents::None`, identity scale) without triggering translucent full-viewport double-render storms.
 ///
 /// # Arguments
 ///
-/// - `&Context` - Active framework context used for deferred post-exit child cleanup.
+/// - `&Context` - Active framework context used for portal child cleanup.
 /// - `NodeId` - Fullscreen portal node handle.
-/// - `bool` - When `true`, clears portal children after the exit transition finishes if the portal remains hidden.
+/// - `bool` - When `true`, clears portal children immediately on dismissal.
 pub(crate) fn animate_fullscreen_portal_exit(
     ctx: &Context,
     portal: NodeId,
     clear_children_on_complete: bool,
 ) {
-    let dur: f32 = motion_duration(FULLSCREEN_PORTAL_TRANSITION_SECS);
     let scene: SceneHandle = ctx.get_scene().clone();
-    if dur <= 0.001 {
-        if clear_children_on_complete {
-            scene.dismiss_portal_immediate(portal);
-        } else {
-            scene.with_write(
-                |tree: &mut SceneTree| {
-                    tree.cancel_node_transitions(portal);
-                    tree.clear_subtree_hover(portal);
-                    if let Some(node) = tree.get_node_mut(portal) {
-                        let portal_style: &mut Style = node.get_mut_style();
-                        let _: &mut LayoutStyle =
-                            portal_style.get_mut_layout().set_display(Display::None);
-                        let _: &mut PaintStyle = portal_style
-                            .get_mut_paint()
-                            .set_pointer_events(PointerEvents::None)
-                            .set_opacity(0.0)
-                            .set_transform(Transform2D::default());
-                    }
-                    let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                    tree.mark_dirty(portal, dirty_layout | DIRTY_PAINT);
-                },
-                (),
-            );
-            Context::notify_frame_needed();
-        }
-        return;
-    }
-    let started: bool = scene.with_write(
-        |tree: &mut SceneTree| {
-            let Some(node_ref) = tree.get_node(portal) else {
-                return false;
-            };
-            if node_ref.style_ref().get_layout().get_display() == Display::None {
-                return false;
-            }
-            let cur_paint: PaintStyle = node_ref.style_ref().get_paint();
-            let cur_op: f32 = cur_paint.get_opacity().clamp(0.0, 1.0);
-            let cur_sc: f32 = cur_paint.get_transform().get_scale_x().clamp(0.85, 1.15);
-            tree.cancel_node_transitions(portal);
-            tree.clear_subtree_hover(portal);
-            if let Some(node_mut) = tree.get_node_mut(portal) {
-                let _: &mut PaintStyle = node_mut
-                    .get_mut_style()
-                    .get_mut_paint()
-                    .set_pointer_events(PointerEvents::None);
-            }
-            let mut exit_tr: NodeTransition = NodeTransition::for_node(portal)
-                .with_duration(dur)
-                .with_opacity(cur_op, 0.0)
-                .with_scale(cur_sc, FULLSCREEN_PORTAL_EXIT_SCALE);
-            let _: &mut NodeTransition = exit_tr
-                .set_easing(MOTION_EASE_EXIT)
-                .set_hide_on_complete(true);
-            tree.start_transition(exit_tr);
-            tree.mark_dirty(portal, DIRTY_COMPOSITE | DIRTY_PAINT);
-            true
-        },
-        false,
-    );
-    if started {
-        Context::notify_frame_needed();
-        if clear_children_on_complete {
-            let cleanup_delay_ms: u64 = ((dur * 1000.0).ceil() as u64).saturating_add(32);
-            let cleanup_scene: SceneHandle = scene;
-            let _: u64 = ctx.schedule_timeout(cleanup_delay_ms, move || {
-                let is_still_hidden: bool = cleanup_scene.with_read(
-                    |tree: &SceneTree| {
-                        tree.get_node(portal).is_some_and(|node_ref: &SceneNode| {
-                            node_ref.style_ref().get_layout().get_display() == Display::None
-                        })
-                    },
-                    false,
-                );
-                if is_still_hidden {
-                    cleanup_scene.replace_children_safe(portal, Vec::new());
+    if clear_children_on_complete {
+        scene.dismiss_portal_immediate(portal);
+    } else {
+        scene.with_write(
+            |tree: &mut SceneTree| {
+                tree.cancel_subtree_transitions(portal);
+                tree.clear_subtree_hover(portal);
+                if let Some(node) = tree.get_node_mut(portal) {
+                    let portal_style: &mut Style = node.get_mut_style();
+                    let _: &mut LayoutStyle =
+                        portal_style.get_mut_layout().set_display(Display::None);
+                    let _: &mut PaintStyle = portal_style
+                        .get_mut_paint()
+                        .set_pointer_events(PointerEvents::None)
+                        .set_opacity(0.0)
+                        .set_transform(Transform2D::default());
                 }
-            });
-        }
+                let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                tree.mark_dirty(portal, dirty_layout | DIRTY_PAINT);
+            },
+            (),
+        );
+        Context::notify_frame_needed();
     }
 }
 

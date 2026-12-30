@@ -327,8 +327,9 @@ pub(crate) fn resolve_fullscreen_safe_layout(
         };
     }
     if !has_top_or_side_safe {
+        let top_pad: f32 = top_raw.max(SPACE_MD);
         return FullscreenSafeLayout {
-            header_padding: Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD),
+            header_padding: Edges::new(top_pad, SPACE_MD, SPACE_SM, SPACE_MD),
             footer_padding: Edges::new(SPACE_SM, SPACE_MD, bottom_raw + SPACE_SM, SPACE_MD),
             body_padding: Edges::new(0.0, 0.0, bottom_raw, 0.0),
             corner_clearance: 0.0,

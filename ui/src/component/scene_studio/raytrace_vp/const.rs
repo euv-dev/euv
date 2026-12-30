@@ -24,12 +24,12 @@ pub(crate) const RT_VP_AUTO_MAX_INLINE_W: u32 = 1920;
 /// Maximum dynamic auto-fitted inline height in pixels on release targets (Full HD lossless).
 #[cfg(not(debug_assertions))]
 pub(crate) const RT_VP_AUTO_MAX_INLINE_H: u32 = 1080;
-/// Maximum dynamic auto-fitted fullscreen width in pixels on release targets (QHD lossless).
+/// Maximum dynamic auto-fitted fullscreen width in pixels on release targets (HD interactive CPU budget).
 #[cfg(not(debug_assertions))]
-pub(crate) const RT_VP_AUTO_MAX_FS_W: u32 = 2560;
-/// Maximum dynamic auto-fitted fullscreen height in pixels on release targets (QHD lossless).
+pub(crate) const RT_VP_AUTO_MAX_FS_W: u32 = 1280;
+/// Maximum dynamic auto-fitted fullscreen height in pixels on release targets (HD interactive CPU budget).
 #[cfg(not(debug_assertions))]
-pub(crate) const RT_VP_AUTO_MAX_FS_H: u32 = 1440;
+pub(crate) const RT_VP_AUTO_MAX_FS_H: u32 = 720;
 /// Initial anti-aliased multi-sample pass count for crisp denoised Frame 0 on release targets across Native and WASM.
 #[cfg(not(debug_assertions))]
 pub(crate) const RT_VP_INITIAL_SAMPLES: u32 = 4;
@@ -51,12 +51,12 @@ pub(crate) const RT_VP_AUTO_MAX_INLINE_W: u32 = 1280;
 /// Maximum dynamic auto-fitted inline height in pixels on debug targets across Native and WASM.
 #[cfg(debug_assertions)]
 pub(crate) const RT_VP_AUTO_MAX_INLINE_H: u32 = 720;
-/// Maximum dynamic auto-fitted fullscreen width in pixels on debug targets across Native and WASM.
+/// Maximum dynamic auto-fitted fullscreen width in pixels on debug targets (HD interactive CPU budget).
 #[cfg(debug_assertions)]
-pub(crate) const RT_VP_AUTO_MAX_FS_W: u32 = 1920;
-/// Maximum dynamic auto-fitted fullscreen height in pixels on debug targets across Native and WASM.
+pub(crate) const RT_VP_AUTO_MAX_FS_W: u32 = 1280;
+/// Maximum dynamic auto-fitted fullscreen height in pixels on debug targets (HD interactive CPU budget).
 #[cfg(debug_assertions)]
-pub(crate) const RT_VP_AUTO_MAX_FS_H: u32 = 1080;
+pub(crate) const RT_VP_AUTO_MAX_FS_H: u32 = 720;
 /// Initial anti-aliased multi-sample pass count on debug targets across Native and WASM.
 #[cfg(debug_assertions)]
 pub(crate) const RT_VP_INITIAL_SAMPLES: u32 = 2;

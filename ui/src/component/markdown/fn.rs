@@ -6326,6 +6326,7 @@ where
         ctx_fs.get_scene().with_write(
             |tree_ref: &mut SceneTree| {
                 if let Some(node) = tree_ref.get_node_mut(fs_portal) {
+                    let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
                     let _: &mut EventHandlers =
                         node.get_mut_handlers().set_on_key_down(Some(on_fs_key));
                 }
@@ -6340,13 +6341,15 @@ where
             });
             let _: Effect = EuvOverlayStack::bind_signal(fs_open, overlay_name, Z_INDEX_FULLSCREEN);
             let vp_sig: Signal<Size> = ctx_build.get_viewport_size();
-            let vp_first_run: Cell<bool> = Cell::new(true);
+            let prev_vp: Rc<Cell<Size>> = Rc::new(Cell::new(vp_sig.get_untracked()));
+            let prev_vp_enter: Rc<Cell<Size>> = Rc::clone(&prev_vp);
             let _: Effect = Effect::new(move || {
                 let box_size: Size = vp_sig.get();
                 let is_open: bool = fs_open.get();
-                if vp_first_run.replace(false) || !is_open {
+                if !is_open || box_size == prev_vp.get() {
                     return;
                 }
+                prev_vp.set(box_size);
                 let next_w: Length = Length::Number(box_size.get_width().max(1.0));
                 let next_h: Length = Length::Number(box_size.get_height().max(1.0));
                 handle_vp.with_write(
@@ -6415,9 +6418,7 @@ where
                     saw_global_reset.set(false);
                     saw_ctx_reset.set(false);
                     let live_bg: Color = resolve_bg_eff();
-                    let vp_now: Size = vp_sig.get_untracked();
-                    let vw: f32 = vp_now.get_width().max(1.0);
-                    let vh: f32 = vp_now.get_height().max(1.0);
+                    prev_vp_enter.set(vp_sig.get_untracked());
                     let (cached_card, cached_bg): (NodeId, Option<Color>) = cached_card_slot.get();
                     let reuse_warm_card: bool = cached_card != NodeId::default()
                         && cached_bg == Some(live_bg)
@@ -6454,8 +6455,8 @@ where
                                     let _: &mut LayoutStyle = computed_style
                                         .get_mut_layout()
                                         .set_display(Display::Flex)
-                                        .set_width(Length::Number(vw))
-                                        .set_height(Length::Number(vh));
+                                        .set_width(Length::Percent(100.0))
+                                        .set_height(Length::Percent(100.0));
                                     let _: &mut PaintStyle = computed_style
                                         .get_mut_paint()
                                         .set_background(Some(live_bg))

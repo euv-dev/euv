@@ -115,6 +115,13 @@ pub struct ReleaseUpdateSnapshot {
     /// Ordered history of installed Full-App WASM versions available for manual rollback/switching.
     #[serde(default)]
     pub(crate) version_history: Vec<GuestVersionHistoryEntry>,
+    /// Sorted lowercase SHA-256 hex digests quarantined after cold-start crash loops or runtime traps.
+    #[serde(default)]
+    pub(crate) quarantined_sha256s: Vec<String>,
+    /// `true` when an actual warm LKG or unquarantined historical rollback target exists for the active guest.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) has_lkg_target: bool,
     /// Human-readable status summary.
     pub(crate) detail: String,
     /// Human-readable error message when `phase == Failed`.
@@ -171,6 +178,14 @@ pub struct ReleaseUpdateController {
     pub(crate) guest_hot_swap: Option<Rc<RefCell<GuestHotSwapManager>>>,
     /// Pending OS notification body emitted once background ABI v2 guest compile and commit succeed.
     pub(crate) pending_guest_ready_notify: Option<String>,
+    /// Highest `GuestHotSwapManager::error_seq()` already surfaced or dismissed by this controller.
+    pub(crate) acknowledged_error_seq: u64,
+    /// Most recent `GuestHotSwapManager::last_error()` message already surfaced or dismissed.
+    pub(crate) acknowledged_error_text: Option<String>,
+    /// Highest `GuestHotSwapManager::swap_generation()` whose `RolledBack` state was already handled.
+    pub(crate) acknowledged_rollback_generation: u64,
+    /// Most recent `(has_active_lkg, reason)` rollback signature already handled by this controller.
+    pub(crate) acknowledged_rollback_sig: Option<(bool, String)>,
 }
 
 /// Persisted metadata for an active dynamic `.wasm` hot update stored in `active_wasm.json`.

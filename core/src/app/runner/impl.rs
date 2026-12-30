@@ -431,6 +431,7 @@ impl App {
             background_frozen_tags: Vec::new(),
             gesture_arena: GestureArena::default(),
             last_immersive_fullscreen: init_fs,
+            guest_immersive_fullscreen: false,
             last_pointer_device: PointerDevice::Mouse,
             last_touch_event_ns: 0,
             surface_present: SurfacePresentState::default(),
@@ -2611,6 +2612,10 @@ impl App {
             }
             SystemEvent::BackPressed => {
                 if self.is_guest_hot_swap_active() {
+                    if self.get_guest_immersive_fullscreen() {
+                        self.reset_guest_immersive_fullscreen_if_needed();
+                        self.set_guest_needs_redraw(true);
+                    }
                     return;
                 }
                 let next_back: u64 = self.get_context().system_back().wrapping_add(1);
@@ -9389,8 +9394,14 @@ impl App {
                             .unwrap_or_else(|| layout_box.get_bounds());
                         let view_w: f32 = layout_box.get_content_bounds().get_width().max(1.0);
                         let view_h: f32 = layout_box.get_content_bounds().get_height().max(1.0);
-                        let inner_w: f32 = (screen_outer.get_width() - border_w * 2.0).max(1.0);
-                        let inner_h: f32 = (screen_outer.get_height() - border_w * 2.0).max(1.0);
+                        let inner_rect: Rect = Rect::new(
+                            screen_outer.get_x() + border_w,
+                            screen_outer.get_y() + border_w,
+                            (screen_outer.get_width() - border_w * 2.0).max(1.0),
+                            (screen_outer.get_height() - border_w * 2.0).max(1.0),
+                        );
+                        let vis_rect: Rect =
+                            tree.scrollbar_visible_clip(pressed_id, inner_rect, viewport_size);
                         let total_w: f32 = layout_box.get_content_size().get_width();
                         let max_x: f32 = (total_w - view_w).max(0.0);
                         let total_h_ref: f32 = node
@@ -9398,12 +9409,13 @@ impl App {
                             .map(|(_, vh): (f32, f32)| vh)
                             .unwrap_or_else(|| layout_box.get_content_size().get_height());
                         let max_y_ref: f32 = (total_h_ref - view_h).max(0.0);
-                        let corner_inset: f32 = if max_y_ref > 1.0 && max_x > 1.0 {
-                            6.0
-                        } else {
-                            0.0
-                        };
-                        let h_only_drag: bool = max_y_ref <= 1.0;
+                        let has_v_bar: bool = max_y_ref > 1.0 && screen_outer.get_height() > 24.0;
+                        let has_h_bar: bool = max_x > 1.0
+                            && screen_outer.get_width() > 24.0
+                            && screen_outer.get_height() >= 16.0;
+                        let (v_corner_inset, h_corner_inset): (f32, f32) = tree
+                            .scrollbar_corner_insets(pressed_id, vis_rect, has_v_bar, has_h_bar);
+                        let h_only_drag: bool = !has_v_bar;
                         let track_margin: f32 =
                             if drag_axis == SCROLLBAR_AXIS_HORIZONTAL && h_only_drag {
                                 4.0
@@ -9411,16 +9423,12 @@ impl App {
                                 3.0
                             };
                         if drag_axis == SCROLLBAR_AXIS_HORIZONTAL {
-                            let track_x: f32 = screen_outer.get_x() + border_w + track_margin;
+                            let track_x: f32 = vis_rect.get_x() + track_margin;
                             let track_w: f32 =
-                                (inner_w - track_margin * 2.0 - corner_inset).max(16.0);
-                            if max_x > 1.0 && track_w > 16.0 {
+                                vis_rect.get_width() - track_margin * 2.0 - h_corner_inset;
+                            if max_x > 1.0 && track_w >= 8.0 {
                                 let ratio: f32 = (view_w / total_w.max(view_w)).clamp(0.0, 1.0);
-                                let min_thumb_w: f32 = if h_only_drag {
-                                    24.0_f32.min(track_w)
-                                } else {
-                                    20.0_f32.min(track_w)
-                                };
+                                let min_thumb_w: f32 = 24.0_f32.min(track_w);
                                 let thumb_w: f32 =
                                     safe_clamp_f32(track_w * ratio, min_thumb_w, track_w);
                                 let travel: f32 = (track_w - thumb_w).max(1.0);
@@ -9451,18 +9459,16 @@ impl App {
                                 }
                             }
                         } else {
-                            let track_y: f32 = screen_outer.get_y() + border_w + track_margin;
+                            let track_y: f32 = vis_rect.get_y() + track_margin;
                             let track_h: f32 =
-                                (inner_h - track_margin * 2.0 - corner_inset).max(16.0);
+                                vis_rect.get_height() - track_margin * 2.0 - v_corner_inset;
                             if let Some((cur_vy, total_h)) = node.virtual_scroll_metrics() {
                                 let max_y: f32 = (total_h - view_h).max(0.0);
-                                if max_y > 1.0 && track_h > 16.0 {
+                                if max_y > 1.0 && track_h >= 8.0 {
                                     let ratio: f32 = (view_h / total_h.max(view_h)).clamp(0.0, 1.0);
-                                    let thumb_h: f32 = safe_clamp_f32(
-                                        track_h * ratio,
-                                        20.0_f32.min(track_h),
-                                        track_h,
-                                    );
+                                    let min_thumb_h: f32 = 20.0_f32.min(track_h);
+                                    let thumb_h: f32 =
+                                        safe_clamp_f32(track_h * ratio, min_thumb_h, track_h);
                                     let travel: f32 = (track_h - thumb_h).max(1.0);
                                     let clamped_grab: f32 = grab_offset.clamp(0.0, thumb_h);
                                     let frac: f32 = ((pos.get_y() - track_y - clamped_grab)
@@ -9486,13 +9492,11 @@ impl App {
                             } else {
                                 let total_h: f32 = layout_box.get_content_size().get_height();
                                 let max_y: f32 = (total_h - view_h).max(0.0);
-                                if max_y > 1.0 && track_h > 16.0 {
+                                if max_y > 1.0 && track_h >= 8.0 {
                                     let ratio: f32 = (view_h / total_h.max(view_h)).clamp(0.0, 1.0);
-                                    let thumb_h: f32 = safe_clamp_f32(
-                                        track_h * ratio,
-                                        20.0_f32.min(track_h),
-                                        track_h,
-                                    );
+                                    let min_thumb_h: f32 = 20.0_f32.min(track_h);
+                                    let thumb_h: f32 =
+                                        safe_clamp_f32(track_h * ratio, min_thumb_h, track_h);
                                     let travel: f32 = (track_h - thumb_h).max(1.0);
                                     let clamped_grab: f32 = grab_offset.clamp(0.0, thumb_h);
                                     let frac: f32 = ((pos.get_y() - track_y - clamped_grab)
@@ -10047,11 +10051,20 @@ impl App {
                             let screen_outer: Rect = tree
                                 .node_screen_bounds(aid)
                                 .unwrap_or_else(|| layout_box.get_bounds());
-                            let inner_right: f32 = screen_outer.right() - border_w;
-                            let inner_bottom: f32 = screen_outer.bottom() - border_w;
-                            let inner_w: f32 = (screen_outer.get_width() - border_w * 2.0).max(1.0);
-                            let inner_h: f32 =
-                                (screen_outer.get_height() - border_w * 2.0).max(1.0);
+                            let inner_rect: Rect = Rect::new(
+                                screen_outer.get_x() + border_w,
+                                screen_outer.get_y() + border_w,
+                                (screen_outer.get_width() - border_w * 2.0).max(1.0),
+                                (screen_outer.get_height() - border_w * 2.0).max(1.0),
+                            );
+                            let vis_rect: Rect =
+                                tree.scrollbar_visible_clip(aid, inner_rect, viewport_size);
+                            let vis_left: f32 = vis_rect.get_x();
+                            let vis_top: f32 = vis_rect.get_y();
+                            let vis_right: f32 = vis_rect.right();
+                            let vis_bottom: f32 = vis_rect.bottom();
+                            let vis_w: f32 = vis_rect.get_width();
+                            let vis_h: f32 = vis_rect.get_height();
                             let view_w: f32 = layout_box.get_content_bounds().get_width().max(1.0);
                             let view_h: f32 = layout_box.get_content_bounds().get_height().max(1.0);
                             let (cur_vy, total_h): (f32, f32) =
@@ -10070,25 +10083,40 @@ impl App {
                                 && screen_outer.get_width() > 24.0
                                 && screen_outer.get_height() >= 16.0;
                             let h_sb_hit_zone: f32 = if !has_v_bar { 12.0 } else { sb_hit_zone };
-                            let corner_inset: f32 = if has_v_bar && has_h_bar { 6.0 } else { 0.0 };
+                            let (v_corner_inset, h_corner_inset): (f32, f32) =
+                                tree.scrollbar_corner_insets(aid, vis_rect, has_v_bar, has_h_bar);
+                            let h_corner_guard: f32 = if has_h_bar {
+                                h_sb_hit_zone
+                            } else if v_corner_inset > 0.0 {
+                                v_corner_inset
+                            } else {
+                                0.0
+                            };
+                            let v_corner_guard: f32 = if has_v_bar {
+                                sb_hit_zone
+                            } else if h_corner_inset > 0.0 {
+                                h_corner_inset
+                            } else {
+                                0.0
+                            };
+                            let v_track_margin: f32 = 3.0;
+                            let v_track_h: f32 = vis_h - v_track_margin * 2.0 - v_corner_inset;
                             if has_v_bar
-                                && pos.get_x() >= inner_right - sb_hit_zone
-                                && pos.get_x() <= screen_outer.right()
-                                && (!has_h_bar || pos.get_y() < inner_bottom - h_sb_hit_zone)
+                                && vis_right > vis_left + 12.0
+                                && v_track_h >= 8.0
+                                && pos.get_x() >= vis_right - sb_hit_zone
+                                && pos.get_x() <= vis_right + border_w
+                                && pos.get_y() >= vis_top
+                                && pos.get_y() <= vis_bottom - h_corner_guard
                             {
-                                let track_margin: f32 = 3.0;
-                                let track_y: f32 = screen_outer.get_y() + border_w + track_margin;
-                                let track_h: f32 =
-                                    (inner_h - track_margin * 2.0 - corner_inset).max(16.0);
+                                let track_y: f32 = vis_top + v_track_margin;
                                 let ratio: f32 = (view_h / total_h.max(view_h)).clamp(0.0, 1.0);
-                                let thumb_h: f32 = safe_clamp_f32(
-                                    track_h * ratio,
-                                    20.0_f32.min(track_h),
-                                    track_h,
-                                );
-                                let travel: f32 = (track_h - thumb_h).max(1.0);
+                                let min_thumb_h: f32 = 20.0_f32.min(v_track_h);
+                                let thumb_h: f32 =
+                                    safe_clamp_f32(v_track_h * ratio, min_thumb_h, v_track_h);
+                                let travel: f32 = (v_track_h - thumb_h).max(1.0);
                                 let cur_frac: f32 = (cur_vy / max_y).clamp(0.0, 1.0);
-                                let thumb_start: f32 = track_y + (track_h - thumb_h) * cur_frac;
+                                let thumb_start: f32 = track_y + (v_track_h - thumb_h) * cur_frac;
                                 let thumb_end: f32 = thumb_start + thumb_h;
                                 if pos.get_y() >= thumb_start && pos.get_y() <= thumb_end {
                                     scrollbar_grab_offset = pos.get_y() - thumb_start;
@@ -10110,48 +10138,25 @@ impl App {
                                 scrollbar_target = Some((aid, SCROLLBAR_AXIS_VERTICAL));
                                 break;
                             }
-                            let mut visible_h_bottom: f32 = inner_bottom;
-                            let mut clip_anc: Option<NodeId> = node.parent_id();
-                            while let Some(cid) = clip_anc {
-                                if let Some(anc_node) = tree.get_node(cid) {
-                                    if matches!(
-                                        anc_node.layout_ref().get_overflow(),
-                                        Overflow::Hidden | Overflow::Scroll
-                                    ) && let Some(anc_rect) = tree.node_screen_bounds(cid)
-                                    {
-                                        let anc_bw: f32 = anc_node
-                                            .style_ref()
-                                            .get_paint()
-                                            .get_border()
-                                            .get_width();
-                                        visible_h_bottom =
-                                            visible_h_bottom.min(anc_rect.bottom() - anc_bw);
-                                    }
-                                    clip_anc = anc_node.parent_id();
-                                } else {
-                                    break;
-                                }
-                            }
+                            let h_track_margin: f32 = if !has_v_bar { 4.0 } else { 3.0 };
+                            let h_track_w: f32 = vis_w - h_track_margin * 2.0 - h_corner_inset;
                             if has_h_bar
-                                && visible_h_bottom > screen_outer.get_y() + 12.0
-                                && pos.get_y() >= visible_h_bottom - h_sb_hit_zone
-                                && pos.get_y() <= visible_h_bottom + border_w
+                                && vis_bottom > vis_top + 12.0
+                                && h_track_w >= 8.0
+                                && pos.get_y() >= vis_bottom - h_sb_hit_zone
+                                && pos.get_y() <= vis_bottom + border_w
+                                && pos.get_x() >= vis_left
+                                && pos.get_x() <= vis_right - v_corner_guard
                             {
-                                let track_margin: f32 = if !has_v_bar { 4.0 } else { 3.0 };
-                                let track_x: f32 = screen_outer.get_x() + border_w + track_margin;
-                                let track_w: f32 =
-                                    (inner_w - track_margin * 2.0 - corner_inset).max(16.0);
+                                let track_x: f32 = vis_left + h_track_margin;
                                 let ratio: f32 = (view_w / total_w.max(view_w)).clamp(0.0, 1.0);
-                                let min_thumb_w: f32 = if !has_v_bar {
-                                    24.0_f32.min(track_w)
-                                } else {
-                                    20.0_f32.min(track_w)
-                                };
-                                let thumb_w: f32 = safe_clamp_f32(track_w * ratio, min_thumb_w, track_w);
-                                let travel: f32 = (track_w - thumb_w).max(1.0);
+                                let min_thumb_w: f32 = 24.0_f32.min(h_track_w);
+                                let thumb_w: f32 =
+                                    safe_clamp_f32(h_track_w * ratio, min_thumb_w, h_track_w);
+                                let travel: f32 = (h_track_w - thumb_w).max(1.0);
                                 let cur_hx: f32 = layout_box.get_scroll_offset().get_x();
                                 let cur_frac: f32 = (cur_hx / max_x).clamp(0.0, 1.0);
-                                let thumb_start: f32 = track_x + (track_w - thumb_w) * cur_frac;
+                                let thumb_start: f32 = track_x + (h_track_w - thumb_w) * cur_frac;
                                 let thumb_end: f32 = thumb_start + thumb_w;
                                 if pos.get_x() >= thumb_start && pos.get_x() <= thumb_end {
                                     scrollbar_grab_offset = pos.get_x() - thumb_start;
@@ -13350,6 +13355,7 @@ impl App {
             let wid: WindowId = self.get_window_state().get_id();
             self.sync_ime_context_if_changed(wid, "", 0, 0);
             self.set_last_ime_context_sig((0, 0, 0));
+            self.reset_guest_immersive_fullscreen_if_needed();
         }
         if mark_redraw {
             self.drain_active_guest_bridge_commands(&mgr_rc);
@@ -13396,6 +13402,32 @@ impl App {
         }
     }
 
+    /// Restores host OS windowed mode and status bar chrome if an exiting or rolled-back WASM guest left host fullscreen active while the host itself is not fullscreen.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    fn reset_guest_immersive_fullscreen_if_needed(&mut self) {
+        if !self.get_guest_immersive_fullscreen() {
+            return;
+        }
+        self.set_guest_immersive_fullscreen(false);
+        if self.is_immersive_fullscreen() {
+            return;
+        }
+        let host_wid: WindowId = self.get_window_state().get_id();
+        let status_bar: StatusBarStyle = self.get_config().get_window().get_status_bar();
+        self.get_mut_window_state()
+            .set_fullscreen(FullscreenMode::Windowed);
+        self.queue_window_command(WindowCommand::SetFullscreen(
+            host_wid,
+            FullscreenMode::Windowed,
+        ));
+        self.queue_window_command(WindowCommand::SetStatusBarStyle(host_wid, status_bar));
+        let _: bool = dispatch_native_action(NATIVE_ACTION_FULLSCREEN, FULLSCREEN_ACTION_OFF, "");
+        let _: Result<(), PlatformError> = self.flush_window_commands();
+    }
+
     /// Invokes the registered native state restore hook (when present) and forces a full native redraw.
     ///
     /// # Arguments
@@ -13405,6 +13437,7 @@ impl App {
         let wid: WindowId = self.get_window_state().get_id();
         self.sync_ime_context_if_changed(wid, "", 0, 0);
         self.set_last_ime_context_sig((0, 0, 0));
+        self.reset_guest_immersive_fullscreen_if_needed();
         self.set_last_guest_was_active(false);
         let restore_pair: Option<(NativeStateRestoreHook, GuestSwapEnvelope)> = {
             let Self {
@@ -13766,6 +13799,7 @@ impl App {
                     let wid: WindowId = self.get_window_state().get_id();
                     self.sync_ime_context_if_changed(wid, "", 0, 0);
                     self.set_last_ime_context_sig((0, 0, 0));
+                    self.reset_guest_immersive_fullscreen_if_needed();
                     self.set_guest_needs_redraw(true);
                     notify_frame_needed();
                     let mut skipped: FrameStats = self.get_renderer().get_last_stats();
@@ -13814,7 +13848,12 @@ impl App {
         }
         if !bridge_cmds.is_empty() {
             for cmd in bridge_cmds.into_iter() {
-                self.queue_window_command(Self::rebind_window_command_id(cmd, host_wid));
+                let rebound: WindowCommand = Self::rebind_window_command_id(cmd, host_wid);
+                if let WindowCommand::SetFullscreen(_, mode) = rebound {
+                    self.set_guest_immersive_fullscreen(mode != FullscreenMode::Windowed);
+                    self.get_mut_window_state().set_fullscreen(mode);
+                }
+                self.queue_window_command(rebound);
             }
             let _: Result<(), PlatformError> = self.flush_window_commands();
         }
@@ -14094,6 +14133,9 @@ impl App {
                 false
             }
         };
+        self.flush_reactive_and_scene_updates();
+        self.sync_immersive_fullscreen();
+        let _: Result<(), PlatformError> = self.flush_window_commands();
         let rev_after: u64 = self.get_scene().with_read(SceneTree::get_revision, 0);
         force_redraw
             || rev_after != rev_before

@@ -256,35 +256,35 @@ pub(crate) struct RtProbeGridSoa {
     pub(crate) valid: Vec<u8>,
 }
 
-/// Fixed-capacity L1-stack single-row SoA probe buffer (`gw <= PROBE_ROW_STACK_CAP`) enabling zero-allocation streaming bilateral denoising inside `shade_deferred_band`.
+/// Heap-backed single-row SoA probe buffer (`gw <= PROBE_ROW_STACK_CAP`) enabling zero-allocation streaming bilateral denoising without placing ~25 KiB arrays on the call stack.
 #[derive(Clone, Debug)]
 pub(crate) struct RtProbeRowStack {
     /// Sun visibility factor across one probe row.
-    pub(crate) shadow: [f32; PROBE_ROW_STACK_CAP],
+    pub(crate) shadow: Box<[f32]>,
     /// Reflection linear red radiance across one probe row.
-    pub(crate) refl_r: [f32; PROBE_ROW_STACK_CAP],
+    pub(crate) refl_r: Box<[f32]>,
     /// Reflection linear green radiance across one probe row.
-    pub(crate) refl_g: [f32; PROBE_ROW_STACK_CAP],
+    pub(crate) refl_g: Box<[f32]>,
     /// Reflection linear blue radiance across one probe row.
-    pub(crate) refl_b: [f32; PROBE_ROW_STACK_CAP],
+    pub(crate) refl_b: Box<[f32]>,
     /// Colored Lumen GI red radiance across one probe row.
-    pub(crate) gi_r: [f32; PROBE_ROW_STACK_CAP],
+    pub(crate) gi_r: Box<[f32]>,
     /// Colored Lumen GI green radiance across one probe row.
-    pub(crate) gi_g: [f32; PROBE_ROW_STACK_CAP],
+    pub(crate) gi_g: Box<[f32]>,
     /// Colored Lumen GI blue radiance across one probe row.
-    pub(crate) gi_b: [f32; PROBE_ROW_STACK_CAP],
+    pub(crate) gi_b: Box<[f32]>,
     /// Ambient occlusion factor across one probe row.
-    pub(crate) ao: [f32; PROBE_ROW_STACK_CAP],
+    pub(crate) ao: Box<[f32]>,
     /// Linear probe depth across one probe row.
-    pub(crate) depth: [f32; PROBE_ROW_STACK_CAP],
+    pub(crate) depth: Box<[f32]>,
     /// Surface normal X across one probe row.
-    pub(crate) nx: [f32; PROBE_ROW_STACK_CAP],
+    pub(crate) nx: Box<[f32]>,
     /// Surface normal Y across one probe row.
-    pub(crate) ny: [f32; PROBE_ROW_STACK_CAP],
+    pub(crate) ny: Box<[f32]>,
     /// Surface normal Z across one probe row.
-    pub(crate) nz: [f32; PROBE_ROW_STACK_CAP],
+    pub(crate) nz: Box<[f32]>,
     /// Validity flags (`0` sky, `1` geometry) across one probe row.
-    pub(crate) valid: [u8; PROBE_ROW_STACK_CAP],
+    pub(crate) valid: Box<[u8]>,
 }
 
 /// Per-thread persistent L1-hot 2-row probe denoise scratch avoiding 25 KB per-band stack zero-initialization and reusing denoised boundary rows across contiguous chunks.

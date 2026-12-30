@@ -1263,6 +1263,7 @@ impl EuvCodeBlock {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
             .set_align_items(AlignItems::Start);
+        let init_extra_bottom: f32 = SPACE_MD + init_fs.get_body_padding().get_bottom();
         let scroll_secondary_style: Style = style! {
             modal_scroll_st
             Flex::Grow(FlexFactor::One)
@@ -1273,7 +1274,7 @@ impl EuvCodeBlock {
             Space::Padding(Edges::new(
                 0.0,
                 init_fs.get_body_padding().get_right(),
-                SPACE_MD + init_fs.get_body_padding().get_bottom(),
+                0.0,
                 init_fs.get_body_padding().get_left()
             ))
             Interact::StopScroll(Toggle::On)
@@ -1283,70 +1284,130 @@ impl EuvCodeBlock {
             .map(|idx: &Rc<CodeBlockVirtualIndex>| idx.line_count())
             .unwrap_or_else(|| modal_code_rc.bytes().filter(|b: &u8| *b == b'\n').count() + 1);
         let modal_is_virtual: bool = modal_line_est > CODE_VIRTUAL_THRESHOLD_LINES;
-        let (body_scroll_node, modal_h_scroll, modal_code_col): (NodeId, NodeId, NodeId) =
-            if modal_is_virtual {
-                let v_idx: Rc<CodeBlockVirtualIndex> =
-                    inline_virtual_index.map(Rc::clone).unwrap_or_else(|| {
-                        Rc::new(CodeBlockVirtualIndex::new(
-                            Rc::clone(modal_code_rc),
-                            code_lang,
-                        ))
-                    });
-                let g_w: f32 = if show_nums {
-                    compute_code_gutter_width(v_idx.line_count(), CODE_MODAL_FONT_SIZE)
-                } else {
-                    0.0
-                };
-                let est_vp_h: f32 = if init_vp.get_height() > 64.0 {
-                    (init_vp.get_height() - 48.0).max(240.0)
-                } else {
-                    CODE_DEFAULT_MAX_HEIGHT * 2.0
-                };
-                ctx.get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        let sv: NodeId = tree.create_scroll_view(scroll_secondary_style);
-                        let (body_row, h_scroll_id, code_col_id): (NodeId, NodeId, NodeId) =
-                            mount_code_virtual_body_with_find_in_tree(
-                                tree,
-                                ctx,
-                                sv,
-                                v_idx,
-                                live_eva,
-                                (
-                                    g_w,
-                                    show_nums,
-                                    select_mode,
-                                    true,
-                                    CODE_MODAL_FONT_SIZE,
-                                    est_vp_h,
-                                ),
-                                Some((modal_find_sig, tokens)),
-                            );
-                        tree.append_child(sv, body_row);
-                        (sv, h_scroll_id, code_col_id)
-                    },
-                    (NodeId::default(), NodeId::default(), NodeId::default()),
-                )
+        let (body_scroll_node, modal_h_scroll, modal_code_col, modal_gutter_col): (
+            NodeId,
+            NodeId,
+            NodeId,
+            Option<NodeId>,
+        ) = if modal_is_virtual {
+            let v_idx: Rc<CodeBlockVirtualIndex> =
+                inline_virtual_index.map(Rc::clone).unwrap_or_else(|| {
+                    Rc::new(CodeBlockVirtualIndex::new(
+                        Rc::clone(modal_code_rc),
+                        code_lang,
+                    ))
+                });
+            let g_w: f32 = if show_nums {
+                compute_code_gutter_width(v_idx.line_count(), CODE_MODAL_FONT_SIZE)
             } else {
-                let (modal_body_row, code_col_id): (NodeId, NodeId) = mount_code_split_body(
-                    modal_code_rc,
-                    code_lang,
-                    live_eva,
-                    (show_nums, CODE_MODAL_FONT_SIZE, select_mode),
-                );
-                ctx.get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        let node_sv: NodeId = tree.create_scroll_view(scroll_secondary_style);
-                        tree.append_child(node_sv, modal_body_row);
-                        let h_scroll_id: NodeId = tree
-                            .get_node(code_col_id)
-                            .and_then(SceneNode::parent_id)
-                            .unwrap_or(node_sv);
-                        (node_sv, h_scroll_id, code_col_id)
-                    },
-                    (NodeId::default(), NodeId::default(), NodeId::default()),
-                )
+                0.0
             };
+            let est_vp_h: f32 = if init_vp.get_height() > 64.0 {
+                (init_vp.get_height() - 48.0).max(240.0)
+            } else {
+                CODE_DEFAULT_MAX_HEIGHT * 2.0
+            };
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    let sv: NodeId = tree.create_scroll_view(scroll_secondary_style);
+                    let (body_row, h_scroll_id, code_col_id): (NodeId, NodeId, NodeId) =
+                        mount_code_virtual_body_with_find_in_tree(
+                            tree,
+                            ctx,
+                            sv,
+                            v_idx,
+                            live_eva,
+                            (
+                                g_w,
+                                show_nums,
+                                select_mode,
+                                true,
+                                CODE_MODAL_FONT_SIZE,
+                                est_vp_h,
+                            ),
+                            Some((modal_find_sig, tokens)),
+                        );
+                    let gutter_col_opt: Option<NodeId> = tree
+                        .children_iter(body_row)
+                        .next()
+                        .filter(|first_id: &NodeId| *first_id != h_scroll_id);
+                    if let Some(code_node) = tree.get_node_mut(code_col_id) {
+                        let _: &mut LayoutStyle = code_node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_padding(Edges::new(0.0, 0.0, init_extra_bottom, 0.0));
+                    }
+                    if let Some(g_id) = gutter_col_opt
+                        && let Some(gutter_node) = tree.get_node_mut(g_id)
+                    {
+                        let _: &mut LayoutStyle = gutter_node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_padding(Edges::new(
+                                CODE_BODY_PAD_Y,
+                                0.0,
+                                CODE_BODY_PAD_Y + init_extra_bottom,
+                                0.0,
+                            ));
+                    }
+                    tree.append_child(sv, body_row);
+                    (sv, h_scroll_id, code_col_id, gutter_col_opt)
+                },
+                (
+                    NodeId::default(),
+                    NodeId::default(),
+                    NodeId::default(),
+                    None,
+                ),
+            )
+        } else {
+            let (modal_body_row, code_col_id): (NodeId, NodeId) = mount_code_split_body(
+                modal_code_rc,
+                code_lang,
+                live_eva,
+                (show_nums, CODE_MODAL_FONT_SIZE, select_mode),
+            );
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    let node_sv: NodeId = tree.create_scroll_view(scroll_secondary_style);
+                    tree.append_child(node_sv, modal_body_row);
+                    let h_scroll_id: NodeId = tree
+                        .get_node(code_col_id)
+                        .and_then(SceneNode::parent_id)
+                        .unwrap_or(node_sv);
+                    let gutter_col_opt: Option<NodeId> = tree
+                        .children_iter(modal_body_row)
+                        .next()
+                        .filter(|first_id: &NodeId| *first_id != h_scroll_id);
+                    if let Some(code_node) = tree.get_node_mut(code_col_id) {
+                        let _: &mut LayoutStyle = code_node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_padding(Edges::new(0.0, 0.0, init_extra_bottom, 0.0));
+                    }
+                    if let Some(g_id) = gutter_col_opt
+                        && let Some(gutter_node) = tree.get_node_mut(g_id)
+                    {
+                        let _: &mut LayoutStyle = gutter_node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_padding(Edges::new(
+                                CODE_BODY_PAD_Y,
+                                0.0,
+                                CODE_BODY_PAD_Y + init_extra_bottom,
+                                0.0,
+                            ));
+                    }
+                    (node_sv, h_scroll_id, code_col_id, gutter_col_opt)
+                },
+                (
+                    NodeId::default(),
+                    NodeId::default(),
+                    NodeId::default(),
+                    None,
+                ),
+            )
+        };
         let modal_search_code: Rc<str> = Rc::clone(modal_code_rc);
         let modal_run_search: CodeFindSearchCallback = Rc::new(
             move |query: &str, opts: CodeFindOptions| -> CodeFindResult {
@@ -1475,7 +1536,22 @@ impl EuvCodeBlock {
         let mut modal_dot_red: NodeId = NodeId::default();
         let mut modal_dot_yellow: NodeId = NodeId::default();
         let mut modal_dot_green: NodeId = NodeId::default();
+        let mut modal_lang_badge: NodeId = NodeId::default();
+        let mut modal_lang_txt: NodeId = NodeId::default();
+        let mut modal_line_badge: NodeId = NodeId::default();
+        let mut modal_line_txt: NodeId = NodeId::default();
+        let mut modal_esc_badge: NodeId = NodeId::default();
+        let mut modal_esc_txt: NodeId = NodeId::default();
         let mut modal_div_node: NodeId = NodeId::default();
+        let lang_badge_label: String = match code_lang {
+            CodeLang::Rust => EuvCodeLanguage::Rust.display_name().to_uppercase(),
+            CodeLang::Diff => EuvCodeLanguage::Diff.display_name().to_uppercase(),
+            CodeLang::Json => EuvCodeLanguage::Json.display_name().to_uppercase(),
+            CodeLang::Toml => EuvCodeLanguage::Toml.display_name().to_uppercase(),
+            CodeLang::Yaml => EuvCodeLanguage::Yaml.display_name().to_uppercase(),
+            CodeLang::Generic => EuvCodeLanguage::PlainText.display_name().to_uppercase(),
+        };
+        let line_badge_label: String = format!("{modal_line_est} L");
         let column_sixth_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Percent(100.0))
@@ -1489,7 +1565,15 @@ impl EuvCodeBlock {
             Text::SelectMode(TextSelectMode::None)
             Interact::StopEvent(Toggle::On)
         };
-        let _: SurfaceColors = action_surface;
+        let badge_pill_style: Style = EuvFullscreenButton::toolbar_action_badge_style(live_tok);
+        let badge_text_style: Style = style! {
+            Text::Size(Length::Number(11.0))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Family(FontFamily::Monospace)
+            Text::Color(action_surface.get_fg())
+            Text::Overflow(TextOverflow::Clip)
+            Text::SelectMode(TextSelectMode::None)
+        };
         let row_eighth_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Shrink(FlexFactor::None)
@@ -1507,9 +1591,15 @@ impl EuvCodeBlock {
             Flex::Shrink(FlexFactor::One)
             Width::Min(Length::Number(0.0))
             Flex::Wrap(FlexWrap::NoWrap)
-            Space::Gap(Length::Number(SPACE_XS))
+            Space::Gap(Length::Number(SPACE_SM))
             Flex::AlignItems(AlignItems::Center)
             Layout::Overflow(Overflow::Hidden)
+        };
+        let dots_group_style: Style = style! {
+            Flex::Shrink(FlexFactor::None)
+            Flex::Wrap(FlexWrap::NoWrap)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let view_quaternary_style: Style = style! {
             Width::Size(Length::Number(9.0))
@@ -1549,21 +1639,51 @@ impl EuvCodeBlock {
                     style: row_eighth_style
                     row {
                         style: row_tenth_style
-                        view {
-                            node_ref: modal_dot_red
-                            style: view_quaternary_style
+                        row {
+                            style: dots_group_style
+                            view {
+                                node_ref: modal_dot_red
+                                style: view_quaternary_style
+                            }
+                            view {
+                                node_ref: modal_dot_yellow
+                                style: view_fifth_style
+                            }
+                            view {
+                                node_ref: modal_dot_green
+                                style: view_sixth_style
+                            }
                         }
-                        view {
-                            node_ref: modal_dot_yellow
-                            style: view_fifth_style
+                        row {
+                            node_ref: modal_lang_badge
+                            style: badge_pill_style
+                            text {
+                                node_ref: modal_lang_txt
+                                style: badge_text_style
+                                { lang_badge_label }
+                            }
                         }
-                        view {
-                            node_ref: modal_dot_green
-                            style: view_sixth_style
+                        row {
+                            node_ref: modal_line_badge
+                            style: badge_pill_style
+                            text {
+                                node_ref: modal_line_txt
+                                style: badge_text_style
+                                { line_badge_label }
+                            }
                         }
                     }
                     row {
                         style: row_eleventh_style
+                        row {
+                            node_ref: modal_esc_badge
+                            style: badge_pill_style
+                            text {
+                                node_ref: modal_esc_txt
+                                style: badge_text_style
+                                { FULLSCREEN_ESC_HINT }
+                            }
+                        }
                         { modal_copy_btn }
                         { close_fs_btn }
                     }
@@ -1640,6 +1760,16 @@ impl EuvCodeBlock {
                                 .set_background(Some(next_pal.get_border()));
                             tree.mark_dirty(modal_div_node, DIRTY_PAINT);
                         }
+                        sync_toolbar_header_theme(
+                            tree,
+                            next_tok,
+                            (top_bar_node, NodeId::default(), modal_div_node),
+                            &[
+                                (modal_lang_badge, modal_lang_txt),
+                                (modal_line_badge, modal_line_txt),
+                                (modal_esc_badge, modal_esc_txt),
+                            ],
+                        );
                         for (dot_id, dot_c) in [
                             (modal_dot_red, next_pal.get_destructive()),
                             (modal_dot_yellow, next_pal.get_warning()),
@@ -1662,11 +1792,15 @@ impl EuvCodeBlock {
                     resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
                 let next_hdr_pad: Edges = fs_lay.get_header_padding();
                 let fs_body: Edges = fs_lay.get_body_padding();
-                let next_body_pad: Edges = Edges::new(
+                let next_extra_bottom: f32 = SPACE_MD + fs_body.get_bottom();
+                let next_body_pad: Edges =
+                    Edges::new(0.0, fs_body.get_right(), 0.0, fs_body.get_left());
+                let next_code_pad: Edges = Edges::new(0.0, 0.0, next_extra_bottom, 0.0);
+                let next_gutter_pad: Edges = Edges::new(
+                    CODE_BODY_PAD_Y,
                     0.0,
-                    fs_body.get_right(),
-                    SPACE_MD + fs_body.get_bottom(),
-                    fs_body.get_left(),
+                    CODE_BODY_PAD_Y + next_extra_bottom,
+                    0.0,
                 );
                 let scroll_refresh_handler: Option<EventHandler> = handle_safe.with_write(
                     |tree: &mut SceneTree| {
@@ -1687,6 +1821,24 @@ impl EuvCodeBlock {
                                 tree.mark_dirty(body_scroll_node, dirty_l | DIRTY_PAINT);
                             }
                         }
+                        if let Some(code_node) = tree.get_node_mut(modal_code_col) {
+                            let layout: &mut LayoutStyle =
+                                code_node.get_mut_style().get_mut_layout();
+                            if layout.get_padding() != next_code_pad {
+                                let _: &mut LayoutStyle = layout.set_padding(next_code_pad);
+                                tree.mark_dirty(modal_code_col, dirty_l | DIRTY_PAINT);
+                            }
+                        }
+                        if let Some(g_id) = modal_gutter_col
+                            && let Some(gutter_node) = tree.get_node_mut(g_id)
+                        {
+                            let layout: &mut LayoutStyle =
+                                gutter_node.get_mut_style().get_mut_layout();
+                            if layout.get_padding() != next_gutter_pad {
+                                let _: &mut LayoutStyle = layout.set_padding(next_gutter_pad);
+                                tree.mark_dirty(g_id, dirty_l | DIRTY_PAINT);
+                            }
+                        }
                         tree.get_node(body_scroll_node).and_then(|sn: &SceneNode| {
                             sn.get_handlers()
                                 .handler_for(&EventKind::Scroll(Point::default()))
@@ -1705,7 +1857,19 @@ impl EuvCodeBlock {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                mark_theme_owned(tree, &[top_bar_node, modal_div_node]);
+                mark_theme_owned(
+                    tree,
+                    &[
+                        top_bar_node,
+                        modal_div_node,
+                        modal_lang_badge,
+                        modal_lang_txt,
+                        modal_line_badge,
+                        modal_line_txt,
+                        modal_esc_badge,
+                        modal_esc_txt,
+                    ],
+                );
                 attach_code_find_shortcut_in_tree(
                     tree,
                     (card, modal_code_col, body_scroll_node),

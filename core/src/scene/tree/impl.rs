@@ -3788,6 +3788,40 @@ impl SceneTree {
         ))
     }
 
+    /// Computes logical painted bounds matching `DisplayListCompiler` and `shifted_node_bounds`, accumulating ancestor scroll/translation offsets and centering the node's own scale.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Target node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Painted logical rectangle if the node is alive, or `Some(Rect::default())` when hidden by `Display::None`.
+    #[must_use]
+    pub fn node_painted_bounds(&self, id: NodeId) -> Option<Rect> {
+        let node: &SceneNode = self.get_node(id)?;
+        let (off, tx, ty, _, _): (Point, f32, f32, f32, f32) =
+            match self.node_scroll_and_transform(node) {
+                Some(vals) => vals,
+                None => return Some(Rect::default()),
+            };
+        let own_tf: Transform2D = node.style_ref().paint_ref().get_transform();
+        let raw: Rect = node.get_layout_box().get_bounds();
+        let sx: f32 = own_tf.get_scale_x();
+        let sy: f32 = own_tf.get_scale_y();
+        let scaled_w: f32 = raw.get_width() * sx;
+        let scaled_h: f32 = raw.get_height() * sy;
+        let scale_dx: f32 = (raw.get_width() - scaled_w) * 0.5;
+        let scale_dy: f32 = (raw.get_height() - scaled_h) * 0.5;
+        Some(Rect::new(
+            raw.get_x() - off.get_x() + tx + scale_dx,
+            raw.get_y() - off.get_y() + ty + scale_dy,
+            scaled_w,
+            scaled_h,
+        ))
+    }
+
     /// Computes the logical screen-space caret rectangle `(x, y, width, height)` for a `NodeKind::Input` node, accounting for content bounds, leading clearance, alignment, pre-edit cursor, single-line pan, inner scroll, and ancestor scroll/transforms.
     ///
     /// # Arguments
@@ -4122,7 +4156,7 @@ impl SceneTree {
         let mut sy_scale: f32 = transform_val.get_scale_y();
         let start_top_layer: bool = matches!(node.get_kind(), NodeKind::Portal)
             || style.layout_ref().get_position() == Position::Fixed;
-        let mut stop_transform: bool = false;
+        let mut stop_transform: bool = start_top_layer;
         let mut scroll_x: f32 = 0.0;
         let mut scroll_y: f32 = 0.0;
         let mut cursor: Option<NodeId> = node.parent_id();
@@ -4138,11 +4172,9 @@ impl SceneTree {
                     ty += ptr.get_translate_y();
                     sx_scale *= ptr.get_scale_x();
                     sy_scale *= ptr.get_scale_y();
-                    if !start_top_layer {
-                        let off: Point = pnode.get_layout_box().get_scroll_offset();
-                        scroll_x += off.get_x();
-                        scroll_y += off.get_y();
-                    }
+                    let off: Point = pnode.get_layout_box().get_scroll_offset();
+                    scroll_x += off.get_x();
+                    scroll_y += off.get_y();
                     let parent_top_layer: bool = matches!(pnode.get_kind(), NodeKind::Portal)
                         || pstyle.layout_ref().get_position() == Position::Fixed;
                     if parent_top_layer {
@@ -4155,6 +4187,220 @@ impl SceneTree {
             }
         }
         Some((Point::new(scroll_x, scroll_y), tx, ty, sx_scale, sy_scale))
+    }
+
+    /// Computes the visible screen-space clip rectangle for a scroll container's scrollbar tracks, clamping `inner_rect` to `viewport_size` and same-layer clipping ancestors without crossing `Portal` or `Position::Fixed` top-layer barriers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Target scroll container handle.
+    /// - `Rect` - Inner screen-space rectangle of the scroll container (outer bounds inset by border width).
+    /// - `Size` - Active logical viewport size.
+    ///
+    /// # Returns
+    ///
+    /// - `Rect` - Clamped visible clip rectangle in logical screen coordinates (`width == 0.0` or `height == 0.0` when clipped away).
+    #[must_use]
+    pub fn scrollbar_visible_clip(
+        &self,
+        node_id: NodeId,
+        inner_rect: Rect,
+        viewport_size: Size,
+    ) -> Rect {
+        let mut vis_left: f32 = inner_rect.get_x().max(0.0);
+        let mut vis_top: f32 = inner_rect.get_y().max(0.0);
+        let mut vis_right: f32 = inner_rect.right().min(viewport_size.get_width().max(0.0));
+        let mut vis_bottom: f32 = inner_rect.bottom().min(viewport_size.get_height().max(0.0));
+        let Some(node) = self.get_node(node_id) else {
+            return Rect::new(
+                vis_left,
+                vis_top,
+                (vis_right - vis_left).max(0.0),
+                (vis_bottom - vis_top).max(0.0),
+            );
+        };
+        let is_self_barrier: bool = matches!(node.get_kind(), NodeKind::Portal)
+            || node.style_ref().layout_ref().get_position() == Position::Fixed;
+        if !is_self_barrier {
+            let mut clip_walk: Option<NodeId> = node.parent_id();
+            while let Some(anc_id) = clip_walk {
+                let Some(anc) = self.get_node(anc_id) else {
+                    break;
+                };
+                if matches!(
+                    anc.style_ref().layout_ref().get_overflow(),
+                    Overflow::Hidden | Overflow::Scroll
+                ) && let Some(anc_rect) = self.node_painted_bounds(anc_id)
+                {
+                    let anc_bw: f32 = anc.style_ref().paint_ref().get_border().get_width();
+                    vis_left = vis_left.max(anc_rect.get_x() + anc_bw);
+                    vis_top = vis_top.max(anc_rect.get_y() + anc_bw);
+                    vis_right = vis_right.min(anc_rect.right() - anc_bw);
+                    vis_bottom = vis_bottom.min(anc_rect.bottom() - anc_bw);
+                }
+                let anc_is_barrier: bool = matches!(anc.get_kind(), NodeKind::Portal)
+                    || anc.style_ref().layout_ref().get_position() == Position::Fixed;
+                if anc_is_barrier {
+                    break;
+                }
+                clip_walk = anc.parent_id();
+            }
+        }
+        Rect::new(
+            vis_left,
+            vis_top,
+            (vis_right - vis_left).max(0.0),
+            (vis_bottom - vis_top).max(0.0),
+        )
+    }
+
+    /// Returns `true` when `parent_id` contains a visible same-layer horizontal-scrolling descendant whose bottom-right edge reaches `vis_rect`'s bottom-right corner within `12.0dp`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Container node whose subtree is inspected.
+    /// - `Rect` - Visible clip rectangle of the enclosing vertical scroll container.
+    /// - `usize` - Remaining recursion depth budget.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a same-layer horizontal scrollbar occupies the bottom-right corner of `vis_rect`.
+    #[must_use]
+    fn has_bottom_right_h_scroll_descendant(
+        &self,
+        parent_id: NodeId,
+        vis_rect: Rect,
+        depth_left: usize,
+    ) -> bool {
+        if depth_left == 0 {
+            return false;
+        }
+        for cid in self.children_iter(parent_id) {
+            let Some(child) = self.get_node(cid) else {
+                continue;
+            };
+            if !child.get_alive() {
+                continue;
+            }
+            let c_style: &Style = child.style_ref();
+            let c_layout: &LayoutStyle = c_style.layout_ref();
+            if c_layout.get_display() == Display::None || c_style.paint_ref().get_opacity() <= 0.001
+            {
+                continue;
+            }
+            if matches!(child.get_kind(), NodeKind::Portal)
+                || c_layout.get_position() == Position::Fixed
+            {
+                continue;
+            }
+            if matches!(
+                child.get_kind(),
+                NodeKind::Text(_) | NodeKind::Input(_) | NodeKind::Image(_) | NodeKind::Canvas(_)
+            ) {
+                continue;
+            }
+            let Some(c_rect) = self.node_screen_bounds(cid) else {
+                continue;
+            };
+            if c_rect.bottom() < vis_rect.bottom() - 12.0
+                || c_rect.get_y() > vis_rect.bottom()
+                || c_rect.right() < vis_rect.right() - 12.0
+            {
+                continue;
+            }
+            if c_layout.get_overflow() == Overflow::Scroll {
+                let c_lb: LayoutBox = child.get_layout_box();
+                let c_view_w: f32 = c_lb.get_content_bounds().get_width().max(1.0);
+                let c_total_w: f32 = c_lb.get_content_size().get_width();
+                let c_has_h: bool = (c_total_w - c_view_w).max(0.0) > 1.0
+                    && c_rect.get_width() > 24.0
+                    && c_rect.get_height() >= 16.0;
+                if c_has_h && c_rect.get_y() < vis_rect.bottom() - 12.0 {
+                    return true;
+                }
+                continue;
+            }
+            if self.has_bottom_right_h_scroll_descendant(cid, vis_rect, depth_left - 1) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Computes vertical and horizontal bottom-right corner clearance insets `(v_corner_inset, h_corner_inset)` for a scroll container, preventing overlap both for dual-axis scrollbars and for nested V/H scroll containers sharing a bottom-right corner.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Target scroll container handle.
+    /// - `Rect` - Visible clip rectangle returned by `scrollbar_visible_clip`.
+    /// - `bool` - Whether this container has an active vertical scrollbar.
+    /// - `bool` - Whether this container has an active horizontal scrollbar.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32)` - Tuple `(v_corner_inset, h_corner_inset)` in logical pixels.
+    #[must_use]
+    pub fn scrollbar_corner_insets(
+        &self,
+        node_id: NodeId,
+        vis_rect: Rect,
+        has_v_bar: bool,
+        has_h_bar: bool,
+    ) -> (f32, f32) {
+        if has_v_bar && has_h_bar {
+            return (6.0, 6.0);
+        }
+        let mut v_inset: f32 = 0.0;
+        let mut h_inset: f32 = 0.0;
+        if has_h_bar
+            && !has_v_bar
+            && let Some(node) = self.get_node(node_id)
+        {
+            let self_barrier: bool = matches!(node.get_kind(), NodeKind::Portal)
+                || node.style_ref().layout_ref().get_position() == Position::Fixed;
+            if !self_barrier {
+                let mut cur: Option<NodeId> = node.parent_id();
+                while let Some(anc_id) = cur {
+                    let Some(anc) = self.get_node(anc_id) else {
+                        break;
+                    };
+                    if anc.style_ref().layout_ref().get_overflow() == Overflow::Scroll
+                        && let Some(anc_rect) = self.node_screen_bounds(anc_id)
+                    {
+                        let anc_bw: f32 = anc.style_ref().paint_ref().get_border().get_width();
+                        let anc_inner_right: f32 = anc_rect.right() - anc_bw;
+                        let anc_lb: LayoutBox = anc.get_layout_box();
+                        let anc_view_h: f32 = anc_lb.get_content_bounds().get_height().max(1.0);
+                        let anc_total_h: f32 = anc
+                            .virtual_scroll_metrics()
+                            .map(|(_, vh): (f32, f32)| vh)
+                            .unwrap_or_else(|| anc_lb.get_content_size().get_height());
+                        let anc_has_v: bool = (anc_total_h - anc_view_h).max(0.0) > 1.0
+                            && anc_rect.get_height() > 24.0;
+                        if anc_has_v && (anc_inner_right - vis_rect.right()).abs() <= 10.0 {
+                            h_inset = 8.0;
+                            break;
+                        }
+                    }
+                    let anc_barrier: bool = matches!(anc.get_kind(), NodeKind::Portal)
+                        || anc.style_ref().layout_ref().get_position() == Position::Fixed;
+                    if anc_barrier {
+                        break;
+                    }
+                    cur = anc.parent_id();
+                }
+            }
+        }
+        if has_v_bar
+            && !has_h_bar
+            && self.has_bottom_right_h_scroll_descendant(node_id, vis_rect, 4)
+        {
+            v_inset = 8.0;
+        }
+        (v_inset, h_inset)
     }
 
     /// Computes a conservative logical screen-space paint rectangle for `id` including ancestor scroll, transform, border, focus ring, and `3 * sigma` shadow halo.

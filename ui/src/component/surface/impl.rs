@@ -379,7 +379,12 @@ impl EuvSplitter {
     pub fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let theme_palette: ThemePalette = tokens.get_palette();
-        let ratio: f32 = self.get_ratio_percent().clamp(15.0, 85.0);
+        let raw_ratio: f32 = self.get_ratio_percent();
+        let ratio: f32 = if raw_ratio.is_nan() {
+            50.0
+        } else {
+            raw_ratio.clamp(15.0, 85.0)
+        };
         let primary: NodeId = self.get_primary();
         let secondary: NodeId = self.get_secondary();
         let parts: &EuvPartStyles = self.get_parts();

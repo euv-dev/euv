@@ -27,9 +27,9 @@ use euv_automation::VerifyProtocolReportV1;
 #[cfg(all(test, not(all(target_arch = "wasm32", feature = "guest-wasm"))))]
 use euv_automation::{
     AiA11yNode, AiAction, AiAnomalyKind, AiLayoutAnomaly, AiLayoutNode, AiRuntimeSnapshot,
-    AiSchemaRequest, AiSchemaResponse, UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyFinding,
-    UiAnomalyReport, UiAnomalySeverity, UiAutomator, UiSelector, UiTestReport, UiTestScript,
-    UiTestStep,
+    AiSchemaRequest, AiSchemaResponse, ClickAuditResult, UiAnomalyAuditConfig, UiAnomalyAuditor,
+    UiAnomalyFinding, UiAnomalyReport, UiAnomalyRule, UiAnomalySeverity, UiAutomator, UiSelector,
+    UiTestReport, UiTestScript, UiTestStep,
 };
 #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 use euv_automation::{AiAppHooks, AiSchemaProtocol, Value};
@@ -48,18 +48,19 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use std::{
+    collections::HashSet,
+    sync::mpsc::{self, Receiver, Sender},
+    thread::{self, yield_now},
+    time::{Duration, Instant},
+};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     env, fs,
     io::{Error, Read, Write},
     net::{SocketAddr, TcpListener},
     thread::{Builder, JoinHandle, spawn},
-};
-#[cfg(all(test, not(target_arch = "wasm32")))]
-use std::{
-    sync::mpsc::{self, Receiver, Sender},
-    thread::{self, yield_now},
-    time::{Duration, Instant},
 };
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use tokio::runtime;

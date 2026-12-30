@@ -78,6 +78,7 @@ unsafe impl GlobalAlloc for VerifyCountingAllocator {
 
 /// Scoped preservation of the live reactive runtime on single-threaded targets.
 #[cfg(target_arch = "wasm32")]
+/// Inherent implementation of [`VerifyReactivePreserveGuard`].
 impl VerifyReactivePreserveGuard {
     /// Suppresses reactive runtime resets performed by headless probes.
     ///
@@ -94,6 +95,7 @@ impl VerifyReactivePreserveGuard {
 
 /// Restores normal probe reset behavior when live preservation ends.
 #[cfg(target_arch = "wasm32")]
+/// Implements [`Drop`] for [`VerifyReactivePreserveGuard`].
 impl Drop for VerifyReactivePreserveGuard {
     /// Re-enables reactive runtime resets for subsequent headless probes.
     fn drop(&mut self) {
@@ -146,34 +148,18 @@ impl Drop for VerifyAllocGuard {
     }
 }
 
-/// Panic-safe spin acquisition for `VerifyRunLockGuard`.
+/// Panic-safe blocking mutex acquisition for `VerifyRunLockGuard`.
 impl VerifyRunLockGuard {
-    /// Acquires exclusive in-process verification ownership without lock poisoning risk.
+    /// Acquires exclusive in-process verification ownership using a blocking mutex, recovering cleanly from lock poison.
     ///
     /// # Returns
     ///
     /// - `Self` - Active run lock guard.
     #[must_use]
     pub(crate) fn acquire() -> Self {
-        while VERIFY_PROTOCOL_RUN_ACTIVE
-            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
-            spin_loop();
-        }
-        Self
-    }
-}
-
-/// Releases `VERIFY_PROTOCOL_RUN_ACTIVE` even across stack unwinding.
-impl Drop for VerifyRunLockGuard {
-    /// Clears the active run lock flag on scope exit.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Guard being dropped.
-    fn drop(&mut self) {
-        VERIFY_PROTOCOL_RUN_ACTIVE.store(false, Ordering::Release);
+        let mutex: &'static Mutex<()> = VERIFY_PROTOCOL_RUN_MUTEX.get_or_init(|| Mutex::new(()));
+        let guard: MutexGuard<'static, ()> = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+        Self { _guard: guard }
     }
 }
 
@@ -452,6 +438,10 @@ impl Default for InteractionLogicSuiteReport {
             ),
             boost_3d_dropout_count: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
             npc_3d_deadlock_count: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
+            fullscreen_parity_violations: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
+            fullscreen_close_click_failures: MeasuredValue::unobservable(
+                VERIFY_REASON_SUITE_SKIPPED,
+            ),
         }
     }
 }
@@ -481,6 +471,11 @@ impl Default for PerfNonRegressionSuiteReport {
             soak_frames_completed: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
             soak_live_node_drift: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
             soak_latency_p95_ms: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
+            fullscreen_open_p95_ms: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
+            fullscreen_idle_redraw_count: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
+            fullscreen_full_viewport_blur_count: MeasuredValue::unobservable(
+                VERIFY_REASON_SUITE_SKIPPED,
+            ),
         }
     }
 }

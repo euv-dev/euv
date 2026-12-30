@@ -802,3 +802,21 @@ pub(crate) const NS_DRAG_OPERATION_NONE: usize = 0;
 
 /// AppKit `NSDragOperationCopy` (`1`) indicating dragged files can be dropped onto the window.
 pub(crate) const NS_DRAG_OPERATION_COPY: usize = 1;
+
+/// Dynamic Objective-C `NSWindow` subclass name allowing borderless fullscreen windows to retain key and main status.
+pub(crate) const OBJC_CLS_EUV_NATIVE_WINDOW: &str = "EuvNativeWindow\0";
+
+/// Objective-C selector for `canBecomeKeyWindow` on `NSWindow`.
+pub(crate) const OBJC_SEL_CAN_BECOME_KEY_WINDOW: &str = "canBecomeKeyWindow\0";
+
+/// Objective-C selector for `canBecomeMainWindow` on `NSWindow`.
+pub(crate) const OBJC_SEL_CAN_BECOME_MAIN_WINDOW: &str = "canBecomeMainWindow\0";
+
+/// Objective-C selector for `visibleFrame` on `NSScreen`.
+pub(crate) const OBJC_SEL_VISIBLE_FRAME: &str = "visibleFrame\0";
+
+/// Objective-C selector for `safeAreaInsets` on `NSScreen` (macOS 12+).
+pub(crate) const OBJC_SEL_SAFE_AREA_INSETS: &str = "safeAreaInsets\0";
+
+/// Minimum top safe-area clearance in logical points during macOS fullscreen so headers and exit buttons sit below notch and auto-hide menu bar triggers.
+pub(crate) const MACOS_FULLSCREEN_MIN_TOP_INSET: f32 = 38.0;

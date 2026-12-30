@@ -347,6 +347,24 @@ class EuvGitHooksTests(unittest.TestCase):
             "    sys.exit(1)\n",
         )
         make_executable(
+            self.repo / "scripts/test/test-hot-update-e2e.py",
+            "#!/usr/bin/env python3\n"
+            "import os, sys\n"
+            "with open(os.environ['STUB_LOG'], 'a', encoding='utf-8') as fh:\n"
+            "    fh.write('test-hot-update-e2e.py\\n')\n"
+            "if os.environ.get('FAIL_PATTERN') == 'test-hot-update-e2e.py':\n"
+            "    sys.exit(1)\n",
+        )
+        make_executable(
+            self.repo / "scripts/test/test-automation-batch.py",
+            "#!/usr/bin/env python3\n"
+            "import os, sys\n"
+            "with open(os.environ['STUB_LOG'], 'a', encoding='utf-8') as fh:\n"
+            "    fh.write('test-automation-batch.py\\n')\n"
+            "if os.environ.get('FAIL_PATTERN') == 'test-automation-batch.py':\n"
+            "    sys.exit(1)\n",
+        )
+        make_executable(
             self.repo / "scripts/test/test-ui-stress-coverage.py",
             "#!/usr/bin/env python3\n"
             "import os, sys\n"
@@ -385,6 +403,16 @@ class EuvGitHooksTests(unittest.TestCase):
             "with open(os.environ['STUB_LOG'], 'a', encoding='utf-8') as fh:\n"
             "    fh.write('ui_verify.py showcase --suite quick\\n')\n"
             "if os.environ.get('FAIL_PATTERN') == 'ui_verify.py showcase --suite quick':\n"
+            "    sys.exit(1)\n",
+        )
+        self.write(
+            "scripts/test/automation_batch.py",
+            "import os, sys\n"
+            "assert sys.argv[1:5] == ['--tier', 'gate', '--with-guest-wasm', '--fail-fast']\n"
+            "assert sys.argv[5] == '--json-out' and sys.argv[6].endswith('.json')\n"
+            "with open(os.environ['STUB_LOG'], 'a', encoding='utf-8') as fh:\n"
+            "    fh.write('automation_batch.py --tier gate --with-guest-wasm --fail-fast\\n')\n"
+            "if os.environ.get('FAIL_PATTERN') == 'automation_batch.py --tier gate --with-guest-wasm --fail-fast':\n"
             "    sys.exit(1)\n",
         )
         self.write(
@@ -762,7 +790,10 @@ class EuvGitHooksTests(unittest.TestCase):
             "package_version.py",
             "test-githooks.py",
             "test-ui-verify.py",
+            "test-hot-update-e2e.py",
+            "test-automation-batch.py",
             "ui_verify.py showcase --suite quick",
+            "automation_batch.py --tier gate --with-guest-wasm --fail-fast",
             "cargo clippy -p euv-ui --no-default-features --all-targets -- -D warnings",
             "cargo clippy --all-features --workspace --all-targets -- -D warnings",
             "cargo clippy --manifest-path benchmarks/Cargo.toml --all-targets --no-default-features -- -D warnings",
@@ -812,7 +843,10 @@ class EuvGitHooksTests(unittest.TestCase):
             "package_version.py",
             "test-githooks.py",
             "test-ui-verify.py",
+            "test-hot-update-e2e.py",
+            "test-automation-batch.py",
             "ui_verify.py showcase --suite quick",
+            "automation_batch.py --tier gate --with-guest-wasm --fail-fast",
             "cargo clippy -p euv-ui --no-default-features",
             "cargo clippy --all-features --workspace",
             "cargo clippy --manifest-path benchmarks/Cargo.toml",
@@ -931,6 +965,7 @@ class EuvGitHooksTests(unittest.TestCase):
             "platform-checks": "ci-platforms-${{ matrix.group }}",
             "smoke": "ci-smoke",
             "stress": "ci-stress",
+            "automation-batch": "ci-automation-batch",
         }
         for key, lane in lanes.items():
             section = workflow.split(f"\n  {key}:\n", 1)[1]
@@ -947,7 +982,7 @@ class EuvGitHooksTests(unittest.TestCase):
         workflow = RUST_WORKFLOW.read_text(encoding="utf-8")
         def job(name):
             return re.split(r"^  [a-z0-9-]+:$", workflow.split(f"\n  {name}:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
-        for name in ("platform-checks", "smoke", "stress", "tests", "coverage"):
+        for name in ("platform-checks", "smoke", "stress", "automation-batch", "tests", "coverage"):
             self.assertIn(f"\n  {name}:\n", workflow)
             self.assertIn("needs: [check, clippy]", job(name))
         for wf in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
@@ -968,9 +1003,13 @@ class EuvGitHooksTests(unittest.TestCase):
             "python3 scripts/bench/ci-perf-ratchet.py --current dist/bench/stress-report.json --baseline benchmarks/observability/baselines/ci-perf-baseline.json",
             job("stress"),
         )
-        self.assertIn("needs: [platform-checks, smoke, stress]", job("build"))
+        self.assertIn(
+            "python3 -B scripts/test/automation_batch.py --tier gate --with-guest-wasm --fail-fast --json-out dist/automation/batch-report.json",
+            job("automation-batch"),
+        )
+        self.assertIn("needs: [platform-checks, smoke, stress, automation-batch]", job("build"))
         self.assertIn("if: always()", job("build"))
-        for key in ("platform-checks", "smoke", "stress"):
+        for key in ("platform-checks", "smoke", "stress", "automation-batch"):
             self.assertIn(f"needs.{key}.result", job("build"))
         self.assertIn("needs.build.result == 'success'", job("publish"))
 
@@ -1024,6 +1063,12 @@ class EuvGitHooksTests(unittest.TestCase):
             )
         self.assertIn("scripts/test/test-githooks.py", workflow_text)
         self.assertIn("scripts/test/test-ui-verify.py", workflow_text)
+        self.assertIn("scripts/test/test-hot-update-e2e.py", workflow_text)
+        self.assertIn("scripts/test/test-automation-batch.py", workflow_text)
+        self.assertIn("scripts/test/test-hot-update-e2e.py", hook_text)
+        self.assertIn("scripts/test/test-automation-batch.py", hook_text)
+        self.assertIn("python3 -B scripts/test/automation_batch.py --tier gate --with-guest-wasm --fail-fast", workflow_text)
+        self.assertIn('"scripts/test/automation_batch.py"', hook_text)
         self.assertIn("python3 -B scripts/test/ui_verify.py showcase --suite quick --json-out", workflow_text)
         self.assertIn("path: target/ui/quick.json", workflow_text)
         self.assertIn("--json-out target/ui/quick.json --timeout 900", workflow_text)

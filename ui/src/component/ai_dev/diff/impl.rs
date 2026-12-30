@@ -827,7 +827,7 @@ impl EuvDiffViewer {
     /// - `Vec<NodeId>` - Horizontally scrollable code rows.
     /// - `CodeThemePalette` - Resolved Eva palette.
     /// - `f32` - Exact fixed pinned gutter width in logical pixels.
-    /// - `bool` - `true` when mounted as a 50% flex half-pane inside Side-by-Side mode; `false` for full-width Unified mode.
+    /// - `(bool, bool)` - Tuple `(half_width, fill_parent_height)` controlling split-pane width and full-height bottom anchoring.
     /// - `TextSelectMode` - Selection behavior for code rows.
     ///
     /// # Returns
@@ -838,11 +838,12 @@ impl EuvDiffViewer {
         code_rows: Vec<NodeId>,
         eva: CodeThemePalette,
         gutter_width: f32,
-        half_width: bool,
+        layout_flags: (bool, bool),
         select_mode: TextSelectMode,
     ) -> NodeId {
+        let (half_width, fill_parent_height): (bool, bool) = layout_flags;
         let mut ctx: Context = Context::current();
-        let pane_st: Style = if half_width {
+        let mut pane_st: Style = if half_width {
             style! {
                 Flex::Grow(FlexFactor::One)
                 Flex::Shrink(FlexFactor::One)
@@ -863,6 +864,17 @@ impl EuvDiffViewer {
                 Layout::Overflow(Overflow::Hidden)
             }
         };
+        if fill_parent_height {
+            let _: &mut LayoutStyle = pane_st
+                .get_mut_layout()
+                .set_min_height(Length::Percent(100.0));
+            if !half_width {
+                let _: &mut LayoutStyle = pane_st
+                    .get_mut_layout()
+                    .set_flex_grow(1.0)
+                    .set_flex_shrink(0.0);
+            }
+        }
         let gutter_col_st: Style = style! {
             Width::Size(Length::Number(gutter_width))
             Width::Min(Length::Number(gutter_width))
@@ -879,7 +891,7 @@ impl EuvDiffViewer {
             Flex::Shrink(FlexFactor::None)
             Paint::Background(eva.get_border())
         };
-        let code_h_scroll_st: Style = style! {
+        let mut code_h_scroll_st: Style = style! {
             Flex::Direction(FlexDirection::Column)
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
@@ -887,14 +899,19 @@ impl EuvDiffViewer {
             Width::Min(Length::Number(0.0))
             Flex::AlignItems(AlignItems::Start)
             Layout::Overflow(Overflow::Scroll)
-            Space::Padding(Edges::new(0.0, 0.0, DIFF_HSCROLL_BOTTOM_PAD, 0.0))
         };
+        if fill_parent_height {
+            let _: &mut LayoutStyle = code_h_scroll_st
+                .get_mut_layout()
+                .set_min_height(Length::Percent(100.0));
+        }
         let code_col_st: Style = style! {
             Flex::Direction(FlexDirection::Column)
             Width::Min(Length::Percent(100.0))
             Flex::AlignItems(AlignItems::Stretch)
             Flex::Shrink(FlexFactor::None)
             Space::Gap(Length::Number(0.0))
+            Space::Padding(Edges::new(0.0, 0.0, DIFF_HSCROLL_BOTTOM_PAD, 0.0))
             Text::SelectMode(select_mode)
         };
         let mut gutter_col: NodeId = NodeId::default();
@@ -936,7 +953,7 @@ impl EuvDiffViewer {
     /// - `Signal<Vec<usize>>` - Expanded hunk index list signal.
     /// - `CodeLang` - Resolved syntax highlighting language.
     /// - `ThemeTokens` - Active theme tokens.
-    /// - `TextSelectMode` - Selection behavior for code rows.
+    /// - `(TextSelectMode, bool)` - Tuple `(select_mode, fill_parent_height)` for code row selection and full-height bottom anchoring.
     /// - `&CodeFindState` - Active find widget state for inline match highlights.
     ///
     /// # Returns
@@ -948,9 +965,10 @@ impl EuvDiffViewer {
         expanded_hunks_sig: Signal<Vec<usize>>,
         code_lang: CodeLang,
         tokens: ThemeTokens,
-        select_mode: TextSelectMode,
+        body_opts: (TextSelectMode, bool),
         find_state: &CodeFindState,
     ) -> NodeId {
+        let (select_mode, fill_parent_height): (TextSelectMode, bool) = body_opts;
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let mut gutter_rows: Vec<NodeId> = Vec::new();
         let mut code_rows: Vec<NodeId> = Vec::new();
@@ -1015,7 +1033,7 @@ impl EuvDiffViewer {
             code_rows,
             eva,
             DIFF_UNIFIED_GUTTER_COL_WIDTH,
-            false,
+            (false, fill_parent_height),
             select_mode,
         )
     }
@@ -1029,7 +1047,7 @@ impl EuvDiffViewer {
     /// - `Signal<Vec<usize>>` - Expanded hunk index list signal.
     /// - `CodeLang` - Resolved syntax highlighting language.
     /// - `ThemeTokens` - Active theme tokens.
-    /// - `TextSelectMode` - Selection behavior for code rows.
+    /// - `(TextSelectMode, bool)` - Tuple `(select_mode, fill_parent_height)` for code row selection and full-height bottom anchoring.
     /// - `&CodeFindState` - Active find widget state for inline match highlights.
     ///
     /// # Returns
@@ -1041,9 +1059,10 @@ impl EuvDiffViewer {
         expanded_hunks_sig: Signal<Vec<usize>>,
         code_lang: CodeLang,
         tokens: ThemeTokens,
-        select_mode: TextSelectMode,
+        body_opts: (TextSelectMode, bool),
         find_state: &CodeFindState,
     ) -> NodeId {
+        let (select_mode, fill_parent_height): (TextSelectMode, bool) = body_opts;
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let mut left_gutters: Vec<NodeId> = Vec::new();
         let mut left_codes: Vec<NodeId> = Vec::new();
@@ -1193,7 +1212,7 @@ impl EuvDiffViewer {
             left_codes,
             eva,
             DIFF_SIDE_GUTTER_COL_WIDTH,
-            true,
+            (true, fill_parent_height),
             select_mode,
         );
         let right_pane: NodeId = Self::mount_split_diff_pane(
@@ -1201,16 +1220,22 @@ impl EuvDiffViewer {
             right_codes,
             eva,
             DIFF_SIDE_GUTTER_COL_WIDTH,
-            true,
+            (true, fill_parent_height),
             select_mode,
         );
-        let split_row_st: Style = style! {
+        let mut split_row_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Stretch)
             Space::Gap(Length::Number(0.0))
             Layout::Overflow(Overflow::Hidden)
         };
+        if fill_parent_height {
+            let _: &mut LayoutStyle = split_row_st
+                .get_mut_layout()
+                .set_flex_grow(1.0)
+                .set_flex_shrink(0.0);
+        }
         let split_div_st: Style = style! {
             Width::Size(Length::Number(1.0))
             Flex::AlignSelf(AlignSelf::Stretch)
@@ -1451,7 +1476,10 @@ impl EuvDiffViewer {
             Layout::Overflow(Overflow::Hidden)
         };
         if fill_parent_height {
-            let _: &mut LayoutStyle = body_st.get_mut_layout().set_flex_grow(1.0);
+            let _: &mut LayoutStyle = body_st
+                .get_mut_layout()
+                .set_flex_grow(1.0)
+                .set_flex_basis(Length::Number(0.0));
         }
         if let Some(cap_h) = max_body_height {
             let _: &mut LayoutStyle = body_st
@@ -1902,7 +1930,7 @@ impl EuvDiffViewer {
                             expanded_hunks_sig,
                             code_lang,
                             tok,
-                            diff_select_mode,
+                            (diff_select_mode, fill_parent_height),
                             &find_state,
                         ));
                     } else {
@@ -1912,7 +1940,7 @@ impl EuvDiffViewer {
                             expanded_hunks_sig,
                             code_lang,
                             tok,
-                            diff_select_mode,
+                            (diff_select_mode, fill_parent_height),
                             &find_state,
                         ));
                     }

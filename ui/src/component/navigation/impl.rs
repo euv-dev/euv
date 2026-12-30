@@ -499,10 +499,40 @@ impl EuvTabs {
                         item_ov
                     };
                     tab_st = tab_st.with_overrides(init_tab_ov);
+                    let tab_count: usize = labels.len();
                     let tab_id: NodeId = tree.create_view(tab_st);
                     let click_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
                         let _: bool = active.set_if_changed(idx);
                     }));
+                    let key_handler: EventHandler =
+                        Rc::new(RefCell::new(move |ui_event: &Event| {
+                            if tab_count == 0 {
+                                return;
+                            }
+                            let EventKind::KeyDown(code, _) = ui_event.get_kind() else {
+                                return;
+                            };
+                            let cur: usize = active.get_untracked().min(tab_count - 1);
+                            match code {
+                                KeyCode::ArrowRight => {
+                                    let _: bool = active.set_if_changed((cur + 1) % tab_count);
+                                }
+                                KeyCode::ArrowLeft => {
+                                    let _: bool =
+                                        active.set_if_changed((cur + tab_count - 1) % tab_count);
+                                }
+                                KeyCode::Home => {
+                                    let _: bool = active.set_if_changed(0);
+                                }
+                                KeyCode::End => {
+                                    let _: bool = active.set_if_changed(tab_count - 1);
+                                }
+                                KeyCode::Enter | KeyCode::Space => {
+                                    let _: bool = active.set_if_changed(idx);
+                                }
+                                _ => {}
+                            }
+                        }));
                     let enter_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
                         let _: bool = hovered_tab.set_if_changed(Some(idx));
                     }));
@@ -514,6 +544,7 @@ impl EuvTabs {
                     if let Some(node) = tree.get_node_mut(tab_id) {
                         node.get_mut_handlers()
                             .set_on_click(Some(click_handler))
+                            .set_on_key_down(Some(key_handler))
                             .set_on_pointer_enter(Some(enter_handler))
                             .set_on_pointer_leave(Some(leave_handler));
                         node.get_mut_interaction().set_focusable(true);

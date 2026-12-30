@@ -10,14 +10,41 @@ pub const FULLSCREEN_BTN_EXIT_LABEL: &str = "Exit Fullscreen";
 /// Unified auto-reset delay in milliseconds before a clicked Copy button reverts from checkmark back to Copy.
 pub const COPY_FEEDBACK_RESET_MS: u64 = 1_800;
 
-/// Starting scale multiplier for fullscreen portal enter transitions (`0.96 -> 1.0`, monotonic zero overshoot).
-pub const FULLSCREEN_PORTAL_ENTER_SCALE: f32 = 0.96;
+/// Starting scale multiplier for fullscreen portal enter transitions (strictly `1.0` so `PaintPass` occlusion culling activates on Frame 0).
+pub const FULLSCREEN_PORTAL_ENTER_SCALE: f32 = 1.0;
 
-/// Target scale multiplier for fullscreen portal exit transitions (`1.0 -> 0.96`, monotonic zero overshoot).
-pub const FULLSCREEN_PORTAL_EXIT_SCALE: f32 = 0.96;
+/// Target scale multiplier for fullscreen portal exit transitions (strictly `1.0` to avoid full-viewport resize repaint storms).
+pub const FULLSCREEN_PORTAL_EXIT_SCALE: f32 = 1.0;
 
-/// Transition duration in seconds for unified fullscreen enter and exit animations (`180ms`, `MOTION_FAST_SECS`).
-pub const FULLSCREEN_PORTAL_TRANSITION_SECS: f32 = 0.18;
+/// Transition duration in seconds for lightweight inner fullscreen content fade-in (`140ms`).
+pub const FULLSCREEN_PORTAL_TRANSITION_SECS: f32 = 0.14;
+
+/// Minimum hit-target height in logical pixels for the prominent fullscreen exit pill button.
+pub const FULLSCREEN_EXIT_BTN_MIN_HEIGHT: f32 = 36.0;
+
+/// Minimum hit-target width in logical pixels for the prominent fullscreen exit pill button.
+pub const FULLSCREEN_EXIT_BTN_MIN_WIDTH: f32 = 36.0;
+
+/// Visible pill text label rendered beside the crisp close icon on `EuvFullscreenButton::exit`.
+pub const FULLSCREEN_EXIT_BTN_TEXT: &str = "Exit";
+
+/// Concise keyboard shortcut hint label displayed in fullscreen modal headers.
+pub const FULLSCREEN_ESC_HINT: &str = "Esc";
+
+/// Starting opacity for lightweight inner fullscreen content fade-in while the outer portal shell remains strictly opaque (`1.0`).
+pub(crate) const FULLSCREEN_PORTAL_CONTENT_ENTER_OPACITY: f32 = 0.88;
+
+/// Minimum border thickness in logical pixels for the high-contrast fullscreen exit pill button.
+pub(crate) const FULLSCREEN_EXIT_BORDER_MIN_WIDTH: f32 = 1.5;
+
+/// Minimum keyboard focus-ring width in logical pixels for fullscreen buttons.
+pub(crate) const FULLSCREEN_FOCUS_RING_MIN_WIDTH: f32 = 2.0;
+
+/// Horizontal gap in logical pixels between the close icon and `"Exit"` text inside the exit pill button.
+pub(crate) const FULLSCREEN_EXIT_ICON_TEXT_GAP: f32 = 6.0;
+
+/// Alpha overlay weight (`0..=255`) mixed from foreground onto border for high-contrast exit button borders.
+pub(crate) const FULLSCREEN_EXIT_BORDER_CONTRAST_ALPHA: u8 = 96;
 
 /// Normalized square icon coordinate grid dimension matching `EuvEChart` toolbox icons.
 pub(crate) const FULLSCREEN_BTN_GRID_UNITS: f32 = 24.0;

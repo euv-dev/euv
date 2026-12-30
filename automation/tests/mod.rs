@@ -8,6 +8,7 @@ mod dev_gate;
 mod diagnostics;
 mod e2e;
 mod orders;
+mod ui_component_audit;
 mod verify_protocol;
 
 use super::*;

@@ -2225,6 +2225,13 @@ pub(crate) fn mount_ai_dynamic_canvas2d(node: &AiDynamicNode, runtime: AiDynamic
             EventKind::KeyUp(c, _) => (*c, false),
             _ => return,
         };
+        if is_down
+            && matches!(code, KeyCode::Escape | KeyCode::Back)
+            && fullscreen_sig.get_untracked()
+        {
+            let _: bool = fullscreen_sig.set(false);
+            return;
+        }
         let Some(kname) = key_code_to_ai_key_name(code) else {
             return;
         };
@@ -2266,10 +2273,21 @@ pub(crate) fn mount_ai_dynamic_canvas2d(node: &AiDynamicNode, runtime: AiDynamic
             runtime.clone(),
         );
     }
+    let vp_sig: Signal<Size> = ctx.get_viewport_size();
+    let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let wrap_style_fn = move || -> Style {
         let live: ThemeTokens = use_live_tokens(base_tokens);
         let pal: ThemePalette = live.get_palette();
         if fullscreen_sig.get() {
+            let safe_lay: FullscreenSafeLayout =
+                resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
+            let hdr_pad: Edges = safe_lay.get_header_padding();
+            let fs_pad: Edges = Edges::new(
+                hdr_pad.get_top(),
+                hdr_pad.get_right(),
+                safe_lay.get_footer_padding().get_bottom(),
+                hdr_pad.get_left(),
+            );
             style! {
                 Layout::Position(Position::Fixed)
                 Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
@@ -2277,7 +2295,7 @@ pub(crate) fn mount_ai_dynamic_canvas2d(node: &AiDynamicNode, runtime: AiDynamic
                 Width::Size(Length::Percent(100.0))
                 Height::Size(Length::Percent(100.0))
                 Flex::Direction(FlexDirection::Column)
-                Space::Padding(Edges::all(SPACE_MD))
+                Space::Padding(fs_pad)
                 Space::Gap(Length::Number(SPACE_SM))
                 Paint::Background(pal.get_background())
                 Interact::StopScroll(Toggle::On)
@@ -2421,8 +2439,20 @@ pub(crate) fn mount_ai_dynamic_canvas2d(node: &AiDynamicNode, runtime: AiDynamic
         }
     };
     EuvFullscreenContext::bind(&ctx);
+    ctx.on_key(root, move |ev: &Event| {
+        if let EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _) = ev.get_kind()
+            && fullscreen_sig.get_untracked()
+        {
+            let _: bool = fullscreen_sig.set(false);
+        }
+    });
     let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
+    let in_enter_guard: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let in_enter_watch: Rc<Cell<bool>> = Rc::clone(&in_enter_guard);
+    let ctx_fs_sig: Signal<bool> = ctx.immersive_fullscreen_signal();
+    let global_fs_sig: Signal<bool> = EuvFullscreenContext::use_active();
+    let focus_scene: SceneHandle = ctx.get_scene().clone();
     let (fs_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         ReactiveRuntime::on_cleanup(move || {
             if fs_cleanup.replace(false) {
@@ -2434,11 +2464,29 @@ pub(crate) fn mount_ai_dynamic_canvas2d(node: &AiDynamicNode, runtime: AiDynamic
             AI_SCENE_OVERLAY_GAME2D,
             Z_INDEX_FULLSCREEN,
         );
+        let _: Effect = Effect::new(move || {
+            let global_active: bool = global_fs_sig.get();
+            let ctx_active: bool = ctx_fs_sig.get();
+            if !in_enter_watch.get()
+                && fullscreen_sig.get_untracked()
+                && (!global_active || !ctx_active)
+            {
+                let _: bool = fullscreen_sig.set(false);
+            }
+        });
         Effect::new(move || {
             if fullscreen_sig.get() {
                 if !fs_acquired.replace(true) {
+                    in_enter_guard.set(true);
                     EuvFullscreenContext::enter();
+                    in_enter_guard.set(false);
                 }
+                focus_scene.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.update_focus(Some(root));
+                    },
+                    (),
+                );
             } else if fs_acquired.replace(false) {
                 EuvFullscreenContext::exit();
             }
@@ -2446,6 +2494,9 @@ pub(crate) fn mount_ai_dynamic_canvas2d(node: &AiDynamicNode, runtime: AiDynamic
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(root) {
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
+            }
             mark_theme_owned(tree, &[root]);
             tree.attach_scope(root, dirty_scope);
             tree.attach_scope(root, fs_scope);
@@ -2688,35 +2739,43 @@ pub(crate) fn mount_ai_dynamic_viewport3d(
         }
     });
     let key_h: String = on_key_handler.trim().to_string();
-    if !key_h.is_empty() {
-        let rt_key: AiDynamicRuntime = runtime.clone();
-        let hk_3d: Rc<RefCell<BTreeSet<String>>> = Rc::clone(&held_keys);
-        ctx.on_key(canvas_node, move |ev: &Event| {
-            let (code, is_down): (KeyCode, bool) = match ev.get_kind() {
-                EventKind::KeyDown(c, _) => (*c, true),
-                EventKind::KeyUp(c, _) => (*c, false),
-                _ => return,
-            };
-            let Some(kname) = key_code_to_ai_key_name(code) else {
-                return;
-            };
-            let keys_val: Value = if let Ok(mut guard) = hk_3d.try_borrow_mut() {
-                if is_down {
-                    let _: bool = guard.insert(kname.clone());
-                } else {
-                    let _: bool = guard.remove(&kname);
-                }
-                held_keys_to_json(&guard)
+    let rt_key: AiDynamicRuntime = runtime.clone();
+    let hk_3d: Rc<RefCell<BTreeSet<String>>> = Rc::clone(&held_keys);
+    ctx.on_key(canvas_node, move |ev: &Event| {
+        let (code, is_down): (KeyCode, bool) = match ev.get_kind() {
+            EventKind::KeyDown(c, _) => (*c, true),
+            EventKind::KeyUp(c, _) => (*c, false),
+            _ => return,
+        };
+        if is_down
+            && matches!(code, KeyCode::Escape | KeyCode::Back)
+            && fullscreen_sig.get_untracked()
+        {
+            let _: bool = fullscreen_sig.set(false);
+            return;
+        }
+        if key_h.is_empty() {
+            return;
+        }
+        let Some(kname) = key_code_to_ai_key_name(code) else {
+            return;
+        };
+        let keys_val: Value = if let Ok(mut guard) = hk_3d.try_borrow_mut() {
+            if is_down {
+                let _: bool = guard.insert(kname.clone());
             } else {
-                Value::Object(Map::new())
-            };
-            let mut map: BTreeMap<String, Value> = BTreeMap::new();
-            let _: Option<Value> = map.insert(AI_EV_KEY.to_string(), Value::String(kname));
-            let _: Option<Value> = map.insert(AI_EV_DOWN.to_string(), Value::Bool(is_down));
-            let _: Option<Value> = map.insert(AI_EV_KEYS.to_string(), keys_val);
-            dispatch_ai_scene_handler(&rt_key, &key_h, map, (400.0, h));
-        });
-    }
+                let _: bool = guard.remove(&kname);
+            }
+            held_keys_to_json(&guard)
+        } else {
+            Value::Object(Map::new())
+        };
+        let mut map: BTreeMap<String, Value> = BTreeMap::new();
+        let _: Option<Value> = map.insert(AI_EV_KEY.to_string(), Value::String(kname));
+        let _: Option<Value> = map.insert(AI_EV_DOWN.to_string(), Value::Bool(is_down));
+        let _: Option<Value> = map.insert(AI_EV_KEYS.to_string(), keys_val);
+        dispatch_ai_scene_handler(&rt_key, &key_h, map, (400.0, h));
+    });
     let paint_scene: SceneHandle = ctx.get_scene().clone();
     let rt_dirty: AiDynamicRuntime = runtime.clone();
     let (vp_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -2777,11 +2836,22 @@ pub(crate) fn mount_ai_dynamic_viewport3d(
     if *allow_fullscreen {
         head_right.push(EuvFullscreenButton::toggle(fullscreen_sig, base_tokens).mount());
     }
+    let vp_sig: Signal<Size> = ctx.get_viewport_size();
+    let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let card_style_fn = move || -> Style {
         let live: ThemeTokens = use_live_tokens(base_tokens);
         let pal: ThemePalette = live.get_palette();
         let geom: ThemeGeometry = live.get_geometry();
         if fullscreen_sig.get() {
+            let safe_lay: FullscreenSafeLayout =
+                resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
+            let hdr_pad: Edges = safe_lay.get_header_padding();
+            let fs_pad: Edges = Edges::new(
+                hdr_pad.get_top(),
+                hdr_pad.get_right(),
+                safe_lay.get_footer_padding().get_bottom(),
+                hdr_pad.get_left(),
+            );
             style! {
                 Layout::Position(Position::Fixed)
                 Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
@@ -2789,7 +2859,7 @@ pub(crate) fn mount_ai_dynamic_viewport3d(
                 Width::Size(Length::Percent(100.0))
                 Height::Size(Length::Percent(100.0))
                 Flex::Direction(FlexDirection::Column)
-                Space::Padding(Edges::all(SPACE_MD))
+                Space::Padding(fs_pad)
                 Space::Gap(Length::Number(SPACE_SM))
                 Paint::Background(pal.get_background())
                 Interact::StopScroll(Toggle::On)
@@ -2856,8 +2926,20 @@ pub(crate) fn mount_ai_dynamic_viewport3d(
         }
     };
     EuvFullscreenContext::bind(&ctx);
+    ctx.on_key(vp_card, move |ev: &Event| {
+        if let EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _) = ev.get_kind()
+            && fullscreen_sig.get_untracked()
+        {
+            let _: bool = fullscreen_sig.set(false);
+        }
+    });
     let vp_fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let vp_fs_cleanup: Rc<Cell<bool>> = Rc::clone(&vp_fs_acquired);
+    let vp_in_enter_guard: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let vp_in_enter_watch: Rc<Cell<bool>> = Rc::clone(&vp_in_enter_guard);
+    let vp_ctx_fs_sig: Signal<bool> = ctx.immersive_fullscreen_signal();
+    let vp_global_fs_sig: Signal<bool> = EuvFullscreenContext::use_active();
+    let vp_focus_scene: SceneHandle = ctx.get_scene().clone();
     let (vp_fs_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         ReactiveRuntime::on_cleanup(move || {
             if vp_fs_cleanup.replace(false) {
@@ -2869,11 +2951,29 @@ pub(crate) fn mount_ai_dynamic_viewport3d(
             AI_SCENE_OVERLAY_VIEWPORT3D,
             Z_INDEX_FULLSCREEN,
         );
+        let _: Effect = Effect::new(move || {
+            let global_active: bool = vp_global_fs_sig.get();
+            let ctx_active: bool = vp_ctx_fs_sig.get();
+            if !vp_in_enter_watch.get()
+                && fullscreen_sig.get_untracked()
+                && (!global_active || !ctx_active)
+            {
+                let _: bool = fullscreen_sig.set(false);
+            }
+        });
         Effect::new(move || {
             if fullscreen_sig.get() {
                 if !vp_fs_acquired.replace(true) {
+                    vp_in_enter_guard.set(true);
                     EuvFullscreenContext::enter();
+                    vp_in_enter_guard.set(false);
                 }
+                vp_focus_scene.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.update_focus(Some(vp_card));
+                    },
+                    (),
+                );
             } else if vp_fs_acquired.replace(false) {
                 EuvFullscreenContext::exit();
             }
@@ -2881,6 +2981,9 @@ pub(crate) fn mount_ai_dynamic_viewport3d(
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(vp_card) {
+                let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
+            }
             mark_theme_owned(tree, &[vp_card]);
             tree.attach_scope(vp_card, vp_scope);
             tree.attach_scope(vp_card, vp_fs_scope);

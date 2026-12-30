@@ -42,6 +42,16 @@ pub enum UiAnomalyRule {
     OrphanInputActionButton,
     /// Large unexplained interior blank void exists inside a styled container card between or after visible content.
     InteriorBlankVoid,
+    /// Immersive or OS window fullscreen state disagrees with visible active `Z_INDEX_FULLSCREEN` portals.
+    FullscreenStateParity,
+    /// Portal or overlay `DrawCommand::BackdropBlur` covers an excessive fraction (`>= 25%`) of the viewport.
+    ExcessiveBackdropBlur,
+    /// Visible interactive button inside an active portal (such as a fullscreen exit/close button) is occluded at its center hit-test point.
+    OccludedInteractiveControl,
+    /// Settled static surface continues emitting dirty frames or redraws after idle settle.
+    ContinuousDirtyFrames,
+    /// Scrollbar thumb drifts from its visible scroll container edge, is clipped out, overlaps a perpendicular scrollbar at the bottom-right corner, or shifts across scroll positions.
+    ScrollbarAlignmentDrift,
 }
 
 /// Severity classification assigned to each `UiAnomalyFinding`.

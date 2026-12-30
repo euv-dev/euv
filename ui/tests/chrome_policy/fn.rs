@@ -273,7 +273,7 @@ fn fullscreen_safe_layout_protects_large_display_corners_and_preserves_desktop()
     assert_eq!(desktop.get_corner_clearance(), 0.0);
     assert_eq!(
         desktop.get_header_padding(),
-        Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD)
+        Edges::new(SPACE_MD, SPACE_MD, SPACE_SM, SPACE_MD)
     );
     let duo_right: FullscreenSafeLayout = resolve_fullscreen_safe_layout(
         Size::new(466.0, 678.0),
@@ -4268,7 +4268,7 @@ fn mobile_web_bottom_only_safe_area_keeps_top_header_flush_without_breaking_cuto
         assert_eq!(fs_layout.get_corner_clearance(), 0.0);
         assert_eq!(
             fs_layout.get_header_padding(),
-            Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD)
+            Edges::new(SPACE_MD, SPACE_MD, SPACE_SM, SPACE_MD)
         );
         assert!(
             (fs_layout.get_footer_padding().get_bottom() - (bottom_inset + SPACE_SM)).abs() < 0.01

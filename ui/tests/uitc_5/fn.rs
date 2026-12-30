@@ -628,7 +628,8 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
                     element_style.get_paint().get_pointer_events(),
                     PointerEvents::None
                 );
-                assert_eq!(element_style.get_layout().get_display(), Display::Flex);
+                assert_eq!(element_style.get_layout().get_display(), Display::None);
+                assert!((element_style.get_paint().get_opacity() - 0.0).abs() < 0.001);
             },
             (),
         );

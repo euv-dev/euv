@@ -411,6 +411,7 @@ impl EuvMermaid {
                 modal_scroll_st
                 Flex::Grow(FlexFactor::One)
                 Flex::Shrink(FlexFactor::One)
+                Flex::Basis(Length::Number(0.0))
                 Height::Min(Length::Number(0.0))
                 Width::Size(Length::Percent(100.0))
                 Flex::AlignItems(AlignItems::Start)
@@ -465,6 +466,7 @@ impl EuvMermaid {
                         style: scroll_secondary_style
                         canvas {
                             node_ref: modal_canvas_node
+                            caching: CanvasCaching::RetainedStatic
                             style: canvas_quaternary_style
                             painter: paint_modal
                         }
@@ -475,7 +477,15 @@ impl EuvMermaid {
             let handle_safe: SceneHandle = ctx_fs_copy.get_scene().clone();
             let handle_zoom: SceneHandle = handle_safe.clone();
             let handle_modal_copy: SceneHandle = handle_safe.clone();
+            let handle_modal_theme: SceneHandle = handle_safe.clone();
+            let prev_modal_theme: Cell<ThemeKey> = Cell::new(live_tok.key());
             let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                let _: Effect = Effect::new(move || {
+                    let next_theme_key: ThemeKey = use_live_tokens(base_tokens).key();
+                    if prev_modal_theme.replace(next_theme_key) != next_theme_key {
+                        handle_modal_theme.mark_dirty(modal_canvas_node, DIRTY_PAINT);
+                    }
+                });
                 let _: Effect = Effect::new(move || {
                     let is_copied: bool = copied_sig.get();
                     let next_label: &str = if is_copied {
@@ -507,8 +517,8 @@ impl EuvMermaid {
                     .max(240.0);
                     let fit_w: f32 = avail_w.max(modal_base_w);
                     let fit_h: f32 = (fit_w * modal_aspect_ratio).max(160.0);
-                    let next_w: f32 = (fit_w * depth_z).max(240.0);
-                    let next_h: f32 = (fit_h * depth_z).max(160.0);
+                    let next_w: Length = Length::Number((fit_w * depth_z).max(240.0));
+                    let next_h: Length = Length::Number((fit_h * depth_z).max(160.0));
                     if !fs_open.get_untracked() {
                         return;
                     }
@@ -519,9 +529,11 @@ impl EuvMermaid {
                             if let Some(node_entry) = tree.get_node_mut(modal_canvas_node) {
                                 let lay: &mut LayoutStyle =
                                     node_entry.get_mut_style().get_mut_layout();
-                                lay.set_width(Length::Number(next_w))
-                                    .set_height(Length::Number(next_h));
-                                tree.mark_dirty(modal_canvas_node, dirty_l | DIRTY_PAINT);
+                                if lay.get_width() != next_w || lay.get_height() != next_h {
+                                    let _: &mut LayoutStyle =
+                                        lay.set_width(next_w).set_height(next_h);
+                                    tree.mark_dirty(modal_canvas_node, dirty_l | DIRTY_PAINT);
+                                }
                             }
                             tree.set_text(zoom_reset_txt, pct_label);
                         },
@@ -531,28 +543,32 @@ impl EuvMermaid {
                 Effect::new(move || {
                     let fs_lay: FullscreenSafeLayout =
                         resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
+                    let next_hdr_pad: Edges = fs_lay.get_header_padding();
                     let fs_body: Edges = fs_lay.get_body_padding();
+                    let next_body_pad: Edges = Edges::new(
+                        SPACE_MD,
+                        SPACE_MD + fs_body.get_right(),
+                        SPACE_MD + fs_body.get_bottom(),
+                        SPACE_MD + fs_body.get_left(),
+                    );
                     handle_safe.with_write(
                         |tree: &mut SceneTree| {
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             if let Some(normal_vec) = tree.get_node_mut(top_bar_node) {
-                                normal_vec
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_padding(fs_lay.get_header_padding());
-                                tree.mark_dirty(top_bar_node, dirty_l | DIRTY_PAINT);
+                                let lay: &mut LayoutStyle =
+                                    normal_vec.get_mut_style().get_mut_layout();
+                                if lay.get_padding() != next_hdr_pad {
+                                    let _: &mut LayoutStyle = lay.set_padding(next_hdr_pad);
+                                    tree.mark_dirty(top_bar_node, dirty_l | DIRTY_PAINT);
+                                }
                             }
                             if let Some(total_len) = tree.get_node_mut(body_scroll_node) {
-                                total_len
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_padding(Edges::new(
-                                        SPACE_MD,
-                                        SPACE_MD + fs_body.get_right(),
-                                        SPACE_MD + fs_body.get_bottom(),
-                                        SPACE_MD + fs_body.get_left(),
-                                    ));
-                                tree.mark_dirty(body_scroll_node, dirty_l | DIRTY_PAINT);
+                                let lay: &mut LayoutStyle =
+                                    total_len.get_mut_style().get_mut_layout();
+                                if lay.get_padding() != next_body_pad {
+                                    let _: &mut LayoutStyle = lay.set_padding(next_body_pad);
+                                    tree.mark_dirty(body_scroll_node, dirty_l | DIRTY_PAINT);
+                                }
                             }
                         },
                         (),
@@ -570,6 +586,7 @@ impl EuvMermaid {
             modal_panel
         };
         let mut fs_portal: NodeId = NodeId::default();
+        let mut inline_canvas_node: NodeId = NodeId::default();
         let (inline_copy_btn, inline_copy_icon): (NodeId, NodeId) =
             EuvFullscreenButton::mount_toolbar_icon_button(
                 base_tokens,
@@ -740,6 +757,8 @@ impl EuvMermaid {
                 scroll {
                     style: scroll_style
                     canvas {
+                        node_ref: inline_canvas_node
+                        caching: CanvasCaching::RetainedStatic
                         style: canvas_secondary_style
                         painter: paint_inline
                     }
@@ -750,8 +769,29 @@ impl EuvMermaid {
                 }
             }
         };
+        let on_fs_key: EventHandler = Rc::new(RefCell::new(move |ui_event: &Event| {
+            if matches!(
+                ui_event.get_kind(),
+                EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+            ) && fs_open.get_untracked()
+            {
+                let _: bool = fs_open.set_if_changed(false);
+            }
+        }));
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(fs_portal) {
+                    let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
+                    let _: &mut EventHandlers =
+                        node.get_mut_handlers().set_on_key_down(Some(on_fs_key));
+                }
+            },
+            (),
+        );
         let handle: SceneHandle = ctx.get_scene().clone();
         let handle_copy: SceneHandle = handle.clone();
+        let handle_inline_theme: SceneHandle = handle.clone();
+        let prev_inline_theme: Cell<ThemeKey> = Cell::new(tokens.key());
         let ctx_build: Context = ctx.clone();
         let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -786,6 +826,12 @@ impl EuvMermaid {
                     (),
                 );
             });
+            let _: Effect = Effect::new(move || {
+                let next_theme_key: ThemeKey = use_live_tokens(base_tokens).key();
+                if prev_inline_theme.replace(next_theme_key) != next_theme_key {
+                    handle_inline_theme.mark_dirty(inline_canvas_node, DIRTY_PAINT);
+                }
+            });
             let _: Effect = EuvOverlayStack::bind_signal(
                 fs_open,
                 MERMAID_FULLSCREEN_OVERLAY_NAME,
@@ -793,13 +839,15 @@ impl EuvMermaid {
             );
             let vp_sig: Signal<Size> = ctx_build.get_viewport_size();
             let handle_vp: SceneHandle = handle.clone();
-            let vp_first_run: Cell<bool> = Cell::new(true);
+            let prev_vp: Rc<Cell<Size>> = Rc::new(Cell::new(vp_sig.get_untracked()));
+            let prev_vp_enter: Rc<Cell<Size>> = Rc::clone(&prev_vp);
             let _: Effect = Effect::new(move || {
                 let box_size: Size = vp_sig.get();
                 let is_open: bool = fs_open.get();
-                if vp_first_run.replace(false) || !is_open {
+                if !is_open || box_size == prev_vp.get() {
                     return;
                 }
+                prev_vp.set(box_size);
                 let next_w: Length = Length::Number(box_size.get_width().max(1.0));
                 let next_h: Length = Length::Number(box_size.get_height().max(1.0));
                 handle_vp.with_write(
@@ -868,9 +916,7 @@ impl EuvMermaid {
                     saw_ctx_reset.set(false);
                     let live_eva: CodeThemePalette =
                         CodeThemePalette::resolve(live_tokens_untracked(base_tokens).get_mode());
-                    let vp_now: Size = vp_sig.get_untracked();
-                    let vw: f32 = vp_now.get_width().max(1.0);
-                    let vh: f32 = vp_now.get_height().max(1.0);
+                    prev_vp_enter.set(vp_sig.get_untracked());
                     let modal_panel: NodeId = Context::with(ctx_build.clone(), &build_fs_panel);
                     let portal_shown: bool = modal_panel != NodeId::default()
                         && handle.with_write(
@@ -887,14 +933,16 @@ impl EuvMermaid {
                                     element_style
                                         .get_mut_layout()
                                         .set_display(Display::Flex)
-                                        .set_width(Length::Number(vw))
-                                        .set_height(Length::Number(vh));
+                                        .set_width(Length::Percent(100.0))
+                                        .set_height(Length::Percent(100.0));
                                     element_style
                                         .get_mut_paint()
                                         .set_background(Some(live_eva.get_background()))
                                         .set_pointer_events(PointerEvents::Auto);
                                 }
                                 animate_fullscreen_portal_enter(tree, fs_portal);
+                                let _: Vec<(EventHandler, Event)> =
+                                    tree.update_focus(Some(fs_portal));
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                                 Context::notify_frame_needed();

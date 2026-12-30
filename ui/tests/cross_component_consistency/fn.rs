@@ -3238,22 +3238,35 @@ fn euv_code_block_fullscreen_300_lines_scrolls_to_bottom_horizontally_and_update
     let _: FrameStats = app.step_frame().unwrap();
     app.dispatch_window_event(WindowEvent::Resized(wid, 720, 480, 1.0));
     let _: FrameStats = app.step_frame().unwrap();
-    let (portal_w, portal_h, body_pad_bottom): (Length, Length, f32) = app.get_scene().with_read(
-        |tree: &SceneTree| {
-            let p_lay: LayoutStyle = tree.get_node(portal).unwrap().style_ref().get_layout();
-            let b_pad: Edges = tree
-                .get_node(body_scroll)
-                .unwrap()
-                .style_ref()
-                .get_layout()
-                .get_padding();
-            (p_lay.get_width(), p_lay.get_height(), b_pad.get_bottom())
-        },
-        (Length::Auto, Length::Auto, 0.0),
-    );
+    let (portal_w, portal_h, body_pad_bottom, code_col_pad_bottom): (Length, Length, f32, f32) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let p_lay: LayoutStyle = tree.get_node(portal).unwrap().style_ref().get_layout();
+                let b_pad: Edges = tree
+                    .get_node(body_scroll)
+                    .unwrap()
+                    .style_ref()
+                    .get_layout()
+                    .get_padding();
+                let inner_pad_b: f32 = tree
+                    .children_iter(code_h_scroll)
+                    .next()
+                    .and_then(|cid: NodeId| tree.get_node(cid))
+                    .map(|n: &SceneNode| n.style_ref().get_layout().get_padding().get_bottom())
+                    .unwrap_or(0.0);
+                (
+                    p_lay.get_width(),
+                    p_lay.get_height(),
+                    b_pad.get_bottom(),
+                    inner_pad_b,
+                )
+            },
+            (Length::Auto, Length::Auto, 0.0, 0.0),
+        );
     assert_eq!(portal_w, Length::Number(720.0));
     assert_eq!(portal_h, Length::Number(480.0));
-    assert!(body_pad_bottom >= SPACE_MD + 20.0 - 0.5);
+    assert!(body_pad_bottom.abs() < 0.01);
+    assert!(code_col_pad_bottom >= SPACE_MD + 20.0 - 0.5);
     EuvOverlayStack::dismiss_all();
     reset_fullscreen_state();
     clear_provided_theme();

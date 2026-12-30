@@ -1114,6 +1114,7 @@ impl EuvEChart {
                 modal_scroll_st
                 Flex::Grow(FlexFactor::One)
                 Flex::Shrink(FlexFactor::One)
+                Flex::Basis(Length::Number(0.0))
                 Height::Min(Length::Number(0.0))
                 Width::Size(Length::Percent(100.0))
                 Space::Padding(Edges::new(
@@ -1164,10 +1165,6 @@ impl EuvEChart {
                 }
             };
             body_scroll_cell.set(body_host_node);
-            let scene_modal_scroll: WeakSceneHandle = local_fs_ctx.get_scene().downgrade();
-            local_fs_ctx.on_scroll(body_host_node, move |_: &Event| {
-                scene_modal_scroll.mark_dirty(modal_canvas, DIRTY_PAINT);
-            });
             if interactive {
                 let mut modal_wiring: ChartPointerWiring = ChartPointerWiring::new(
                     modal_canvas,
@@ -1241,33 +1238,41 @@ impl EuvEChart {
                     let next_w: f32 = avail_w * depth_z;
                     let next_h: f32 = base_h * depth_z;
                     let pct_label: String = format!("{}%", (depth_z * 100.0).round() as u32);
+                    let next_body_pad: Edges = Edges::new(
+                        SPACE_XS,
+                        fs_body.get_right(),
+                        fs_body.get_bottom(),
+                        fs_body.get_left(),
+                    );
+                    let next_w_len: Length = Length::Number(next_w);
+                    let next_h_len: Length = Length::Number(next_h);
                     handle_safe.with_write(
                         |tree: &mut SceneTree| {
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             if let Some(item_count) = tree.get_node_mut(top_bar_node) {
-                                item_count
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_padding(fs_head);
-                                tree.mark_dirty(top_bar_node, dirty_l | DIRTY_PAINT);
+                                let lay: &mut LayoutStyle =
+                                    item_count.get_mut_style().get_mut_layout();
+                                if lay.get_padding() != fs_head {
+                                    let _: &mut LayoutStyle = lay.set_padding(fs_head);
+                                    tree.mark_dirty(top_bar_node, dirty_l | DIRTY_PAINT);
+                                }
                             }
                             if let Some(node_entry) = tree.get_node_mut(body_host_node) {
-                                node_entry.get_mut_style().get_mut_layout().set_padding(
-                                    Edges::new(
-                                        SPACE_XS,
-                                        fs_body.get_right(),
-                                        fs_body.get_bottom(),
-                                        fs_body.get_left(),
-                                    ),
-                                );
-                                tree.mark_dirty(body_host_node, dirty_l | DIRTY_PAINT);
+                                let lay: &mut LayoutStyle =
+                                    node_entry.get_mut_style().get_mut_layout();
+                                if lay.get_padding() != next_body_pad {
+                                    let _: &mut LayoutStyle = lay.set_padding(next_body_pad);
+                                    tree.mark_dirty(body_host_node, dirty_l | DIRTY_PAINT);
+                                }
                             }
                             if let Some(normal_vec) = tree.get_node_mut(modal_canvas) {
                                 let lay: &mut LayoutStyle =
                                     normal_vec.get_mut_style().get_mut_layout();
-                                lay.set_width(Length::Number(next_w))
-                                    .set_height(Length::Number(next_h));
-                                tree.mark_dirty(modal_canvas, dirty_l | DIRTY_PAINT);
+                                if lay.get_width() != next_w_len || lay.get_height() != next_h_len {
+                                    let _: &mut LayoutStyle =
+                                        lay.set_width(next_w_len).set_height(next_h_len);
+                                    tree.mark_dirty(modal_canvas, dirty_l | DIRTY_PAINT);
+                                }
                             }
                             tree.set_text(zoom_reset_txt, pct_label);
                         },
@@ -1543,6 +1548,25 @@ impl EuvEChart {
                 .set_enable_drag(has_data_zoom);
             wire_chart_pointer_events(&mut ctx, inline_wiring);
         }
+        let on_fs_key: EventHandler = Rc::new(RefCell::new(move |ui_event: &Event| {
+            if matches!(
+                ui_event.get_kind(),
+                EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+            ) && fs_open.get_untracked()
+            {
+                let _: bool = fs_open.set_if_changed(false);
+            }
+        }));
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(fs_portal) {
+                    let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
+                    let _: &mut EventHandlers =
+                        node.get_mut_handlers().set_on_key_down(Some(on_fs_key));
+                }
+            },
+            (),
+        );
         let scene_dirty: SceneHandle = ctx.get_scene().clone();
         let scene_fs: SceneHandle = ctx.get_scene().clone();
         let ctx_build: Context = ctx.clone();
@@ -1750,24 +1774,27 @@ impl EuvEChart {
             }
             let vp_sig: Signal<Size> = ctx_build.get_viewport_size();
             let scene_vp: SceneHandle = scene_fs.clone();
+            let prev_vp: Rc<Cell<Size>> = Rc::new(Cell::new(vp_sig.get_untracked()));
+            let prev_vp_enter: Rc<Cell<Size>> = Rc::clone(&prev_vp);
             let _: Effect = Effect::new(move || {
                 let viewport_size: Size = vp_sig.get();
-                if !fs_open.get() {
+                if !fs_open.get() || viewport_size == prev_vp.get() {
                     return;
                 }
-                let vw: f32 = viewport_size.get_width().max(1.0);
-                let vh: f32 = viewport_size.get_height().max(1.0);
+                prev_vp.set(viewport_size);
+                let next_w: Length = Length::Number(viewport_size.get_width().max(1.0));
+                let next_h: Length = Length::Number(viewport_size.get_height().max(1.0));
                 scene_vp.with_write(
                     |scene_tree: &mut SceneTree| {
                         if let Some(item_count_slot) = scene_tree.get_node_mut(fs_portal) {
-                            item_count_slot
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_width(Length::Number(vw))
-                                .set_height(Length::Number(vh));
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            scene_tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                            Context::notify_frame_needed();
+                            let lay: &mut LayoutStyle =
+                                item_count_slot.get_mut_style().get_mut_layout();
+                            if lay.get_width() != next_w || lay.get_height() != next_h {
+                                let _: &mut LayoutStyle = lay.set_width(next_w).set_height(next_h);
+                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                scene_tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                                Context::notify_frame_needed();
+                            }
                         }
                     },
                     (),
@@ -1822,9 +1849,7 @@ impl EuvEChart {
                     saw_ctx_reset.set(false);
                     let live_bg: Color =
                         live_tokens_untracked(base_tokens).get_palette().get_card();
-                    let vp_now: Size = vp_sig.get_untracked();
-                    let vw: f32 = vp_now.get_width().max(1.0);
-                    let vh: f32 = vp_now.get_height().max(1.0);
+                    prev_vp_enter.set(vp_sig.get_untracked());
                     let panel: NodeId = Context::with(ctx_build.clone(), &build_fs_panel);
                     let portal_shown: bool = panel != NodeId::default()
                         && scene_fs.with_write(
@@ -1842,8 +1867,8 @@ impl EuvEChart {
                                     computed_style_next
                                         .get_mut_layout()
                                         .set_display(Display::Flex)
-                                        .set_width(Length::Number(vw))
-                                        .set_height(Length::Number(vh));
+                                        .set_width(Length::Percent(100.0))
+                                        .set_height(Length::Percent(100.0));
                                     computed_style_next
                                         .get_mut_paint()
                                         .set_background(Some(live_bg))
@@ -1854,6 +1879,8 @@ impl EuvEChart {
                                     );
                                 }
                                 animate_fullscreen_portal_enter(tree, fs_portal);
+                                let _: Vec<(EventHandler, Event)> =
+                                    tree.update_focus(Some(fs_portal));
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                                 Context::notify_frame_needed();

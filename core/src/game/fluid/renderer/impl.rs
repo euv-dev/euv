@@ -110,6 +110,18 @@ impl LiquidOpticalRenderer {
             .round()
             .clamp(FLUID_RENDER_MIN_DIM as f32, FLUID_RENDER_MAX_DIM as f32)
             as u32;
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let max_w: f32 = 320.0;
+            let max_h: f32 = 180.0;
+            if rw > 320 || rh > 180 {
+                let fit: f32 = (max_w / (rw as f32)).min(max_h / (rh as f32)).min(1.0);
+                return (
+                    ((rw as f32) * fit).round().clamp(32.0, max_w) as u32,
+                    ((rh as f32) * fit).round().clamp(32.0, max_h) as u32,
+                );
+            }
+        }
         (rw, rh)
     }
 
@@ -1226,8 +1238,27 @@ impl LiquidOpticalRenderer {
         height: u32,
         rgba_out: &mut Vec<u8>,
     ) -> (u32, u32) {
-        let out_w: usize = width.clamp(32, 4096) as usize;
-        let out_h: usize = height.clamp(32, 4096) as usize;
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        let (out_w, out_h): (usize, usize) = {
+            let clamped_w: u32 = width.clamp(32, 4096);
+            let clamped_h: u32 = height.clamp(32, 4096);
+            if clamped_w > 320 || clamped_h > 180 {
+                let fit: f32 = (320.0 / (clamped_w as f32))
+                    .min(180.0 / (clamped_h as f32))
+                    .min(1.0);
+                (
+                    ((clamped_w as f32) * fit).round().clamp(32.0, 320.0) as usize,
+                    ((clamped_h as f32) * fit).round().clamp(32.0, 180.0) as usize,
+                )
+            } else {
+                (clamped_w as usize, clamped_h as usize)
+            }
+        };
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        let (out_w, out_h): (usize, usize) = (
+            width.clamp(32, 4096) as usize,
+            height.clamp(32, 4096) as usize,
+        );
         let needed: usize = out_w * out_h * 4;
         if rgba_out.len() != needed {
             rgba_out.resize(needed, 255);

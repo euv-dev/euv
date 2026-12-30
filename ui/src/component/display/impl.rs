@@ -287,7 +287,12 @@ impl EuvProgress {
                 .get_mut_layout()
                 .set_height(Length::Number(clamped));
         }
-        let frac: f32 = self.get_value().clamp(0.0, 1.0);
+        let raw_val: f32 = self.get_value();
+        let frac: f32 = if raw_val.is_nan() {
+            0.0
+        } else {
+            raw_val.clamp(0.0, 1.0)
+        };
         let paint_progress = move |bounds: Rect, display_list: &mut DisplayList| {
             let theme_palette: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
             let track_col: Color = track_color_ov.unwrap_or_else(|| theme_palette.get_secondary());
@@ -1689,11 +1694,7 @@ impl EuvTable {
         let init_fs: FullscreenSafeLayout =
             resolve_fullscreen_safe_layout(vp_sig.get_untracked(), safe_sig.get_untracked());
         let init_body: Edges = init_fs.get_body_padding();
-        let summary_text: String = format!(
-            "{TABLE_HEADER_TITLE} · {} cols × {} rows",
-            col_widths.len(),
-            rows.len()
-        );
+        let dim_badge_text: String = format!("{} × {}", rows.len(), col_widths.len());
         let grid_node: NodeId = ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 Self::mount_table_grid_in_tree(
@@ -1715,6 +1716,12 @@ impl EuvTable {
             .on_click(on_close_click)
             .mount();
         let mut top_bar_node: NodeId = NodeId::default();
+        let mut title_node: NodeId = NodeId::default();
+        let mut dim_badge_node: NodeId = NodeId::default();
+        let mut dim_badge_txt: NodeId = NodeId::default();
+        let mut esc_badge_node: NodeId = NodeId::default();
+        let mut esc_badge_txt: NodeId = NodeId::default();
+        let mut div_node: NodeId = NodeId::default();
         let mut body_scroll_node: NodeId = NodeId::default();
         let column_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -1728,6 +1735,16 @@ impl EuvTable {
             Interact::StopEvent(Toggle::On)
         };
         let header_surface: SurfaceColors = resolve_toolbar_header_surface(live_p);
+        let action_surface: SurfaceColors = resolve_toolbar_action_surface(live_p, false, false);
+        let badge_pill_style: Style = EuvFullscreenButton::toolbar_action_badge_style(live_tok);
+        let badge_text_style: Style = style! {
+            Text::Size(Length::Number(11.0))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Family(FontFamily::Monospace)
+            Text::Color(action_surface.get_fg())
+            Text::Overflow(TextOverflow::Clip)
+            Text::SelectMode(TextSelectMode::None)
+        };
         let row_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Shrink(FlexFactor::None)
@@ -1739,8 +1756,20 @@ impl EuvTable {
             Layout::Overflow(Overflow::Hidden)
             Text::SelectMode(TextSelectMode::None)
         };
-        let text_style: Style = style! {
+        let left_group_style: Style = style! {
             Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let right_group_style: Style = style! {
+            Flex::Shrink(FlexFactor::None)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        let text_style: Style = style! {
             Flex::Shrink(FlexFactor::One)
             Width::Min(Length::Number(0.0))
             Layout::Overflow(Overflow::Hidden)
@@ -1777,13 +1806,39 @@ impl EuvTable {
                 row {
                     node_ref: top_bar_node
                     style: row_style
-                    text {
-                        style: text_style
-                        { summary_text }
+                    row {
+                        style: left_group_style
+                        text {
+                            node_ref: title_node
+                            style: text_style
+                            { TABLE_HEADER_TITLE }
+                        }
+                        row {
+                            node_ref: dim_badge_node
+                            style: badge_pill_style
+                            text {
+                                node_ref: dim_badge_txt
+                                style: badge_text_style
+                                { dim_badge_text }
+                            }
+                        }
                     }
-                    { close_fs_btn }
+                    row {
+                        style: right_group_style
+                        row {
+                            node_ref: esc_badge_node
+                            style: badge_pill_style
+                            text {
+                                node_ref: esc_badge_txt
+                                style: badge_text_style
+                                { FULLSCREEN_ESC_HINT }
+                            }
+                        }
+                        { close_fs_btn }
+                    }
                 }
                 view {
+                    node_ref: div_node
                     style: view_style
                 }
                 scroll {
@@ -1794,7 +1849,37 @@ impl EuvTable {
             }
         };
         let handle_safe: SceneHandle = ctx.get_scene().clone();
+        let handle_theme: SceneHandle = handle_safe.clone();
+        let theme_first_run: Cell<bool> = Cell::new(true);
         let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect = Effect::new(move || {
+                let next_tok: ThemeTokens = use_live_tokens(tokens);
+                if theme_first_run.replace(false) {
+                    return;
+                }
+                let next_p: ThemePalette = next_tok.get_palette();
+                handle_theme.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(card_node) = tree.get_node_mut(card) {
+                            let _: &mut PaintStyle = card_node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(next_p.get_card()));
+                            tree.mark_dirty(card, DIRTY_PAINT);
+                        }
+                        sync_toolbar_header_theme(
+                            tree,
+                            next_tok,
+                            (top_bar_node, title_node, div_node),
+                            &[
+                                (dim_badge_node, dim_badge_txt),
+                                (esc_badge_node, esc_badge_txt),
+                            ],
+                        );
+                    },
+                    (),
+                );
+            });
             Effect::new(move || {
                 let fs_lay: FullscreenSafeLayout =
                     resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
@@ -1832,6 +1917,19 @@ impl EuvTable {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
+                mark_theme_owned(
+                    tree,
+                    &[
+                        card,
+                        top_bar_node,
+                        title_node,
+                        div_node,
+                        dim_badge_node,
+                        dim_badge_txt,
+                        esc_badge_node,
+                        esc_badge_txt,
+                    ],
+                );
                 tree.attach_scope(card, safe_scope);
             },
             (),
@@ -2037,6 +2135,8 @@ impl EuvTable {
                     ctx_fs.get_scene().with_write(
                         |scene_tree: &mut SceneTree| {
                             if let Some(node) = scene_tree.get_node_mut(fs_portal) {
+                                let _: &mut InteractionState =
+                                    node.get_mut_interaction().set_focusable(true);
                                 node.get_mut_handlers().set_on_key_down(Some(on_fs_key));
                             }
                         },
@@ -2054,24 +2154,28 @@ impl EuvTable {
                             Z_INDEX_FULLSCREEN,
                         );
                         let vp_sig: Signal<Size> = ctx_build.get_viewport_size();
+                        let prev_vp: Rc<Cell<Size>> = Rc::new(Cell::new(vp_sig.get_untracked()));
+                        let prev_vp_enter: Rc<Cell<Size>> = Rc::clone(&prev_vp);
                         let _: Effect = Effect::new(move || {
                             let box_size: Size = vp_sig.get();
-                            if !fs_open.get() {
+                            if !fs_open.get() || box_size == prev_vp.get() {
                                 return;
                             }
-                            let vw: f32 = box_size.get_width().max(1.0);
-                            let vh: f32 = box_size.get_height().max(1.0);
+                            prev_vp.set(box_size);
+                            let next_w: Length = Length::Number(box_size.get_width().max(1.0));
+                            let next_h: Length = Length::Number(box_size.get_height().max(1.0));
                             handle_vp.with_write(
                                 |tree_ref: &mut SceneTree| {
                                     if let Some(item_count) = tree_ref.get_node_mut(fs_portal) {
-                                        item_count
-                                            .get_mut_style()
-                                            .get_mut_layout()
-                                            .set_width(Length::Number(vw))
-                                            .set_height(Length::Number(vh));
-                                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                        tree_ref.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                                        Context::notify_frame_needed();
+                                        let lay: &mut LayoutStyle =
+                                            item_count.get_mut_style().get_mut_layout();
+                                        if lay.get_width() != next_w || lay.get_height() != next_h {
+                                            let _: &mut LayoutStyle =
+                                                lay.set_width(next_w).set_height(next_h);
+                                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                            tree_ref.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                                            Context::notify_frame_needed();
+                                        }
                                     }
                                 },
                                 (),
@@ -2125,9 +2229,7 @@ impl EuvTable {
                                 saw_ctx_reset.set(false);
                                 let live_bg: Color =
                                     live_tokens_untracked(base_tokens).get_palette().get_card();
-                                let vp_now: Size = vp_sig.get_untracked();
-                                let vw: f32 = vp_now.get_width().max(1.0);
-                                let vh: f32 = vp_now.get_height().max(1.0);
+                                prev_vp_enter.set(vp_sig.get_untracked());
                                 let modal_card: NodeId = Context::with(ctx_build.clone(), || {
                                     Self::mount_fullscreen_modal_card(
                                         &ctx_build,
@@ -2157,8 +2259,8 @@ impl EuvTable {
                                                 element_style
                                                     .get_mut_layout()
                                                     .set_display(Display::Flex)
-                                                    .set_width(Length::Number(vw))
-                                                    .set_height(Length::Number(vh));
+                                                    .set_width(Length::Percent(100.0))
+                                                    .set_height(Length::Percent(100.0));
                                                 element_style
                                                     .get_mut_paint()
                                                     .set_background(Some(live_bg))

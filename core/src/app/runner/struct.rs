@@ -414,6 +414,10 @@ pub struct App {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) last_immersive_fullscreen: bool,
+    /// Whether the active Full-App WASM guest currently holds host OS immersive fullscreen.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) guest_immersive_fullscreen: bool,
     /// Most recently observed input pointer device kind (`Mouse`, `Touch`, or `Pen`).
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]

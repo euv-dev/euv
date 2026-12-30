@@ -81,6 +81,8 @@ SUITE_METRIC_TYPES: dict[str, dict[str, str]] = {
         "portal_pointer_move_max_rgb_drift": "f64",
         "boost_3d_dropout_count": "u64",
         "npc_3d_deadlock_count": "u64",
+        "fullscreen_parity_violations": "u64",
+        "fullscreen_close_click_failures": "u64",
     },
     "perf_non_regression": {
         "frame_latency_p50_ms": "f64",
@@ -97,6 +99,9 @@ SUITE_METRIC_TYPES: dict[str, dict[str, str]] = {
         "soak_frames_completed": "u64",
         "soak_live_node_drift": "u64",
         "soak_latency_p95_ms": "f64",
+        "fullscreen_open_p95_ms": "f64",
+        "fullscreen_idle_redraw_count": "u64",
+        "fullscreen_full_viewport_blur_count": "u64",
     },
     "visual_quality": {
         "hidpi_sharpness_score": "f64",
@@ -576,6 +581,8 @@ def _check_suite_invariants(
             "webview_frame0_native_dispatches",
             "boost_3d_dropout_count",
             "npc_3d_deadlock_count",
+            "fullscreen_parity_violations",
+            "fullscreen_close_click_failures",
         ):
             if zero_field in measured and measured[zero_field] != 0:
                 errors.append(
@@ -690,6 +697,20 @@ def _check_suite_invariants(
             errors.append(
                 f"{prefix}.soak_live_node_drift: expected 0, got {measured['soak_live_node_drift']}"
             )
+        if "fullscreen_open_p95_ms" in measured:
+            val = float(measured["fullscreen_open_p95_ms"])
+            if val <= 0.0:
+                errors.append(
+                    f"{prefix}.fullscreen_open_p95_ms: must be > 0.0 (fake zero timing rejected)"
+                )
+        for fs_zero_field in (
+            "fullscreen_idle_redraw_count",
+            "fullscreen_full_viewport_blur_count",
+        ):
+            if fs_zero_field in measured and measured[fs_zero_field] != 0:
+                errors.append(
+                    f"{prefix}.{fs_zero_field}: expected 0, got {measured[fs_zero_field]}"
+                )
 
     elif suite_name == "visual_quality":
         if "hidpi_sharpness_score" in measured:
@@ -810,6 +831,8 @@ def _sample_report(execution_mode: str = "headless_cpu") -> dict[str, Any]:
                 "portal_pointer_move_max_rgb_drift": _m(0.0),
                 "boost_3d_dropout_count": _m(0),
                 "npc_3d_deadlock_count": _m(0),
+                "fullscreen_parity_violations": _m(0),
+                "fullscreen_close_click_failures": _m(0),
             },
             "perf_non_regression": {
                 "status": "pass",
@@ -834,6 +857,9 @@ def _sample_report(execution_mode: str = "headless_cpu") -> dict[str, Any]:
                 "soak_frames_completed": _m(120),
                 "soak_live_node_drift": _m(0),
                 "soak_latency_p95_ms": _m(1.85),
+                "fullscreen_open_p95_ms": _m(1.40),
+                "fullscreen_idle_redraw_count": _m(0),
+                "fullscreen_full_viewport_blur_count": _m(0),
             },
             "visual_quality": {
                 "status": "pass",
@@ -1065,8 +1091,43 @@ def run_self_test() -> int:
     )
     # 27. Missing verifier_version
     expect_fail("missing_verifier_version", lambda r: r.pop("verifier_version"))
+    # 28. Fullscreen parity violation
+    expect_fail(
+        "interaction_fullscreen_parity_violation",
+        lambda r: r["suites"]["interaction_logic"].update(
+            {"fullscreen_parity_violations": _m(1)}
+        ),
+    )
+    # 29. Fullscreen close click failure
+    expect_fail(
+        "interaction_fullscreen_close_click_failure",
+        lambda r: r["suites"]["interaction_logic"].update(
+            {"fullscreen_close_click_failures": _m(1)}
+        ),
+    )
+    # 30. Fake zero fullscreen open latency
+    expect_fail(
+        "perf_fullscreen_open_p95_zero",
+        lambda r: r["suites"]["perf_non_regression"].update(
+            {"fullscreen_open_p95_ms": _m(0.0)}
+        ),
+    )
+    # 31. Fullscreen idle redraw churn
+    expect_fail(
+        "perf_fullscreen_idle_redraws",
+        lambda r: r["suites"]["perf_non_regression"].update(
+            {"fullscreen_idle_redraw_count": _m(1)}
+        ),
+    )
+    # 32. Fullscreen full-viewport blur count
+    expect_fail(
+        "perf_fullscreen_full_viewport_blur",
+        lambda r: r["suites"]["perf_non_regression"].update(
+            {"fullscreen_full_viewport_blur_count": _m(1)}
+        ),
+    )
 
-    print("OK: validate_verify_protocol.py self-test passed (3 valid + 27 rejections)")
+    print("OK: validate_verify_protocol.py self-test passed (3 valid + 32 rejections)")
     return 0
 
 

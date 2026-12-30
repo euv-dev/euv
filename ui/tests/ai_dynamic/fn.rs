@@ -5194,3 +5194,166 @@ fn round9_a11y_high_contrast_theme_and_dynamic_rtl_i18n_parity() {
     let stats: FrameStats = app.step_frame().unwrap();
     assert!(stats.get_layout_nodes() >= 5);
 }
+
+#[test]
+fn ai_dynamic_canvas2d_and_viewport3d_fullscreen_escape_and_external_exit() {
+    ReactiveRuntime::reset();
+    reset_fullscreen_state();
+    EuvOverlayStack::clear();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let src: &str = r##"
+title = "FullscreenScenes"
+c2d = Canvas2d(240, 140, { background: "#111827", controls: true, allow_fullscreen: true })
+s3d = Viewport3d("Scene3D", { shape: "cube", accent: "#38bdf8", height: 140, allow_fullscreen: true })
+root = Column([c2d, s3d])
+"##;
+    let spec: AiDynamicSpec = AiDynamicSpec::parse(src).expect("parse fullscreen scenes spec");
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(800, 600).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("scene fs app");
+    let _: NodeId = app.mount(move || EuvAiDynamicUi::from_spec(spec.clone(), tokens).render());
+    let _: FrameStats = app.step_frame().expect("scene init frame");
+
+    fn find_btn_center_ord(app: &App, label: &str, ord: usize) -> Option<Point> {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut seen: usize = 0;
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    if node.a11y_props_ref().is_some_and(|p: &A11yProps| {
+                        p.get_role() == A11yRole::Button && p.get_label().as_str() == label
+                    }) {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        if let Some(bounds) = tree.node_screen_bounds(nid)
+                            && bounds.get_width() > 2.0
+                            && bounds.get_height() > 2.0
+                        {
+                            if seen == ord {
+                                return Some(Point::new(
+                                    bounds.get_x() + bounds.get_width() * 0.5,
+                                    bounds.get_y() + bounds.get_height() * 0.5,
+                                ));
+                            }
+                            seen += 1;
+                        }
+                    }
+                }
+                None
+            },
+            None,
+        )
+    }
+
+    fn click_scene_pt(app: &mut App, pt: Point) {
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        ));
+        let _: FrameStats = app.step_frame().expect("move frame");
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        ));
+        let _: FrameStats = app.step_frame().expect("down frame");
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        ));
+        let _: FrameStats = app.step_frame().expect("up frame");
+    }
+
+    let wid: WindowId = app.get_window_state().get_id();
+    let canvases: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<NodeId> = Vec::new();
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if node.get_alive() && matches!(node.get_kind(), NodeKind::Canvas(_)) {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let Some(r) = tree.node_screen_bounds(nid)
+                        && r.get_width() >= 100.0
+                    {
+                        out.push(nid);
+                    }
+                }
+            }
+            out
+        },
+        Vec::new(),
+    );
+    assert!(canvases.len() >= 2);
+    let c2d_node: NodeId = canvases[0];
+    let s3d_node: NodeId = canvases[1];
+
+    let c2d_enter: Point =
+        find_btn_center_ord(&app, FULLSCREEN_BTN_ENTER_LABEL, 0).expect("c2d enter");
+    click_scene_pt(&mut app, c2d_enter);
+    assert!(is_fullscreen_active());
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("root esc frame");
+    assert!(!is_fullscreen_active());
+
+    click_scene_pt(&mut app, c2d_enter);
+    assert!(is_fullscreen_active());
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.update_focus(Some(c2d_node));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("canvas2d esc frame");
+    assert!(!is_fullscreen_active());
+
+    click_scene_pt(&mut app, c2d_enter);
+    assert!(is_fullscreen_active());
+    EuvFullscreenContext::exit();
+    let _: FrameStats = app.step_frame().expect("c2d ext exit frame");
+    assert!(!is_fullscreen_active());
+
+    let s3d_enter: Point =
+        find_btn_center_ord(&app, FULLSCREEN_BTN_ENTER_LABEL, 1).expect("s3d enter");
+    click_scene_pt(&mut app, s3d_enter);
+    assert!(is_fullscreen_active());
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("s3d root esc frame");
+    assert!(!is_fullscreen_active());
+
+    click_scene_pt(&mut app, s3d_enter);
+    assert!(is_fullscreen_active());
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.update_focus(Some(s3d_node));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("s3d canvas esc frame");
+    assert!(!is_fullscreen_active());
+
+    click_scene_pt(&mut app, s3d_enter);
+    assert!(is_fullscreen_active());
+    EuvFullscreenContext::exit();
+    let _: FrameStats = app.step_frame().expect("s3d ext exit frame");
+    assert!(!is_fullscreen_active());
+
+    reset_fullscreen_state();
+    EuvOverlayStack::clear();
+    ReactiveRuntime::reset();
+}

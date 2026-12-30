@@ -1444,7 +1444,11 @@ fn anomaly_auditor_handles_zero_and_subpixel_viewports_without_panicking() {
 
 #[test]
 fn round4_viewport_horizontal_overflow_row_alignment_and_excessive_blank_void_rules() {
-    assert_eq!(UI_ANOMALY_RULE_COUNT, 19);
+    assert_eq!(UI_ANOMALY_RULE_COUNT, 24);
+    assert_eq!(
+        UiAnomalyRule::ScrollbarAlignmentDrift.code(),
+        "scrollbar_alignment_drift"
+    );
     assert_eq!(UiAnomalyRule::StaleGhostPixels.code(), "stale_ghost_pixels");
     assert_eq!(
         UiAnomalyRule::OrphanInputActionButton.code(),
@@ -3083,4 +3087,1628 @@ fn arabic_cursive_shaped_text_passes_native_box_fit_and_flags_narrow_overflow() 
             UiAnomalyRule::TextNativeBoxOverflow
         );
     }
+}
+
+#[test]
+fn fullscreen_state_parity_catches_desync_and_passes_matched_portal_and_window_state() {
+    ReactiveRuntime::reset();
+    EuvFullscreenContext::reset();
+    let mut app: App = headless_app(640, 400);
+    let fs_open: Signal<bool> = Signal::new(false);
+    let mount_sig: Signal<bool> = fs_open;
+    let _: NodeId = app.mount(move || {
+        let ctx: Context = Context::current();
+        EuvFullscreenContext::bind(&ctx);
+        let root_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Paint::Background(COLOR_WHITE)
+        };
+        let portal_style: Style = style! {
+            Layout::Position(Position::Fixed)
+            Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
+            Layout::Display(Display::None)
+            Interact::PointerEvents(PointerEvents::None)
+            Paint::Opacity(Opacity::Number(0.0))
+            Paint::Background(Color::hex(0x0F172A))
+        };
+        let text_style: Style = style! {
+            Text::Size(Length::Number(14.0))
+            Text::Color(COLOR_WHITE)
+        };
+        let mut portal_id: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            column {
+                style: root_style
+                portal {
+                    node_ref: portal_id
+                    style: portal_style
+                    text {
+                        style: text_style
+                        "Fullscreen Surface"
+                    }
+                }
+            }
+        };
+        let scene_handle: SceneHandle = ctx.get_scene().clone();
+        let (scope, _): (Scope, Effect) =
+            Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let open: bool = mount_sig.get();
+                    scene_handle.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node_mut) = tree.get_node_mut(portal_id) {
+                                let st: &mut Style = node_mut.get_mut_style();
+                                let _: &mut LayoutStyle = st
+                                    .get_mut_layout()
+                                    .set_display(if open { Display::Flex } else { Display::None });
+                                let _: &mut PaintStyle = st
+                                    .get_mut_paint()
+                                    .set_pointer_events(if open {
+                                        PointerEvents::Auto
+                                    } else {
+                                        PointerEvents::None
+                                    })
+                                    .set_opacity(if open { 1.0 } else { 0.0 });
+                                tree.mark_dirty(portal_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
+                })
+            });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(root, scope);
+            },
+            (),
+        );
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let clean_closed: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+    assert!(
+        clean_closed
+            .findings_for_rule(UiAnomalyRule::FullscreenStateParity)
+            .is_empty()
+    );
+    let snap_closed: AiRuntimeSnapshot = AiSchemaProtocol::snapshot(&app, false);
+    assert!(!snap_closed.get_window().get_immersive_fullscreen());
+    assert_eq!(
+        snap_closed.get_window().get_window_fullscreen_mode(),
+        "Windowed"
+    );
+    assert_eq!(snap_closed.get_window().get_visible_fullscreen_portals(), 0);
+    let _: bool = fs_open.set(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    let orphan_portal: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+    assert!(orphan_portal.has_rule(UiAnomalyRule::FullscreenStateParity));
+    app.set_immersive_fullscreen(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    let clean_open: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+    assert!(
+        clean_open
+            .findings_for_rule(UiAnomalyRule::FullscreenStateParity)
+            .is_empty()
+    );
+    let snap_open: AiRuntimeSnapshot = AiSchemaProtocol::snapshot(&app, false);
+    assert!(snap_open.get_window().get_immersive_fullscreen());
+    assert_eq!(
+        snap_open.get_window().get_window_fullscreen_mode(),
+        "Borderless"
+    );
+    assert_eq!(snap_open.get_window().get_visible_fullscreen_portals(), 1);
+    let _: bool = fs_open.set(false);
+    let _: FrameStats = app.step_frame().unwrap();
+    let stuck_immersive: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+    assert!(stuck_immersive.has_rule(UiAnomalyRule::FullscreenStateParity));
+    app.set_immersive_fullscreen(false);
+    let _: FrameStats = app.step_frame().unwrap();
+    let restored: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+    assert!(
+        restored
+            .findings_for_rule(UiAnomalyRule::FullscreenStateParity)
+            .is_empty()
+    );
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn excessive_backdrop_blur_inspects_portal_slice_and_flags_large_overlay_blur_only() {
+    let viewport: Size = Size::new(800.0, 600.0);
+    let mut bad_dl: DisplayList = DisplayList::default();
+    bad_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(0.0, 0.0, 800.0, 600.0),
+        radius: CornerRadius::all(0.0),
+        color: COLOR_WHITE,
+        border: Border::default(),
+    });
+    let _: &mut DisplayList = bad_dl.set_portal_split_index(1);
+    bad_dl.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(0.0, 0.0, 800.0, 600.0),
+        radius: CornerRadius::all(0.0),
+        blur_radius: 16.0,
+    });
+    let bad_findings: Vec<UiAnomalyFinding> = UiAnomalyAuditor::audit_excessive_backdrop_blur(
+        &bad_dl,
+        viewport,
+        ANOMALY_DEFAULT_MAX_PORTAL_BLUR_AREA_RATIO,
+    );
+    assert_eq!(bad_findings.len(), 1);
+    assert_eq!(
+        bad_findings[0].get_rule(),
+        UiAnomalyRule::ExcessiveBackdropBlur
+    );
+    let mut small_portal_dl: DisplayList = DisplayList::default();
+    small_portal_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(0.0, 0.0, 800.0, 600.0),
+        radius: CornerRadius::all(0.0),
+        color: COLOR_WHITE,
+        border: Border::default(),
+    });
+    let _: &mut DisplayList = small_portal_dl.set_portal_split_index(1);
+    small_portal_dl.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(0.0, 0.0, 800.0, 56.0),
+        radius: CornerRadius::all(0.0),
+        blur_radius: 12.0,
+    });
+    let small_findings: Vec<UiAnomalyFinding> = UiAnomalyAuditor::audit_excessive_backdrop_blur(
+        &small_portal_dl,
+        viewport,
+        ANOMALY_DEFAULT_MAX_PORTAL_BLUR_AREA_RATIO,
+    );
+    assert!(small_findings.is_empty());
+    let mut base_only_dl: DisplayList = DisplayList::default();
+    base_only_dl.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(0.0, 0.0, 600.0, 400.0),
+        radius: CornerRadius::all(0.0),
+        blur_radius: 12.0,
+    });
+    let _: &mut DisplayList = base_only_dl.set_portal_split_index(1);
+    let base_findings: Vec<UiAnomalyFinding> = UiAnomalyAuditor::audit_excessive_backdrop_blur(
+        &base_only_dl,
+        viewport,
+        ANOMALY_DEFAULT_MAX_PORTAL_BLUR_AREA_RATIO,
+    );
+    assert!(base_findings.is_empty());
+}
+
+#[test]
+fn occluded_portal_control_and_realistic_click_catch_occluder_and_pass_clear_button() {
+    ReactiveRuntime::reset();
+    EuvFullscreenContext::reset();
+    let mut app: App = headless_app(640, 400);
+    let cover_visible: Signal<bool> = Signal::new(true);
+    let clicked_count: Signal<u32> = Signal::new(0);
+    let cover_mount: Signal<bool> = cover_visible;
+    let click_mount: Signal<u32> = clicked_count;
+    let _: NodeId = app.mount(move || {
+        let ctx: Context = Context::current();
+        EuvFullscreenContext::bind(&ctx);
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+        let root_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Paint::Background(Color::hex(0x0F172A))
+        };
+        let portal_style: Style = style! {
+            Layout::Position(Position::Fixed)
+            Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
+            Paint::Background(Color::hex(0x0F172A))
+        };
+        let blocker_style: Style = style! {
+            Layout::Position(Position::Absolute)
+            Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Layout::ZIndex(ZIndex::Layer(20))
+            Interact::PointerEvents(PointerEvents::Auto)
+            Paint::Background(Color::rgba(0, 0, 0, 40))
+        };
+        let exit_btn: NodeId = EuvFullscreenButton::exit(tokens)
+            .on_click(move |_| {
+                let _: bool = click_mount.set(click_mount.get_untracked() + 1);
+            })
+            .render();
+        let mut blocker_id: NodeId = NodeId::default();
+        let mut portal_id: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            column {
+                style: root_style
+                portal {
+                    node_ref: portal_id
+                    style: portal_style
+                    { exit_btn }
+                    view {
+                        node_ref: blocker_id
+                        style: blocker_style
+                    }
+                }
+            }
+        };
+        let scene_handle: SceneHandle = ctx.get_scene().clone();
+        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let show_cover: bool = cover_mount.get();
+                scene_handle.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node_mut) = tree.get_node_mut(blocker_id) {
+                            let st: &mut Style = node_mut.get_mut_style();
+                            let _: &mut LayoutStyle =
+                                st.get_mut_layout().set_display(if show_cover {
+                                    Display::Flex
+                                } else {
+                                    Display::None
+                                });
+                            tree.mark_dirty(blocker_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(root, scope);
+            },
+            (),
+        );
+        let _: bool = EuvFullscreenContext::enter_for_portal(&ctx, portal_id);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let occluded_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+    assert!(occluded_report.has_rule(UiAnomalyRule::OccludedInteractiveControl));
+    let occluded_click: ClickAuditResult = UiAutomator::new(&mut app)
+        .click_button_by_label_realistic(FULLSCREEN_BTN_EXIT_LABEL, 2)
+        .unwrap();
+    assert!(!occluded_click.passed());
+    assert!(occluded_click.get_occluded());
+    assert_eq!(clicked_count.get_untracked(), 0);
+    let _: bool = cover_visible.set(false);
+    let _: FrameStats = app.step_frame().unwrap();
+    let clear_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+    assert!(
+        clear_report
+            .findings_for_rule(UiAnomalyRule::OccludedInteractiveControl)
+            .is_empty()
+    );
+    let clear_click: ClickAuditResult = UiAutomator::new(&mut app)
+        .click_button_by_label_realistic(FULLSCREEN_BTN_EXIT_LABEL, 3)
+        .unwrap();
+    assert!(clear_click.passed());
+    assert!(!clear_click.get_occluded());
+    assert!(clear_click.get_stable_during_hold());
+    assert!(clear_click.hover_hit_node_value().is_some());
+    assert!(clear_click.hold_hit_node_value().is_some());
+    assert_eq!(clicked_count.get_untracked(), 1);
+    let direct_click: ClickAuditResult = UiAutomator::new(&mut app)
+        .click_realistic(Point::new(clear_click.get_x(), clear_click.get_y()), 2)
+        .unwrap();
+    assert!(direct_click.passed());
+    assert_eq!(clicked_count.get_untracked(), 2);
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn audit_idle_settle_flags_continuous_dirty_frames_and_passes_static_surface() {
+    ReactiveRuntime::reset();
+    let mut static_app: App = headless_app(320, 200);
+    let _: NodeId = static_app.mount(|| {
+        let root_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Paint::Background(COLOR_WHITE)
+        };
+        let label_style: Style = style! {
+            Text::Size(Length::Number(14.0))
+            Text::Color(Color::hex(0x0F172A))
+        };
+        view! {
+            column {
+                style: root_style
+                text {
+                    style: label_style
+                    "Static Idle Surface"
+                }
+            }
+        }
+    });
+    let _: FrameStats = static_app.step_frame().unwrap();
+    let clean_idle: UiAnomalyReport =
+        UiAnomalyAuditor::audit_idle_settle(&mut static_app, 6, 6, 0.0);
+    assert!(
+        clean_idle
+            .findings_for_rule(UiAnomalyRule::ContinuousDirtyFrames)
+            .is_empty()
+    );
+    ReactiveRuntime::reset();
+    let mut dirty_app: App = headless_app(320, 200);
+    let _: NodeId = dirty_app.mount(|| {
+        let ctx: Context = Context::current();
+        let root_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Paint::Background(COLOR_WHITE)
+        };
+        let mut animated_box: NodeId = NodeId::default();
+        let box_style: Style = style! {
+            Width::Size(Length::Number(40.0))
+            Height::Size(Length::Number(40.0))
+            Paint::Background(Color::hex(0x2563EB))
+        };
+        let root: NodeId = view! {
+            column {
+                style: root_style
+                view {
+                    node_ref: animated_box
+                    style: box_style
+                }
+            }
+        };
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let mut tr: NodeTransition = NodeTransition::for_node(animated_box)
+                    .with_duration(60.0)
+                    .with_opacity(0.2, 1.0);
+                let _: &mut NodeTransition = tr.set_easing(MOTION_EASE_ENTER);
+                tree.start_transition(tr);
+            },
+            (),
+        );
+        root
+    });
+    let _: FrameStats = dirty_app.step_frame().unwrap();
+    let dirty_idle: UiAnomalyReport =
+        UiAnomalyAuditor::audit_idle_settle(&mut dirty_app, 4, 6, 0.0);
+    assert!(dirty_idle.has_rule(UiAnomalyRule::ContinuousDirtyFrames));
+    ReactiveRuntime::reset();
+}
+
+fn step_scrollbar_frames(app: &mut App, count: usize) -> FrameStats {
+    let mut last: FrameStats = FrameStats::default();
+    for _ in 0..count {
+        last = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    last
+}
+
+fn count_active_scroll_axes(app: &App, portal_only: bool) -> (usize, usize) {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut v_count: usize = 0;
+            let mut h_count: usize = 0;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive()
+                    || node.style_ref().layout_ref().get_overflow() != Overflow::Scroll
+                {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if portal_only {
+                    let mut in_portal: bool = false;
+                    let mut cur: Option<NodeId> = Some(nid);
+                    while let Some(cid) = cur {
+                        let Some(cn) = tree.get_node(cid) else {
+                            break;
+                        };
+                        if matches!(cn.get_kind(), NodeKind::Portal)
+                            || cn.style_ref().layout_ref().get_position() == Position::Fixed
+                        {
+                            in_portal = true;
+                            break;
+                        }
+                        cur = cn.parent_id();
+                    }
+                    if !in_portal {
+                        continue;
+                    }
+                }
+                let lb: LayoutBox = node.get_layout_box();
+                let vw: f32 = lb.get_content_bounds().get_width().max(1.0);
+                let vh: f32 = lb.get_content_bounds().get_height().max(1.0);
+                let tw: f32 = lb.get_content_size().get_width();
+                let th: f32 = node
+                    .virtual_scroll_metrics()
+                    .map(|(_, vh_m): (f32, f32)| vh_m)
+                    .unwrap_or_else(|| lb.get_content_size().get_height());
+                if (th - vh).max(0.0) > 1.0 {
+                    v_count += 1;
+                }
+                if (tw - vw).max(0.0) > 1.0 {
+                    h_count += 1;
+                }
+            }
+            (v_count, h_count)
+        },
+        (0, 0),
+    )
+}
+
+fn click_visible_fullscreen_enter(app: &mut App) {
+    let selector: UiSelector = UiSelector::All(vec![
+        UiSelector::ByRole("Button".to_string()),
+        UiSelector::ByA11yLabel(FULLSCREEN_BTN_ENTER_LABEL.to_string()),
+    ]);
+    let matches: Vec<AiLayoutNode> = UiAutomator::new(app).query_all(&selector);
+    let target: AiLayoutNode = matches
+        .into_iter()
+        .find(|node: &AiLayoutNode| {
+            let c: Point = node.get_screen_bounds().center();
+            c.get_x() >= 0.0 && c.get_x() <= 1280.0 && c.get_y() >= 0.0 && c.get_y() <= 800.0
+        })
+        .expect("visible fullscreen enter button");
+    let click_res: ClickAuditResult = UiAutomator::new(app)
+        .click_realistic(target.get_screen_bounds().center(), 2)
+        .unwrap();
+    assert!(
+        click_res.passed(),
+        "fullscreen enter click failed: {click_res:?}"
+    );
+    let _: FrameStats = step_scrollbar_frames(app, 6);
+}
+
+#[test]
+fn scrollbar_alignment_fullscreen_code_block_short_and_tall_after_background_scroll() {
+    let wide_segment: &str = "let very_long_identifier_for_horizontal_scroll_verification_alpha_beta_gamma_delta_epsilon_zeta_eta_theta_iota_kappa: usize = 1234567890_usize.wrapping_add(9876543210);";
+    let short_code: String =
+        format!("fn short_wide_block() {{\n    {wide_segment}\n    println!(\"done\");\n}}");
+    let mut tall_lines: Vec<String> = Vec::with_capacity(120);
+    for line_no in 1..=120usize {
+        tall_lines.push(format!(
+            "    let row_{line_no:03}: usize = {line_no}; // {wide_segment}"
+        ));
+    }
+    let tall_code: String = format!("fn tall_wide_block() {{\n{}\n}}", tall_lines.join("\n"));
+    let cases: [(&str, &str); 2] = [("short", short_code.as_str()), ("tall", tall_code.as_str())];
+    let bg_scroll_offsets: [f32; 2] = [700.0, 950.0];
+    let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    for (case_label, source_code) in cases {
+        for bg_scroll_y in bg_scroll_offsets {
+            ReactiveRuntime::reset();
+            EuvFullscreenContext::reset();
+            ThemeTokens::set_reduced_motion(true);
+            let mut app: App = headless_app(1280, 800);
+            let page_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let page_scroll_writer: Rc<Cell<NodeId>> = Rc::clone(&page_scroll_cell);
+            let code_owned: String = source_code.to_string();
+            let _: NodeId = app.mount(move || {
+                let tokens: ThemeTokens =
+                    ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+                let page_st: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Column)
+                    Space::Padding(Edges::all(24.0))
+                    Space::Gap(Length::Number(16.0))
+                    Layout::Overflow(Overflow::Scroll)
+                    Paint::Background(COLOR_WHITE)
+                };
+                let spacer_st: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(900.0))
+                    Flex::Shrink(FlexFactor::None)
+                };
+                let code_node: NodeId = EuvCodeBlock::new(code_owned.clone(), tokens)
+                    .language("rust")
+                    .max_height(260.0)
+                    .mount();
+                let mut page_scroll: NodeId = NodeId::default();
+                let root: NodeId = view! {
+                    scroll {
+                        node_ref: page_scroll
+                        style: page_st
+                        view {
+                            style: spacer_st
+                        }
+                        { code_node }
+                        view {
+                            style: spacer_st
+                        }
+                    }
+                };
+                page_scroll_writer.set(page_scroll);
+                root
+            });
+            let _: FrameStats = step_scrollbar_frames(&mut app, 4);
+            let page_sc: NodeId = page_scroll_cell.get();
+            app.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.set_scroll_offset(page_sc, Point::new(0.0, bg_scroll_y));
+                },
+                (),
+            );
+            let _: FrameStats = step_scrollbar_frames(&mut app, 4);
+            click_visible_fullscreen_enter(&mut app);
+            assert!(
+                EuvFullscreenContext::is_active(),
+                "{case_label} (bg_scroll_y={bg_scroll_y}): fullscreen did not open"
+            );
+            let (v_axes, h_axes): (usize, usize) = count_active_scroll_axes(&app, true);
+            assert!(
+                h_axes >= 1,
+                "{case_label} (bg_scroll_y={bg_scroll_y}): expected active horizontal scrollbar in fullscreen portal"
+            );
+            if case_label == "tall" {
+                assert!(
+                    v_axes >= 1,
+                    "{case_label} (bg_scroll_y={bg_scroll_y}): expected active vertical scrollbar in fullscreen portal"
+                );
+            }
+            let static_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+            let static_sb: Vec<UiAnomalyFinding> =
+                static_report.findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift);
+            assert!(
+                static_sb.is_empty(),
+                "{case_label} (bg_scroll_y={bg_scroll_y}): static scrollbar drift: {static_sb:?}"
+            );
+            let inv_report: UiAnomalyReport =
+                UiAnomalyAuditor::audit_scrollbar_scroll_invariance(&mut app);
+            let inv_sb: Vec<UiAnomalyFinding> =
+                inv_report.findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift);
+            assert!(
+                inv_sb.is_empty(),
+                "{case_label} (bg_scroll_y={bg_scroll_y}): scroll invariance drift: {inv_sb:?}"
+            );
+            let close_res: ClickAuditResult = UiAutomator::new(&mut app)
+                .click_button_by_label_realistic("Close", 2)
+                .unwrap();
+            assert!(close_res.passed());
+            let _: FrameStats = step_scrollbar_frames(&mut app, 4);
+            ThemeTokens::set_reduced_motion(false);
+            EuvOverlayStack::clear();
+            EuvFullscreenContext::reset();
+            ReactiveRuntime::reset();
+        }
+    }
+}
+
+#[test]
+fn scrollbar_alignment_fullscreen_table_markdown_table_echart_mermaid_and_diff_viewer() {
+    let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    ReactiveRuntime::reset();
+    EuvFullscreenContext::reset();
+    ThemeTokens::set_reduced_motion(true);
+    let mut table_app: App = headless_app(1280, 800);
+    let _: NodeId = table_app.mount(|| {
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+        let headers: Vec<String> = (1..=14usize)
+            .map(|c: usize| format!("Metric Column {c:02} Extended Header"))
+            .collect();
+        let rows: Vec<Vec<String>> = (1..=45usize)
+            .map(|r: usize| {
+                (1..=14usize)
+                    .map(|c: usize| format!("Row-{r:02}-Col-{c:02}-Payload-Value"))
+                    .collect()
+            })
+            .collect();
+        let table_node: NodeId = EuvTable::new(headers, rows, tokens).mount();
+        let host_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Padding(Edges::all(20.0))
+            Paint::Background(COLOR_WHITE)
+        };
+        view! {
+            column {
+                style: host_st
+                { table_node }
+            }
+        }
+    });
+    let _: FrameStats = step_scrollbar_frames(&mut table_app, 4);
+    click_visible_fullscreen_enter(&mut table_app);
+    assert!(EuvFullscreenContext::is_active());
+    let (tbl_v, tbl_h): (usize, usize) = count_active_scroll_axes(&table_app, true);
+    assert!(
+        tbl_v >= 1 && tbl_h >= 1,
+        "EuvTable fullscreen must overflow both axes"
+    );
+    let table_static: UiAnomalyReport = UiAnomalyAuditor::audit_app(&table_app, &cfg);
+    assert!(
+        table_static
+            .findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+            .is_empty(),
+        "EuvTable fullscreen static drift: {:?}",
+        table_static.findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+    );
+    let table_inv: UiAnomalyReport =
+        UiAnomalyAuditor::audit_scrollbar_scroll_invariance(&mut table_app);
+    assert!(
+        table_inv
+            .findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+            .is_empty(),
+        "EuvTable fullscreen invariance drift: {:?}",
+        table_inv.findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+    );
+    drop(table_app);
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
+    let mut md_table_app: App = headless_app(1280, 800);
+    let _: NodeId = md_table_app.mount(|| {
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+        let headers: Vec<String> = (1..=14usize)
+            .map(|c: usize| format!("Markdown Col {c:02} Extended"))
+            .collect();
+        let aligns: Vec<EuvMarkdownAlign> = vec![EuvMarkdownAlign::Left; 14];
+        let rows: Vec<Vec<String>> = (1..=45usize)
+            .map(|r: usize| {
+                (1..=14usize)
+                    .map(|c: usize| format!("Cell-{r:02}-{c:02}-WideContentData"))
+                    .collect()
+            })
+            .collect();
+        let md_tbl: NodeId = EuvMarkdownTable::new(headers, aligns, rows, tokens).mount();
+        let host_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Padding(Edges::all(20.0))
+            Layout::Overflow(Overflow::Scroll)
+            Paint::Background(COLOR_WHITE)
+        };
+        view! {
+            scroll {
+                style: host_st
+                { md_tbl }
+            }
+        }
+    });
+    let _: FrameStats = step_scrollbar_frames(&mut md_table_app, 4);
+    click_visible_fullscreen_enter(&mut md_table_app);
+    assert!(EuvFullscreenContext::is_active());
+    let (md_v, md_h): (usize, usize) = count_active_scroll_axes(&md_table_app, true);
+    assert!(
+        md_v >= 1 && md_h >= 1,
+        "EuvMarkdownTable fullscreen must overflow both axes"
+    );
+    let md_tbl_static: UiAnomalyReport = UiAnomalyAuditor::audit_app(&md_table_app, &cfg);
+    assert!(
+        md_tbl_static
+            .findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+            .is_empty(),
+        "EuvMarkdownTable fullscreen static drift: {:?}",
+        md_tbl_static.findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+    );
+    let md_tbl_inv: UiAnomalyReport =
+        UiAnomalyAuditor::audit_scrollbar_scroll_invariance(&mut md_table_app);
+    assert!(
+        md_tbl_inv
+            .findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+            .is_empty(),
+        "EuvMarkdownTable fullscreen invariance drift: {:?}",
+        md_tbl_inv.findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+    );
+    drop(md_table_app);
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
+    let mut chart_app: App = headless_app(1280, 800);
+    let _: NodeId = chart_app.mount(|| {
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+        let chart_opt: EuvChartOption = EuvChartOption::default()
+            .title(EuvChartTitle::new("Zoomed Scrollbar Audit"))
+            .toolbox(EuvChartToolbox::default())
+            .x_axis(EuvChartAxis::category(vec![
+                "Q1".to_string(),
+                "Q2".to_string(),
+                "Q3".to_string(),
+                "Q4".to_string(),
+            ]))
+            .y_axis(EuvChartAxis::default())
+            .add_series(EuvChartSeries::new(
+                "Latency",
+                EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![
+                    12.0, 18.0, 14.0, 22.0,
+                ])),
+            ));
+        let chart_node: NodeId = EuvEChart::new(chart_opt, tokens)
+            .style(style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(280.0))
+            })
+            .mount();
+        let host_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Padding(Edges::all(20.0))
+            Paint::Background(COLOR_WHITE)
+        };
+        view! {
+            column {
+                style: host_st
+                { chart_node }
+            }
+        }
+    });
+    let _: FrameStats = step_scrollbar_frames(&mut chart_app, 4);
+    click_visible_fullscreen_enter(&mut chart_app);
+    assert!(EuvFullscreenContext::is_active());
+    for _ in 0..4usize {
+        let zoom_click: ClickAuditResult = UiAutomator::new(&mut chart_app)
+            .click_button_by_label_realistic("Zoom In", 2)
+            .unwrap();
+        assert!(
+            zoom_click.passed(),
+            "chart zoom click failed: {zoom_click:?}"
+        );
+        let _: FrameStats = step_scrollbar_frames(&mut chart_app, 2);
+    }
+    let (chart_v, chart_h): (usize, usize) = count_active_scroll_axes(&chart_app, true);
+    assert!(
+        chart_v >= 1 && chart_h >= 1,
+        "EuvEChart zoomed fullscreen must overflow both axes"
+    );
+    let chart_static: UiAnomalyReport = UiAnomalyAuditor::audit_app(&chart_app, &cfg);
+    assert!(
+        chart_static
+            .findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+            .is_empty(),
+        "EuvEChart zoomed fullscreen static drift: {:?}",
+        chart_static.findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+    );
+    let chart_inv: UiAnomalyReport =
+        UiAnomalyAuditor::audit_scrollbar_scroll_invariance(&mut chart_app);
+    assert!(
+        chart_inv
+            .findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+            .is_empty(),
+        "EuvEChart zoomed fullscreen invariance drift: {:?}",
+        chart_inv.findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+    );
+    drop(chart_app);
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
+    let mut mermaid_app: App = headless_app(1280, 800);
+    let _: NodeId = mermaid_app.mount(|| {
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+        let wide_diagram: String = "flowchart LR\nS1[Stage One Ingress] --> S2[Stage Two Validation] --> S3[Stage Three Planner] --> S4[Stage Four Layout] --> S5[Stage Five Paint] --> S6[Stage Six Composite] --> S7[Stage Seven Present] --> S8[Stage Eight Verify] --> S9[Stage Nine Archive]".to_string();
+        let mermaid_node: NodeId = EuvMermaid::new(wide_diagram, tokens).mount();
+        let host_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Padding(Edges::all(20.0))
+            Paint::Background(COLOR_WHITE)
+        };
+        view! {
+            column {
+                style: host_st
+                { mermaid_node }
+            }
+        }
+    });
+    let _: FrameStats = step_scrollbar_frames(&mut mermaid_app, 4);
+    click_visible_fullscreen_enter(&mut mermaid_app);
+    assert!(EuvFullscreenContext::is_active());
+    let mermaid_zoom_sel: UiSelector = UiSelector::All(vec![
+        UiSelector::ByRole("Button".to_string()),
+        UiSelector::ByA11yLabel("Zoom in".to_string()),
+    ]);
+    if !UiAutomator::new(&mut mermaid_app)
+        .query_all(&mermaid_zoom_sel)
+        .is_empty()
+    {
+        for _ in 0..3usize {
+            let _: Result<ClickAuditResult, AutomationError> =
+                UiAutomator::new(&mut mermaid_app).click_button_by_label_realistic("Zoom in", 2);
+            let _: FrameStats = step_scrollbar_frames(&mut mermaid_app, 2);
+        }
+    }
+    let (_, mermaid_h): (usize, usize) = count_active_scroll_axes(&mermaid_app, true);
+    assert!(
+        mermaid_h >= 1,
+        "EuvMermaid fullscreen must overflow horizontally"
+    );
+    let mermaid_static: UiAnomalyReport = UiAnomalyAuditor::audit_app(&mermaid_app, &cfg);
+    assert!(
+        mermaid_static
+            .findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+            .is_empty(),
+        "EuvMermaid fullscreen static drift: {:?}",
+        mermaid_static.findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+    );
+    let mermaid_inv: UiAnomalyReport =
+        UiAnomalyAuditor::audit_scrollbar_scroll_invariance(&mut mermaid_app);
+    assert!(
+        mermaid_inv
+            .findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+            .is_empty(),
+        "EuvMermaid fullscreen invariance drift: {:?}",
+        mermaid_inv.findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+    );
+    drop(mermaid_app);
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
+    let wide_old_line: &str = "let alpha_previous_configuration_value_long_identifier_for_diff_hscroll_testing_case_01: usize = 1000000000_usize.wrapping_add(2000000000).wrapping_add(3000000000).wrapping_add(4000000000).wrapping_add(5000000000).wrapping_add(6000000000).wrapping_add(7000000000).wrapping_add(8000000000);";
+    let wide_new_line: &str = "let alpha_updated_configuration_value_long_identifier_for_diff_hscroll_testing_case_02: usize = 4000000000_usize.wrapping_add(5000000000).wrapping_add(6000000000).wrapping_add(7000000000).wrapping_add(8000000000).wrapping_add(9000000000).wrapping_add(1000000000).wrapping_add(2000000000);";
+    let short_old: String =
+        format!("{wide_old_line}\nlet keep_a: i32 = 1;\nlet keep_b: i32 = 2;\n");
+    let short_new: String =
+        format!("{wide_new_line}\nlet keep_a: i32 = 1;\nlet keep_b: i32 = 3;\n");
+    let mut tall_old_lines: Vec<String> = Vec::with_capacity(110);
+    let mut tall_new_lines: Vec<String> = Vec::with_capacity(110);
+    for idx in 1..=110usize {
+        tall_old_lines.push(format!(
+            "let old_item_{idx:03}: usize = {idx}; // {wide_old_line}"
+        ));
+        if idx % 4 == 0 {
+            tall_new_lines.push(format!(
+                "let new_item_{idx:03}: usize = {}; // {wide_new_line}",
+                idx + 1
+            ));
+        } else {
+            tall_new_lines.push(format!(
+                "let old_item_{idx:03}: usize = {idx}; // {wide_old_line}"
+            ));
+        }
+    }
+    let tall_old: String = tall_old_lines.join("\n");
+    let tall_new: String = tall_new_lines.join("\n");
+    let diff_cases: [(&str, &str, &str, DiffViewMode); 4] = [
+        (
+            "short_unified",
+            short_old.as_str(),
+            short_new.as_str(),
+            DiffViewMode::Unified,
+        ),
+        (
+            "short_sbs",
+            short_old.as_str(),
+            short_new.as_str(),
+            DiffViewMode::SideBySide,
+        ),
+        (
+            "tall_unified",
+            tall_old.as_str(),
+            tall_new.as_str(),
+            DiffViewMode::Unified,
+        ),
+        (
+            "tall_sbs",
+            tall_old.as_str(),
+            tall_new.as_str(),
+            DiffViewMode::SideBySide,
+        ),
+    ];
+    for (label, old_src, new_src, mode) in diff_cases {
+        ReactiveRuntime::reset();
+        EuvFullscreenContext::reset();
+        let mut diff_app: App = headless_app(1280, 800);
+        let old_owned: String = old_src.to_string();
+        let new_owned: String = new_src.to_string();
+        let _: NodeId = diff_app.mount(move || {
+            let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+            let diff_node: NodeId =
+                EuvDiffViewer::new(old_owned.clone(), new_owned.clone(), tokens)
+                    .language("rust")
+                    .mode(mode)
+                    .collapse_unchanged(false)
+                    .fill_height(true)
+                    .mount();
+            let host_st: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Paint::Background(COLOR_WHITE)
+            };
+            view! {
+                column {
+                    style: host_st
+                    { diff_node }
+                }
+            }
+        });
+        let _: FrameStats = step_scrollbar_frames(&mut diff_app, 4);
+        let (diff_v, diff_h): (usize, usize) = count_active_scroll_axes(&diff_app, false);
+        assert!(
+            diff_h >= 1,
+            "EuvDiffViewer {label} must overflow horizontally"
+        );
+        if label.starts_with("tall") {
+            assert!(
+                diff_v >= 1,
+                "EuvDiffViewer {label} must overflow vertically"
+            );
+        } else {
+            assert_eq!(
+                diff_v, 0,
+                "EuvDiffViewer {label} short diff must not produce phantom vertical scroll"
+            );
+        }
+        let diff_static: UiAnomalyReport = UiAnomalyAuditor::audit_app(&diff_app, &cfg);
+        assert!(
+            diff_static
+                .findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+                .is_empty(),
+            "EuvDiffViewer {label} static drift: {:?}",
+            diff_static.findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+        );
+        let diff_inv: UiAnomalyReport =
+            UiAnomalyAuditor::audit_scrollbar_scroll_invariance(&mut diff_app);
+        assert!(
+            diff_inv
+                .findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+                .is_empty(),
+            "EuvDiffViewer {label} invariance drift: {:?}",
+            diff_inv.findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+        );
+        EuvFullscreenContext::reset();
+        ReactiveRuntime::reset();
+    }
+    ThemeTokens::set_reduced_motion(false);
+}
+
+#[test]
+fn scrollbar_alignment_drift_negative_control_catches_floating_and_drifted_scrollbars() {
+    ReactiveRuntime::reset();
+    EuvFullscreenContext::reset();
+    ThemeTokens::set_reduced_motion(true);
+    let mut floating_app: App = headless_app(1280, 800);
+    let _: NodeId = floating_app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let root_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Paint::Background(COLOR_WHITE)
+        };
+        let portal_st: Style = style! {
+            Layout::Position(Position::Fixed)
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Paint::Background(COLOR_WHITE)
+        };
+        let v_scroll_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(0.0))
+            Height::Min(Length::Number(0.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Padding(Edges::new(0.0, 0.0, 32.0, 0.0))
+            Layout::Overflow(Overflow::Scroll)
+        };
+        let h_scroll_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(180.0))
+            Flex::Shrink(FlexFactor::None)
+            Layout::Overflow(Overflow::Scroll)
+        };
+        let wide_inner_st: Style = style! {
+            Width::Size(Length::Number(2400.0))
+            Height::Size(Length::Number(140.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let root: NodeId = ctx.view(root_st);
+        let portal: NodeId = ctx.portal(portal_st);
+        let v_scroll: NodeId = ctx.scroll_view(v_scroll_st);
+        let h_scroll: NodeId = ctx.scroll_view(h_scroll_st);
+        let wide_inner: NodeId = ctx.view(wide_inner_st);
+        ctx.append(h_scroll, wide_inner);
+        ctx.append(v_scroll, h_scroll);
+        ctx.append(portal, v_scroll);
+        ctx.append(root, portal);
+        let _: bool = EuvFullscreenContext::enter_for_portal(&ctx, portal);
+        root
+    });
+    let _: FrameStats = step_scrollbar_frames(&mut floating_app, 4);
+    let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let floating_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&floating_app, &cfg);
+    assert!(
+        floating_report.has_rule(UiAnomalyRule::ScrollbarAlignmentDrift),
+        "negative control must catch floating H-only scrollbar inside fullscreen V-scroll portal"
+    );
+    let mut drifted_app: App = headless_app(1280, 800);
+    let _: NodeId = drifted_app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let sc_st: Style = style! {
+            Width::Size(Length::Number(600.0))
+            Height::Size(Length::Number(400.0))
+            Layout::Overflow(Overflow::Scroll)
+            Paint::Background(COLOR_WHITE)
+        };
+        let content_st: Style = style! {
+            Width::Size(Length::Number(1800.0))
+            Height::Size(Length::Number(1600.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let sc: NodeId = ctx.scroll_view(sc_st);
+        let content: NodeId = ctx.view(content_st);
+        ctx.append(sc, content);
+        sc
+    });
+    let _: FrameStats = step_scrollbar_frames(&mut drifted_app, 2);
+    let vp: Size = Size::new(1280.0, 800.0);
+    let mut drifted_dl: DisplayList = DisplayList::default();
+    drifted_dl.reset(vp, 1.0);
+    drifted_dl.push(DrawCommand::Clear(COLOR_WHITE));
+    drifted_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(596.0, 3.0, 3.0, 90.0),
+        color: Color::rgba(113, 113, 122, 88),
+        radius: CornerRadius::all(1.5),
+        border: Border::default(),
+    });
+    drifted_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(3.0, 370.0, 120.0, 3.0),
+        color: Color::rgba(113, 113, 122, 88),
+        radius: CornerRadius::all(1.5),
+        border: Border::default(),
+    });
+    let _: &mut DisplayList = drifted_dl.set_portal_split_index(drifted_dl.len());
+    let drifted_findings: Vec<UiAnomalyFinding> = drifted_app.get_scene().with_read(
+        |tree: &SceneTree| UiAnomalyAuditor::audit_scrollbar_alignment(tree, &drifted_dl, vp),
+        Vec::new(),
+    );
+    assert!(
+        !drifted_findings.is_empty(),
+        "negative control must catch horizontally drifted scrollbar thumb"
+    );
+    let mut overlap_dl: DisplayList = DisplayList::default();
+    overlap_dl.reset(vp, 1.0);
+    overlap_dl.push(DrawCommand::Clear(COLOR_WHITE));
+    overlap_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(596.0, 310.0, 3.0, 89.0),
+        color: Color::rgba(113, 113, 122, 88),
+        radius: CornerRadius::all(1.5),
+        border: Border::default(),
+    });
+    overlap_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(480.0, 396.0, 119.0, 3.0),
+        color: Color::rgba(113, 113, 122, 88),
+        radius: CornerRadius::all(1.5),
+        border: Border::default(),
+    });
+    let _: &mut DisplayList = overlap_dl.set_portal_split_index(overlap_dl.len());
+    let overlap_findings: Vec<UiAnomalyFinding> = drifted_app.get_scene().with_read(
+        |tree: &SceneTree| UiAnomalyAuditor::audit_scrollbar_alignment(tree, &overlap_dl, vp),
+        Vec::new(),
+    );
+    assert!(
+        overlap_findings
+            .iter()
+            .any(|f: &UiAnomalyFinding| f.get_message().contains("overlaps")),
+        "negative control must catch bottom-right V/H scrollbar thumb overlap: {overlap_findings:?}"
+    );
+    ThemeTokens::set_reduced_motion(false);
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn scrollbar_top_layer_transform_isolation_and_drag_parity_after_background_scroll() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    ThemeTokens::set_reduced_motion(true);
+    let mut app: App = headless_app(1280, 800);
+    let portal_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let h_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let page_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let ancestor_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let portal_w: Rc<Cell<NodeId>> = Rc::clone(&portal_cell);
+    let h_scroll_w: Rc<Cell<NodeId>> = Rc::clone(&h_scroll_cell);
+    let page_scroll_w: Rc<Cell<NodeId>> = Rc::clone(&page_scroll_cell);
+    let ancestor_w: Rc<Cell<NodeId>> = Rc::clone(&ancestor_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = Context::current();
+        let page_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Layout::Overflow(Overflow::Scroll)
+            Paint::Background(COLOR_WHITE)
+        };
+        let spacer_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(900.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let mut shifted_anc_st: Style = style! {
+            Width::Size(Length::Number(500.0))
+            Height::Size(Length::Number(220.0))
+            Flex::Shrink(FlexFactor::None)
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let _: &mut PaintStyle = shifted_anc_st
+            .get_mut_paint()
+            .set_transform(Transform2D::new(140.0, 210.0, 0.5, 0.5, 0.0));
+        let portal_st: Style = style! {
+            Layout::Position(Position::Fixed)
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Paint::Background(COLOR_WHITE)
+        };
+        let h_sc_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(0.0))
+            Height::Min(Length::Number(0.0))
+            Layout::Overflow(Overflow::Scroll)
+        };
+        let wide_child_st: Style = style! {
+            Width::Size(Length::Number(3200.0))
+            Height::Size(Length::Number(200.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let page_sc: NodeId = ctx.scroll_view(page_st);
+        let spacer: NodeId = ctx.view(spacer_st);
+        let shifted_anc: NodeId = ctx.view(shifted_anc_st);
+        let portal: NodeId = ctx.portal(portal_st);
+        let h_sc: NodeId = ctx.scroll_view(h_sc_st);
+        let wide_child: NodeId = ctx.view(wide_child_st);
+        ctx.append(h_sc, wide_child);
+        ctx.append(portal, h_sc);
+        ctx.append(shifted_anc, portal);
+        ctx.append(page_sc, spacer);
+        ctx.append(page_sc, shifted_anc);
+        portal_w.set(portal);
+        h_scroll_w.set(h_sc);
+        page_scroll_w.set(page_sc);
+        ancestor_w.set(shifted_anc);
+        let _: bool = EuvFullscreenContext::enter_for_portal(&ctx, portal);
+        page_sc
+    });
+    let _: FrameStats = step_scrollbar_frames(&mut app, 3);
+    let page_sc: NodeId = page_scroll_cell.get();
+    let portal_id: NodeId = portal_cell.get();
+    let h_sc_id: NodeId = h_scroll_cell.get();
+    let shifted_anc_id: NodeId = ancestor_cell.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(page_sc, Point::new(0.0, 820.0));
+        },
+        (),
+    );
+    let _: FrameStats = step_scrollbar_frames(&mut app, 3);
+    let portal_bounds: Rect = app.get_scene().node_screen_bounds(portal_id).unwrap();
+    assert!(
+        portal_bounds.get_x().abs() <= 0.5
+            && portal_bounds.get_y().abs() <= 0.5
+            && (portal_bounds.get_width() - 1280.0).abs() <= 0.5
+            && (portal_bounds.get_height() - 800.0).abs() <= 0.5,
+        "Bug C2: top-layer portal must ignore inline ancestor transform & scroll: got {portal_bounds:?}"
+    );
+    let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+    assert!(
+        report
+            .findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+            .is_empty(),
+        "Portal scrollbar after ancestor scroll/transform must have zero drift: {:?}",
+        report.findings_for_rule(UiAnomalyRule::ScrollbarAlignmentDrift)
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    let bar_y: f32 = 795.0;
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(120.0, bar_y),
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(440.0, bar_y),
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(440.0, bar_y),
+    ));
+    let _: FrameStats = step_scrollbar_frames(&mut app, 2);
+    let dragged_x: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(h_sc_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_x())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(
+        dragged_x > 400.0,
+        "horizontal scrollbar hit-test & drag must work at portal bottom edge after background scroll: got scroll_x={dragged_x}"
+    );
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(anc) = tree.get_node_mut(shifted_anc_id) {
+                let _: &mut LayoutStyle = anc
+                    .get_mut_style()
+                    .get_mut_layout()
+                    .set_display(Display::None);
+            }
+        },
+        (),
+    );
+    let hidden_portal_bounds: Rect = app.get_scene().node_screen_bounds(portal_id).unwrap();
+    assert_eq!(
+        hidden_portal_bounds,
+        Rect::default(),
+        "top-layer portal under Display::None ancestor must remain hidden"
+    );
+    ThemeTokens::set_reduced_motion(false);
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn scrollbar_alignment_auditor_catches_missing_clipped_drifted_overlapping_and_portal_cases() {
+    ReactiveRuntime::reset();
+    EuvFullscreenContext::reset();
+    EuvOverlayStack::clear();
+    let vp: Size = Size::new(1000.0, 600.0);
+    let mut app: App = headless_app(1000, 600);
+    let sc_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sc_w: Rc<Cell<NodeId>> = Rc::clone(&sc_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = Context::current();
+        let sc_st: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(600.0))
+            Height::Size(Length::Number(360.0))
+            Layout::Overflow(Overflow::Scroll)
+        };
+        let big_st: Style = style! {
+            Width::Size(Length::Number(1400.0))
+            Height::Size(Length::Number(1200.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let sc: NodeId = ctx.scroll_view(sc_st);
+        let big: NodeId = ctx.view(big_st);
+        ctx.append(sc, big);
+        sc_w.set(sc);
+        sc
+    });
+    let _: FrameStats = step_scrollbar_frames(&mut app, 2);
+    let thumb_col: Color = Color::rgba(
+        ANOMALY_SCROLLBAR_RGB_R,
+        ANOMALY_SCROLLBAR_RGB_G,
+        ANOMALY_SCROLLBAR_RGB_B,
+        ANOMALY_SCROLLBAR_MIN_THUMB_ALPHA,
+    );
+    let mut empty_thumbs_dl: DisplayList = DisplayList::default();
+    empty_thumbs_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(0.0, 0.0, 1000.0, 600.0),
+        color: COLOR_WHITE,
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    empty_thumbs_dl.set_portal_split_index(1);
+    let missing_findings: Vec<UiAnomalyFinding> = app.get_scene().with_read(
+        |tree: &SceneTree| UiAnomalyAuditor::audit_scrollbar_alignment(tree, &empty_thumbs_dl, vp),
+        Vec::new(),
+    );
+    assert!(missing_findings.len() >= 2);
+    assert!(missing_findings.iter().any(|f: &UiAnomalyFinding| {
+        f.get_rule() == UiAnomalyRule::ScrollbarAlignmentDrift
+            && f.get_message()
+                .contains("Horizontal scrollbar thumb missing")
+    }));
+    assert!(missing_findings.iter().any(|f: &UiAnomalyFinding| {
+        f.get_rule() == UiAnomalyRule::ScrollbarAlignmentDrift
+            && f.get_message().contains("Vertical scrollbar thumb missing")
+    }));
+    let mut clipped_dl: DisplayList = DisplayList::default();
+    clipped_dl.push(DrawCommand::PushClip(Rect::new(0.0, 0.0, 20.0, 20.0)));
+    clipped_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(40.0, 355.0, 120.0, 4.0),
+        color: thumb_col,
+        radius: CornerRadius::all(2.0),
+        border: Border::default(),
+    });
+    clipped_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(595.0, 40.0, 4.0, 90.0),
+        color: thumb_col,
+        radius: CornerRadius::all(2.0),
+        border: Border::default(),
+    });
+    clipped_dl.push(DrawCommand::PopClip);
+    clipped_dl.set_portal_split_index(4);
+    let clipped_findings: Vec<UiAnomalyFinding> = app.get_scene().with_read(
+        |tree: &SceneTree| UiAnomalyAuditor::audit_scrollbar_alignment(tree, &clipped_dl, vp),
+        Vec::new(),
+    );
+    assert!(clipped_findings.iter().any(|f: &UiAnomalyFinding| {
+        f.get_message()
+            .contains("Horizontal scrollbar thumb clipped away")
+    }));
+    assert!(clipped_findings.iter().any(|f: &UiAnomalyFinding| {
+        f.get_message()
+            .contains("Vertical scrollbar thumb clipped away")
+    }));
+    let mut drifted_dl: DisplayList = DisplayList::default();
+    drifted_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(500.0, 310.0, 80.0, 4.0),
+        color: thumb_col,
+        radius: CornerRadius::all(2.0),
+        border: Border::default(),
+    });
+    drifted_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(540.0, 270.0, 4.0, 80.0),
+        color: thumb_col,
+        radius: CornerRadius::all(2.0),
+        border: Border::default(),
+    });
+    drifted_dl.set_portal_split_index(2);
+    let drifted_findings: Vec<UiAnomalyFinding> = app.get_scene().with_read(
+        |tree: &SceneTree| UiAnomalyAuditor::audit_scrollbar_alignment(tree, &drifted_dl, vp),
+        Vec::new(),
+    );
+    assert!(drifted_findings.iter().any(|f: &UiAnomalyFinding| {
+        f.get_message()
+            .contains("Horizontal scrollbar thumb bottom")
+    }));
+    assert!(drifted_findings.iter().any(|f: &UiAnomalyFinding| {
+        f.get_message().contains("Vertical scrollbar thumb") && f.get_message().contains("drifts")
+    }));
+    assert!(drifted_findings.iter().any(|f: &UiAnomalyFinding| {
+        f.get_message()
+            .contains("overlaps horizontal scrollbar thumb")
+    }));
+    let stale_clip: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.scrollbar_visible_clip(
+                NodeId::new(99_999, 7),
+                Rect::new(0.0, 0.0, 100.0, 100.0),
+                vp,
+            )
+        },
+        Rect::default(),
+    );
+    assert_eq!(stale_clip, Rect::new(0.0, 0.0, 100.0, 100.0));
+    let mut blur_dl: DisplayList = DisplayList::default();
+    assert!(
+        UiAnomalyAuditor::audit_excessive_backdrop_blur(&blur_dl, Size::new(0.0, 0.0), 0.25)
+            .is_empty()
+    );
+    blur_dl.push(DrawCommand::PushClip(Rect::new(0.0, 0.0, 10.0, 10.0)));
+    blur_dl.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(400.0, 300.0, 200.0, 100.0),
+        radius: CornerRadius::default(),
+        blur_radius: 12.0,
+    });
+    blur_dl.push(DrawCommand::PopClip);
+    assert!(UiAnomalyAuditor::audit_excessive_backdrop_blur(&blur_dl, vp, 0.25).is_empty());
+
+    let mut tiny_app: App = headless_app(120, 120);
+    let _: NodeId = tiny_app.mount(|| {
+        let mut ctx: Context = Context::current();
+        ctx.view(Style::default())
+    });
+    let _: FrameStats = step_scrollbar_frames(&mut tiny_app, 1);
+    let tiny_inv: UiAnomalyReport =
+        UiAnomalyAuditor::audit_scrollbar_scroll_invariance(&mut tiny_app);
+    assert!(tiny_inv.get_findings().is_empty());
+
+    let mut portal_app: App = headless_app(1000, 600);
+    let _: NodeId = portal_app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let root_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Layout::Overflow(Overflow::Scroll)
+        };
+        let root: NodeId = ctx.scroll_view(root_st);
+        let spacer: NodeId = ctx.view(style! {
+            Width::Size(Length::Number(1200.0))
+            Height::Size(Length::Number(900.0))
+            Flex::Shrink(FlexFactor::None)
+        });
+        ctx.append(root, spacer);
+        let rounded_p: NodeId = ctx.portal(style! {
+            Layout::Position(Position::Fixed)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Layout::ZIndex(ZIndex::Layer(160))
+            Paint::Background(COLOR_WHITE)
+            Paint::Radius(Length::Number(8.0))
+        });
+        let rounded_child: NodeId = ctx.view(style! {
+            Width::Size(Length::Number(40.0))
+            Height::Size(Length::Number(40.0))
+        });
+        ctx.append(rounded_p, rounded_child);
+        let low_p: NodeId = ctx.portal(style! {
+            Layout::Position(Position::Fixed)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Layout::ZIndex(ZIndex::Layer(150))
+            Paint::Background(COLOR_WHITE)
+        });
+        let low_sc: NodeId = ctx.scroll_view(style! {
+            Width::Size(Length::Number(300.0))
+            Height::Size(Length::Number(200.0))
+            Layout::Overflow(Overflow::Scroll)
+        });
+        let low_inner: NodeId = ctx.view(style! {
+            Width::Size(Length::Number(900.0))
+            Height::Size(Length::Number(800.0))
+            Flex::Shrink(FlexFactor::None)
+        });
+        ctx.append(low_sc, low_inner);
+        ctx.append(low_p, low_sc);
+        let fs_p: NodeId = ctx.portal(style! {
+            Layout::Position(Position::Fixed)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
+            Paint::Background(COLOR_WHITE)
+        });
+        let fs_btn: NodeId = ctx.view(style! {
+            Width::Size(Length::Number(80.0))
+            Height::Size(Length::Number(36.0))
+            Paint::Background(Color::rgb(30, 64, 175))
+            Interact::PointerEvents(PointerEvents::Auto)
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(n) = tree.get_node_mut(fs_btn) {
+                    let _: &mut SceneNode =
+                        n.set_a11y(Some(A11yProps::new(A11yRole::Button, "Exit".to_string())));
+                }
+            },
+            (),
+        );
+        ctx.append(fs_p, fs_btn);
+        let dlg_p: NodeId = ctx.portal(style! {
+            Layout::Position(Position::Fixed)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN + 50))
+            Paint::Background(Color::rgba(0, 0, 0, 128))
+            Interact::PointerEvents(PointerEvents::Auto)
+        });
+        let dlg_box: NodeId = ctx.view(style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Paint::Background(Color::rgba(15, 23, 42, 220))
+            Interact::PointerEvents(PointerEvents::Auto)
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(n) = tree.get_node_mut(dlg_box) {
+                    let _: &mut SceneNode = n.set_a11y(Some(A11yProps::new(
+                        A11yRole::Dialog,
+                        "Confirm".to_string(),
+                    )));
+                }
+            },
+            (),
+        );
+        ctx.append(dlg_p, dlg_box);
+        ctx.append(root, rounded_p);
+        ctx.append(root, low_p);
+        ctx.append(root, fs_p);
+        ctx.append(root, dlg_p);
+        root
+    });
+    let _: FrameStats = step_scrollbar_frames(&mut portal_app, 2);
+    let mut culled_dl: DisplayList = DisplayList::default();
+    culled_dl.set_portal_split_index(0);
+    culled_dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(0.0, 0.0, 1000.0, 600.0),
+        color: COLOR_WHITE,
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    let culled_findings: Vec<UiAnomalyFinding> = portal_app.get_scene().with_read(
+        |tree: &SceneTree| UiAnomalyAuditor::audit_scrollbar_alignment(tree, &culled_dl, vp),
+        Vec::new(),
+    );
+    assert!(culled_findings.is_empty());
+    let dlg_occ_findings: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_occluded_portal_controls(&portal_app);
+    assert!(dlg_occ_findings.is_empty());
+
+    let mut nested_app: App = headless_app(1000, 600);
+    let _: NodeId = nested_app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let outer_v: NodeId = ctx.scroll_view(style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Layout::Overflow(Overflow::Scroll)
+        });
+        let top_pad: NodeId = ctx.view(style! {
+            Width::Size(Length::Number(200.0))
+            Height::Size(Length::Number(100.0))
+            Flex::Shrink(FlexFactor::None)
+        });
+        let short_h: NodeId = ctx.scroll_view(style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(180.0))
+            Flex::Shrink(FlexFactor::None)
+            Layout::Overflow(Overflow::Scroll)
+        });
+        let wide_c: NodeId = ctx.view(style! {
+            Width::Size(Length::Number(1500.0))
+            Height::Size(Length::Number(120.0))
+            Flex::Shrink(FlexFactor::None)
+        });
+        ctx.append(short_h, wide_c);
+        ctx.append(outer_v, top_pad);
+        ctx.append(outer_v, short_h);
+        outer_v
+    });
+    let _: FrameStats = step_scrollbar_frames(&mut nested_app, 2);
+    let nested_findings: Vec<UiAnomalyFinding> = nested_app.get_scene().with_read(
+        |tree: &SceneTree| {
+            UiAnomalyAuditor::audit_scrollbar_alignment(
+                tree,
+                nested_app.get_renderer().get_display_list(),
+                vp,
+            )
+        },
+        Vec::new(),
+    );
+    assert!(
+        nested_findings.iter().any(|f: &UiAnomalyFinding| {
+            f.get_message().contains("Nested horizontal scroll node")
+        })
+    );
+
+    let mut enc_h_app: App = headless_app(1000, 600);
+    let _: NodeId = enc_h_app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let outer_h: NodeId = ctx.scroll_view(style! {
+            Flex::Direction(FlexDirection::Row)
+            Width::Size(Length::Number(600.0))
+            Height::Size(Length::Number(360.0))
+            Layout::Overflow(Overflow::Scroll)
+        });
+        let inner_v: NodeId = ctx.scroll_view(style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(1200.0))
+            Height::Size(Length::Number(360.0))
+            Flex::Shrink(FlexFactor::None)
+            Layout::Overflow(Overflow::Scroll)
+        });
+        let tall_c: NodeId = ctx.view(style! {
+            Width::Size(Length::Number(1200.0))
+            Height::Size(Length::Number(1200.0))
+            Flex::Shrink(FlexFactor::None)
+        });
+        ctx.append(inner_v, tall_c);
+        ctx.append(outer_h, inner_v);
+        outer_h
+    });
+    let _: FrameStats = step_scrollbar_frames(&mut enc_h_app, 2);
+    let _: UiAnomalyReport = UiAnomalyAuditor::audit_scrollbar_scroll_invariance(&mut enc_h_app);
+
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
 }

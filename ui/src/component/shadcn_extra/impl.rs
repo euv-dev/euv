@@ -195,6 +195,27 @@ impl EuvAlertDialog {
                 let _: bool = open.set_if_changed(false);
             }
         });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(card_node) = tree.get_node_mut(card) {
+                    let _: &mut InteractionState =
+                        card_node.get_mut_interaction().set_focusable(true);
+                }
+            },
+            (),
+        );
+        for &close_target in [scrim, card].iter() {
+            ctx.on_key(close_target, move |ui_event: &Event| {
+                if matches!(
+                    ui_event.get_kind(),
+                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+                ) && open.get_untracked()
+                {
+                    let _: bool = confirmed.set_if_changed(false);
+                    let _: bool = open.set_if_changed(false);
+                }
+            });
+        }
         let handle: SceneHandle = ctx.get_scene().clone();
         let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(init_open));
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -2138,6 +2159,26 @@ impl EuvMenubar {
         if !menu_nodes.is_empty() {
             ctx.append_many(root, menu_nodes.as_slice());
         }
+        ctx.on_key(root, move |ui_event: &Event| {
+            if matches!(
+                ui_event.get_kind(),
+                EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+            ) && active_menu.get_untracked().is_some()
+            {
+                let _: bool = active_menu.set_if_changed(None);
+            }
+        });
+        for &(item_id, _) in bound_menus.iter() {
+            ctx.on_key(item_id, move |ui_event: &Event| {
+                if matches!(
+                    ui_event.get_kind(),
+                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+                ) && active_menu.get_untracked().is_some()
+                {
+                    let _: bool = active_menu.set_if_changed(None);
+                }
+            });
+        }
         let handle: SceneHandle = ctx.get_scene().clone();
         let bound_init: Vec<(NodeId, NodeId)> = bound_menus.clone();
         let init_hover_bg: Color = theme_palette
@@ -2214,6 +2255,8 @@ impl EuvMenubar {
                 let cur_hover_ov: Option<Style> =
                     EuvPartStyles::combine_optional(cur_item_ov, hover_ov);
                 if let Some(item_node) = tree.get_node_mut(*item_id) {
+                    let _: &mut InteractionState =
+                        item_node.get_mut_interaction().set_focusable(true);
                     let mut hover_paint: PaintStyle = item_node.style_ref().get_paint();
                     if !is_open {
                         let _: &mut PaintStyle = hover_paint.set_background(Some(init_hover_bg));

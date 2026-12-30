@@ -4069,12 +4069,18 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
         };
         let _: bool = state.poll_async_loads();
         if app.is_guest_hot_swap_active() {
+            let swap_gen: u64 = app.guest_swap_generation();
             let sync_now: GuestUpdaterSyncState = state.build_guest_updater_sync_state();
             let should_push: bool = WEB_LAST_GUEST_UPDATER_SYNC.with(
-                |cell: &RefCell<Option<GuestUpdaterSyncState>>| {
+                |cell: &RefCell<Option<(u64, GuestUpdaterSyncState)>>| {
                     if let Ok(mut guard) = cell.try_borrow_mut() {
-                        if guard.as_ref() != Some(&sync_now) {
-                            *guard = Some(sync_now.clone());
+                        let same_entry: bool = guard.as_ref().is_some_and(
+                            |(gen_id, prev): &(u64, GuestUpdaterSyncState)| {
+                                *gen_id == swap_gen && prev == &sync_now
+                            },
+                        );
+                        if !same_entry {
+                            *guard = Some((swap_gen, sync_now.clone()));
                             true
                         } else {
                             false
@@ -4088,13 +4094,15 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
                 let _: bool = app.push_guest_updater_sync(&sync_now);
             }
         } else {
-            WEB_LAST_GUEST_UPDATER_SYNC.with(|cell: &RefCell<Option<GuestUpdaterSyncState>>| {
-                if let Ok(mut guard) = cell.try_borrow_mut()
-                    && guard.is_some()
-                {
-                    *guard = None;
-                }
-            });
+            WEB_LAST_GUEST_UPDATER_SYNC.with(
+                |cell: &RefCell<Option<(u64, GuestUpdaterSyncState)>>| {
+                    if let Ok(mut guard) = cell.try_borrow_mut()
+                        && guard.is_some()
+                    {
+                        *guard = None;
+                    }
+                },
+            );
         }
         let auto_switch: bool = state.get_adaptive_auto_switch().get_untracked();
         let desired_mode: AdaptiveSwitchMode = if auto_switch {
@@ -5082,13 +5090,19 @@ pub fn euv_host_step(dt_secs: f32, force_render: bool) -> u32 {
         };
         let async_loaded: bool = runtime_ref.get_state().poll_async_loads();
         if runtime_ref.get_app().is_guest_hot_swap_active() {
+            let swap_gen: u64 = runtime_ref.get_app().guest_swap_generation();
             let sync_now: GuestUpdaterSyncState =
                 runtime_ref.get_state().build_guest_updater_sync_state();
             let should_push: bool = WEB_LAST_GUEST_UPDATER_SYNC.with(
-                |cell: &RefCell<Option<GuestUpdaterSyncState>>| {
+                |cell: &RefCell<Option<(u64, GuestUpdaterSyncState)>>| {
                     if let Ok(mut guard) = cell.try_borrow_mut() {
-                        if guard.as_ref() != Some(&sync_now) {
-                            *guard = Some(sync_now.clone());
+                        let same_entry: bool = guard.as_ref().is_some_and(
+                            |(gen_id, prev): &(u64, GuestUpdaterSyncState)| {
+                                *gen_id == swap_gen && prev == &sync_now
+                            },
+                        );
+                        if !same_entry {
+                            *guard = Some((swap_gen, sync_now.clone()));
                             true
                         } else {
                             false
@@ -5101,6 +5115,16 @@ pub fn euv_host_step(dt_secs: f32, force_render: bool) -> u32 {
             if should_push {
                 let _: bool = runtime_ref.get_mut_app().push_guest_updater_sync(&sync_now);
             }
+        } else {
+            WEB_LAST_GUEST_UPDATER_SYNC.with(
+                |cell: &RefCell<Option<(u64, GuestUpdaterSyncState)>>| {
+                    if let Ok(mut guard) = cell.try_borrow_mut()
+                        && guard.is_some()
+                    {
+                        *guard = None;
+                    }
+                },
+            );
         }
         let cur_route: String = runtime_ref.get_state().get_route().get_untracked();
         let on_2d_or_3d_game: bool = cur_route == ROUTE_GAME || cur_route == ROUTE_GAME_3D;

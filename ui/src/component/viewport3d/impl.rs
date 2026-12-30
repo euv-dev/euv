@@ -1153,8 +1153,22 @@ impl EuvViewport3D {
             );
             fs_node
         };
+        let on_fs_key: EventHandler = Rc::new(RefCell::new(move |ui_event: &Event| {
+            if matches!(
+                ui_event.get_kind(),
+                EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+            ) && fs_sig.get_untracked()
+            {
+                let _: bool = fs_sig.set_if_changed(false);
+            }
+        }));
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(fs_portal) {
+                    let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
+                    let _: &mut EventHandlers =
+                        node.get_mut_handlers().set_on_key_down(Some(on_fs_key));
+                }
                 mark_theme_owned(tree, &[fs_portal]);
             },
             (),
@@ -1163,6 +1177,7 @@ impl EuvViewport3D {
         let ctx_build: Context = ctx.clone();
         let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let in_enter_guard: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             ReactiveRuntime::on_cleanup(move || {
@@ -1174,28 +1189,67 @@ impl EuvViewport3D {
                 EuvOverlayStack::bind_signal(fs_sig, VIEWPORT3D_OVERLAY_NAME, Z_INDEX_FULLSCREEN);
             let vp_sig: Signal<Size> = ctx_build.get_viewport_size();
             let handle_vp: SceneHandle = handle.clone();
+            let prev_vp: Rc<Cell<Size>> = Rc::new(Cell::new(vp_sig.get_untracked()));
+            let prev_vp_enter: Rc<Cell<Size>> = Rc::clone(&prev_vp);
             let _: Effect = Effect::new(move || {
                 let box_size: Size = vp_sig.get();
-                if !fs_sig.get() {
+                if !fs_sig.get() || box_size == prev_vp.get() {
                     return;
                 }
-                let vw: f32 = box_size.get_width().max(1.0);
-                let vh: f32 = box_size.get_height().max(1.0);
+                prev_vp.set(box_size);
+                let next_w: Length = Length::Number(box_size.get_width().max(1.0));
+                let next_h: Length = Length::Number(box_size.get_height().max(1.0));
                 handle_vp.with_write(
                     |scene_tree: &mut SceneTree| {
                         if let Some(node) = scene_tree.get_node_mut(fs_portal) {
-                            let _: &mut LayoutStyle = node
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_width(Length::Number(vw))
-                                .set_height(Length::Number(vh));
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            scene_tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                            Context::notify_frame_needed();
+                            let lay: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                            if lay.get_width() != next_w || lay.get_height() != next_h {
+                                let _: &mut LayoutStyle = lay.set_width(next_w).set_height(next_h);
+                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                scene_tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                                Context::notify_frame_needed();
+                            }
                         }
                     },
                     (),
                 );
+            });
+            let global_fs_sig: Signal<bool> = use_fullscreen_active();
+            let ctx_fs_sig: Signal<bool> = ctx_build.immersive_fullscreen_signal();
+            let saw_global_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let saw_ctx_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let saw_global_reset: Rc<Cell<bool>> = Rc::clone(&saw_global_fs);
+            let saw_ctx_reset: Rc<Cell<bool>> = Rc::clone(&saw_ctx_fs);
+            let fs_acquired_sync: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
+            let enter_guard_sync: Rc<Cell<bool>> = Rc::clone(&in_enter_guard);
+            let _: Effect = Effect::new(move || {
+                let g_active: bool = global_fs_sig.get();
+                let c_active: bool = ctx_fs_sig.get();
+                if enter_guard_sync.get() {
+                    if g_active {
+                        saw_global_fs.set(true);
+                    }
+                    if c_active {
+                        saw_ctx_fs.set(true);
+                    }
+                    return;
+                }
+                if !fs_acquired_sync.get() {
+                    saw_global_fs.set(false);
+                    saw_ctx_fs.set(false);
+                    return;
+                }
+                if g_active {
+                    saw_global_fs.set(true);
+                }
+                if c_active {
+                    saw_ctx_fs.set(true);
+                }
+                let external_exit: bool =
+                    (saw_global_fs.get() && !g_active) || (saw_ctx_fs.get() && !c_active);
+                if external_exit {
+                    let _: bool = fs_sig.set_if_changed(false);
+                }
             });
             Effect::new(move || {
                 let is_open: bool = fs_sig.get();
@@ -1203,9 +1257,10 @@ impl EuvViewport3D {
                     return;
                 }
                 if is_open {
-                    let vp_now: Size = vp_sig.get_untracked();
-                    let vw: f32 = vp_now.get_width().max(1.0);
-                    let vh: f32 = vp_now.get_height().max(1.0);
+                    in_enter_guard.set(true);
+                    saw_global_reset.set(false);
+                    saw_ctx_reset.set(false);
+                    prev_vp_enter.set(vp_sig.get_untracked());
                     let live_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
                     let fs_panel: NodeId = Context::with(ctx_build.clone(), &build_fs_panel);
                     let portal_shown: bool = fs_panel != NodeId::default()
@@ -1223,8 +1278,8 @@ impl EuvViewport3D {
                                     let _: &mut LayoutStyle = st
                                         .get_mut_layout()
                                         .set_display(Display::Flex)
-                                        .set_width(Length::Number(vw))
-                                        .set_height(Length::Number(vh));
+                                        .set_width(Length::Percent(100.0))
+                                        .set_height(Length::Percent(100.0));
                                     let _: &mut PaintStyle = st
                                         .get_mut_paint()
                                         .set_background(Some(live_p.get_media_surface()))
@@ -1241,6 +1296,8 @@ impl EuvViewport3D {
                                         .set_display(Display::None);
                                 }
                                 animate_fullscreen_portal_enter(tree, fs_portal);
+                                let _: Vec<(EventHandler, Event)> =
+                                    tree.update_focus(Some(fs_portal));
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 tree.mark_dirty(inline_canvas, DIRTY_LAYOUT | DIRTY_PAINT);
                                 tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
@@ -1274,8 +1331,10 @@ impl EuvViewport3D {
                         prev_open.set(false);
                         let _: bool = fs_sig.set_if_changed(false);
                     }
+                    in_enter_guard.set(false);
                     Context::notify_frame_needed();
                 } else {
+                    in_enter_guard.set(false);
                     if fs_acquired.replace(false) {
                         exit_fullscreen();
                     }

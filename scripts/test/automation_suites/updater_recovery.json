@@ -1,0 +1,47 @@
+{
+  "schema_version": "euv-automation-suite/v1",
+  "id": "updater_recovery",
+  "description": "Guest hot-swap runtime recovery, quarantine rollback, and showcase updater UI",
+  "tiers": ["quick", "gate", "full"],
+  "requires_guest_wasm": false,
+  "lanes": [
+    {
+      "id": "core-guest-hot-swap",
+      "package": "euv-core",
+      "crate": "euv_core",
+      "filters": ["tests::guest_hot_swap::"],
+      "exact": false,
+      "timeout_sec": 300
+    },
+    {
+      "id": "core-updater-recovery",
+      "package": "euv-core",
+      "crate": "euv_core",
+      "filters": ["tests::updater_recovery::"],
+      "exact": false,
+      "timeout_sec": 300
+    },
+    {
+      "id": "showcase-updater-recovery-suite",
+      "package": "euv-showcase",
+      "crate": "euv_showcase",
+      "filters": ["tests::updater_recovery::"],
+      "exact": false,
+      "timeout_sec": 300
+    },
+    {
+      "id": "showcase-updater-recovery",
+      "package": "euv-showcase",
+      "crate": "euv_showcase",
+      "filters": [
+        "tests::error_boundary::r#fn::showcase_updater_phases_actions_topbar_click_and_fallback_route",
+        "tests::error_boundary::r#fn::showcase_updater_hides_downloads_when_up_to_date_and_reuses_ready_installer",
+        "tests::error_boundary::r#fn::showcase_wasm_hot_update_restores_persisted_module_and_routes_slot_interact",
+        "tests::error_boundary::r#fn::showcase_settings_full_app_hot_update_ui_and_app_wiring",
+        "tests::error_boundary::r#fn::headless_e2e_real_full_app_guest_hotswap_routes_theme_and_version_upgrade"
+      ],
+      "exact": true,
+      "timeout_sec": 300
+    }
+  ]
+}

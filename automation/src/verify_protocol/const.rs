@@ -69,6 +69,7 @@ pub(crate) const VERIFY_ROUTE_DOCS: &str = "/docs";
 pub(crate) const VERIFY_ROUTE_SCROLL: &str = "/verify/scroll";
 pub(crate) const VERIFY_ROUTE_PORTAL: &str = "/verify/portal";
 pub(crate) const VERIFY_ROUTE_WEBVIEW: &str = "/verify/webview";
+pub(crate) const VERIFY_ROUTE_FULLSCREEN: &str = "/verify/fullscreen";
 pub(crate) const VERIFY_DEFAULT_COMMIT: &str = "local";
 pub(crate) const VERIFY_EXPECTED_ZERO: &str = "0";
 pub(crate) const VERIFY_EXPECTED_ZERO_F: &str = "0.0";
@@ -135,6 +136,9 @@ pub(crate) const VERIFY_RULE_INT_WEBVIEW_F0: &str = "interaction.webview_frame0_
 pub(crate) const VERIFY_RULE_INT_PORTAL_DRIFT: &str = "interaction.portal_pointer_move_rgb_drift";
 pub(crate) const VERIFY_RULE_INT_3D_BOOST: &str = "interaction.boost_3d_dropout_count";
 pub(crate) const VERIFY_RULE_INT_3D_NPC: &str = "interaction.npc_3d_deadlock_count";
+pub(crate) const VERIFY_RULE_INT_FS_PARITY: &str = "interaction.fullscreen_parity_violations";
+pub(crate) const VERIFY_RULE_INT_FS_CLOSE_CLICK: &str =
+    "interaction.fullscreen_close_click_failures";
 pub(crate) const VERIFY_RULE_PERF_P50: &str = "perf.frame_latency_p50_ms";
 pub(crate) const VERIFY_RULE_PERF_P95: &str = "perf.frame_latency_p95_ms";
 pub(crate) const VERIFY_RULE_PERF_P99: &str = "perf.frame_latency_p99_ms";
@@ -156,8 +160,17 @@ pub(crate) const VERIFY_RULE_PERF_LONG_SCROLL_P95: &str = "perf.long_scroll_late
 pub(crate) const VERIFY_RULE_PERF_SOAK_FRAMES: &str = "perf.soak_frames_completed";
 pub(crate) const VERIFY_RULE_PERF_SOAK_NODE_DRIFT: &str = "perf.soak_live_node_drift";
 pub(crate) const VERIFY_RULE_PERF_SOAK_P95: &str = "perf.soak_latency_p95_ms";
+pub(crate) const VERIFY_RULE_PERF_FS_OPEN_P95: &str = "perf.fullscreen_open_p95_ms";
+pub(crate) const VERIFY_RULE_PERF_FS_IDLE_REDRAWS: &str = "perf.fullscreen_idle_redraw_count";
+pub(crate) const VERIFY_RULE_PERF_FS_BLUR_COUNT: &str = "perf.fullscreen_full_viewport_blur_count";
 pub(crate) const VERIFY_METRIC_LABEL_LONG_SCROLL_P95: &str = "long_scroll_latency_p95_ms";
 pub(crate) const VERIFY_METRIC_LABEL_SOAK_P95: &str = "soak_latency_p95_ms";
+pub(crate) const VERIFY_METRIC_LABEL_FS_OPEN_P95: &str = "fullscreen_open_p95_ms";
+pub(crate) const VERIFY_PROBE_FS_BODY_TEXT: &str = "Fullscreen Content Surface";
+pub(crate) const VERIFY_ERR_FS_IDLE_REDRAWS_NONZERO: &str =
+    "fullscreen_idle_redraw_count must be 0 on pass verdict";
+pub(crate) const VERIFY_ERR_FS_BLUR_COUNT_NONZERO: &str =
+    "fullscreen_full_viewport_blur_count must be 0 on pass verdict";
 pub(crate) const VERIFY_ERR_VERIFIER_VERSION_EMPTY: &str = "verifier_version must not be empty";
 pub(crate) const VERIFY_ERR_IDLE_RSS_HEADLESS: &str =
     "idle_rss_bytes cannot be measured in headless_cpu mode";

@@ -2598,24 +2598,29 @@ impl AiSchemaProtocol {
         keys: &HashMap<u32, String>,
         selector: &UiSelector,
     ) -> Option<NodeId> {
-        let mut remaining: usize = match selector {
-            UiSelector::Nth { index, .. } => *index,
-            _ => 0,
-        };
-        let mut stack: Vec<NodeId> = vec![tree.get_root()];
-        while let Some(nid) = stack.pop() {
-            let Some(node) = tree.get_node(nid) else {
-                continue;
+        for skip_hidden in [true, false] {
+            let mut remaining: usize = match selector {
+                UiSelector::Nth { index, .. } => *index,
+                _ => 0,
             };
-            let raw_key: Option<&str> = keys.get(&nid.get_index()).map(String::as_str);
-            if Self::matches_scene_node(selector, node, nid, raw_key) {
-                if remaining == 0 {
-                    return Some(nid);
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                let Some(node) = tree.get_node(nid) else {
+                    continue;
+                };
+                if skip_hidden && node.style_ref().get_layout().get_display() == Display::None {
+                    continue;
                 }
-                remaining -= 1;
-            }
-            for child_id in tree.children_iter(nid).rev() {
-                stack.push(child_id);
+                let raw_key: Option<&str> = keys.get(&nid.get_index()).map(String::as_str);
+                if Self::matches_scene_node(selector, node, nid, raw_key) {
+                    if remaining == 0 {
+                        return Some(nid);
+                    }
+                    remaining -= 1;
+                }
+                for child_id in tree.children_iter(nid).rev() {
+                    stack.push(child_id);
+                }
             }
         }
         None
@@ -2892,6 +2897,54 @@ impl AiSchemaProtocol {
             ThemeMode::Light => THEME_MODE_LIGHT,
             ThemeMode::Dark => THEME_MODE_DARK,
         }
+    }
+
+    /// Returns the static canonical label for a `FullscreenMode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `FullscreenMode` - Active window fullscreen mode.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical fullscreen mode label.
+    #[must_use]
+    pub(crate) fn fullscreen_mode_label(mode: FullscreenMode) -> &'static str {
+        match mode {
+            FullscreenMode::Windowed => FULLSCREEN_MODE_WINDOWED,
+            FullscreenMode::Borderless => FULLSCREEN_MODE_BORDERLESS,
+            FullscreenMode::Exclusive => FULLSCREEN_MODE_EXCLUSIVE,
+        }
+    }
+
+    /// Counts currently visible, active, interactive fullscreen portal layers (`z_index >= Z_INDEX_FULLSCREEN`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of visible active fullscreen portals.
+    #[must_use]
+    pub(crate) fn count_visible_fullscreen_portals(tree: &SceneTree) -> usize {
+        let mut count: usize = 0;
+        for (idx, node) in tree.get_nodes().iter().enumerate() {
+            if !node.get_alive() || !matches!(node.get_kind(), NodeKind::Portal) {
+                continue;
+            }
+            let node_style: &Style = node.style_ref();
+            if node_style.get_layout().get_z_index() < Z_INDEX_FULLSCREEN
+                || node_style.get_paint().get_pointer_events() == PointerEvents::None
+            {
+                continue;
+            }
+            let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+            if EuvFullscreenContext::is_portal_visible(tree, nid) {
+                count += 1;
+            }
+        }
+        count
     }
 
     /// Returns the static canonical label for a `RenderMode`.
@@ -4749,6 +4802,9 @@ impl AiSchemaProtocol {
         let active_route: Option<String> = hooks.and_then(AiAppHooks::read_route);
         let active_scheme: Option<String> = hooks.and_then(AiAppHooks::read_scheme);
         let game_stats: Option<Value> = hooks.and_then(AiAppHooks::read_game_stats);
+        let visible_fullscreen_portals: usize = app
+            .get_scene()
+            .with_read(Self::count_visible_fullscreen_portals, 0);
         let win_info: AiWindowInfo = AiWindowInfo {
             window_id: ws.get_id().get_value(),
             title: app.get_config().get_window().get_title().clone(),
@@ -4762,6 +4818,9 @@ impl AiSchemaProtocol {
             active_route,
             active_scheme,
             focused: ws.get_focused(),
+            immersive_fullscreen: app.is_immersive_fullscreen(),
+            window_fullscreen_mode: Self::fullscreen_mode_label(ws.get_fullscreen()).to_string(),
+            visible_fullscreen_portals,
         };
         let (full_dmg, dmg_arr, dmg_len): (bool, [Rect; 8], usize) =
             Self::logical_damage_rects(app);

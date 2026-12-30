@@ -1,0 +1,57 @@
+{
+  "schema_version": "euv-automation-suite/v1",
+  "id": "ui_comprehensive_matrix",
+  "description": "Comprehensive euv-ui interactive domain coverage, 34-theme soak stress, and 23-rule anomaly audits",
+  "tiers": ["gate", "full"],
+  "requires_guest_wasm": false,
+  "lanes": [
+    {
+      "id": "ui-cov-forms-inputs",
+      "package": "euv-ui",
+      "crate": "euv_ui",
+      "filters": ["tests::cov_forms_inputs::"],
+      "exact": false,
+      "timeout_sec": 300
+    },
+    {
+      "id": "ui-cov-display-data",
+      "package": "euv-ui",
+      "crate": "euv_ui",
+      "filters": ["tests::cov_display_data::"],
+      "exact": false,
+      "timeout_sec": 300
+    },
+    {
+      "id": "ui-cov-layout-nav-overlays",
+      "package": "euv-ui",
+      "crate": "euv_ui",
+      "filters": ["tests::cov_layout_nav_overlays::"],
+      "exact": false,
+      "timeout_sec": 300
+    },
+    {
+      "id": "ui-cov-rich-media-studio",
+      "package": "euv-ui",
+      "crate": "euv_ui",
+      "filters": ["tests::cov_rich_media_studio::"],
+      "exact": false,
+      "timeout_sec": 300
+    },
+    {
+      "id": "ui-stress-stability-soak",
+      "package": "euv-ui",
+      "crate": "euv_ui",
+      "filters": ["tests::stress_stability_soak::"],
+      "exact": false,
+      "timeout_sec": 300
+    },
+    {
+      "id": "automation-ui-component-audit",
+      "package": "euv-automation",
+      "crate": "euv_automation",
+      "filters": ["tests::ui_component_audit::"],
+      "exact": false,
+      "timeout_sec": 300
+    }
+  ]
+}

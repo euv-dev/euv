@@ -414,28 +414,28 @@ impl RtProbeGridMutPtrs {
     }
 }
 
-/// Zero-initialized constructor helper for fixed-capacity stack `RtProbeRowStack`.
+/// Zero-initialized heap-backed constructor helper for `RtProbeRowStack`.
 impl Default for RtProbeRowStack {
-    /// Returns a zeroed L1-resident single-row probe buffer with `valid = 0` across all `PROBE_ROW_STACK_CAP` lanes.
+    /// Returns a zeroed heap-backed single-row probe buffer with `valid = 0` across all `PROBE_ROW_STACK_CAP` lanes.
     ///
     /// # Returns
     ///
-    /// - `Self` - Ready stack-allocated probe row buffer.
+    /// - `Self` - Ready heap-backed probe row buffer.
     fn default() -> Self {
         Self {
-            shadow: [1.0; PROBE_ROW_STACK_CAP],
-            refl_r: [0.0; PROBE_ROW_STACK_CAP],
-            refl_g: [0.0; PROBE_ROW_STACK_CAP],
-            refl_b: [0.0; PROBE_ROW_STACK_CAP],
-            gi_r: [0.0; PROBE_ROW_STACK_CAP],
-            gi_g: [0.0; PROBE_ROW_STACK_CAP],
-            gi_b: [0.0; PROBE_ROW_STACK_CAP],
-            ao: [1.0; PROBE_ROW_STACK_CAP],
-            depth: [0.0; PROBE_ROW_STACK_CAP],
-            nx: [0.0; PROBE_ROW_STACK_CAP],
-            ny: [1.0; PROBE_ROW_STACK_CAP],
-            nz: [0.0; PROBE_ROW_STACK_CAP],
-            valid: [0; PROBE_ROW_STACK_CAP],
+            shadow: vec![1.0; PROBE_ROW_STACK_CAP].into_boxed_slice(),
+            refl_r: vec![0.0; PROBE_ROW_STACK_CAP].into_boxed_slice(),
+            refl_g: vec![0.0; PROBE_ROW_STACK_CAP].into_boxed_slice(),
+            refl_b: vec![0.0; PROBE_ROW_STACK_CAP].into_boxed_slice(),
+            gi_r: vec![0.0; PROBE_ROW_STACK_CAP].into_boxed_slice(),
+            gi_g: vec![0.0; PROBE_ROW_STACK_CAP].into_boxed_slice(),
+            gi_b: vec![0.0; PROBE_ROW_STACK_CAP].into_boxed_slice(),
+            ao: vec![1.0; PROBE_ROW_STACK_CAP].into_boxed_slice(),
+            depth: vec![0.0; PROBE_ROW_STACK_CAP].into_boxed_slice(),
+            nx: vec![0.0; PROBE_ROW_STACK_CAP].into_boxed_slice(),
+            ny: vec![1.0; PROBE_ROW_STACK_CAP].into_boxed_slice(),
+            nz: vec![0.0; PROBE_ROW_STACK_CAP].into_boxed_slice(),
+            valid: vec![0; PROBE_ROW_STACK_CAP].into_boxed_slice(),
         }
     }
 }
@@ -21015,30 +21015,151 @@ impl Renderer3D {
                 (0.0, 0.0)
             };
         *frame_index = frame_index.wrapping_add(1);
+        #[cfg(target_arch = "wasm32")]
+        let effective_chunks: usize = 1;
+        #[cfg(not(target_arch = "wasm32"))]
+        let effective_chunks: usize = GEOM_PARALLEL_CHUNKS.min(objects.len().max(1));
         if *reserved_object_cap < objects.len()
             || *reserved_mesh_cap < mesh_lib.len()
-            || shaded_tris.capacity() == 0
+            || (shaded_tris.capacity() == 0 && !objects.is_empty())
         {
-            let mut lod0_tris_sum: usize = 0;
-            for scene_obj in objects.iter() {
-                if let Some(chain) = mesh_lib.get(scene_obj.get_mesh_id())
-                    && let Some(level0) = chain.get_levels().first()
-                {
-                    lod0_tris_sum = lod0_tris_sum.saturating_add(level0.get_indices().len());
-                }
-            }
             let mut max_mesh_verts: usize = 1_024;
             let mut max_mesh_clusters: usize = 128;
+            let mut mesh_has_smooth: Vec<bool> = Vec::with_capacity(mesh_lib.len());
             for chain in mesh_lib.iter() {
+                let mut smooth_mesh: bool = false;
                 if let Some(level0) = chain.get_levels().first() {
-                    max_mesh_verts = max_mesh_verts.max(level0.get_vertices().len());
+                    let verts: &[Vertex3D] = level0.get_vertices().as_slice();
+                    let indices: &[[u32; 3]] = level0.get_indices().as_slice();
+                    max_mesh_verts = max_mesh_verts.max(verts.len());
                     max_mesh_clusters = max_mesh_clusters.max(level0.get_meshlets().len());
+                    if verts
+                        .iter()
+                        .any(|vert: &Vertex3D| (vert.get_flags() & 9) != 0)
+                    {
+                        smooth_mesh = true;
+                    } else {
+                        for tri in indices.iter() {
+                            let i0: usize = tri[0] as usize;
+                            let i1: usize = tri[1] as usize;
+                            let i2: usize = tri[2] as usize;
+                            if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
+                                let n0: Vec3 = verts[i0].get_normal();
+                                let n1: Vec3 = verts[i1].get_normal();
+                                let n2: Vec3 = verts[i2].get_normal();
+                                if n0.sub(n1).length_sq() > 1.0e-4
+                                    || n0.sub(n2).length_sq() > 1.0e-4
+                                {
+                                    smooth_mesh = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                mesh_has_smooth.push(smooth_mesh);
+            }
+            let mut lod0_tris_sum: usize = 0;
+            let mut smooth_lod0_tris_sum: usize = 0;
+            let mut max_obj_tris: usize = 0;
+            for scene_obj in objects.iter() {
+                let mesh_id: usize = scene_obj.get_mesh_id();
+                if let Some(chain) = mesh_lib.get(mesh_id)
+                    && let Some(level0) = chain.get_levels().first()
+                {
+                    let tri_count: usize = level0.get_indices().len();
+                    lod0_tris_sum = lod0_tris_sum.saturating_add(tri_count);
+                    max_obj_tris = max_obj_tris.max(tri_count);
+                    let mesh_smooth: bool = mesh_has_smooth.get(mesh_id).copied().unwrap_or(false);
+                    let uses_smooth: bool = scene_obj.try_get_principled_material_id().is_some()
+                        || (scene_obj.get_material().get_surface_detail()
+                            == SurfaceDetailMode::None
+                            && (use_agx_tonemap || mesh_smooth));
+                    if uses_smooth {
+                        smooth_lod0_tris_sum = smooth_lod0_tris_sum.saturating_add(tri_count);
+                    }
                 }
             }
             let obj_cap: usize = objects.len().max(128);
             let mesh_cap: usize = mesh_lib.len().max(64);
-            let max_scene_tris: usize = lod0_tris_sum.saturating_mul(2).max(8_192);
-            let chunk_tri_cap: usize = (max_scene_tris / 2).max(2_048);
+            #[cfg(target_arch = "wasm32")]
+            let (
+                shaded_cap,
+                smooth_cap,
+                raster_cap,
+                chunk_tri_cap,
+                chunk_smooth_cap,
+                chunk_vert_cap,
+                chunk_cluster_cap,
+                chunk_mesh_id_cap,
+            ): (usize, usize, usize, usize, usize, usize, usize, usize) = {
+                let s_cap: usize = if objects.is_empty() {
+                    0
+                } else {
+                    lod0_tris_sum.clamp(256, ENGINE3D_SHADED_RESERVE_CAP)
+                };
+                let sm_cap: usize = smooth_lod0_tris_sum.min(ENGINE3D_SMOOTH_RESERVE_CAP);
+                let ct_cap: usize = s_cap
+                    .div_ceil(effective_chunks.max(1))
+                    .clamp(ENGINE3D_CHUNK_TRI_MIN_CAP, ENGINE3D_CHUNK_TRI_MAX_CAP);
+                let csm_cap: usize = sm_cap
+                    .div_ceil(effective_chunks.max(1))
+                    .min(ENGINE3D_CHUNK_SMOOTH_MAX_CAP);
+                (
+                    s_cap,
+                    sm_cap,
+                    s_cap,
+                    ct_cap,
+                    csm_cap,
+                    max_mesh_verts.min(ENGINE3D_CHUNK_VERT_RESERVE_CAP),
+                    max_mesh_clusters.min(256),
+                    obj_cap.div_ceil(effective_chunks.max(1)).max(16),
+                )
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let (
+                shaded_cap,
+                smooth_cap,
+                raster_cap,
+                chunk_tri_cap,
+                chunk_smooth_cap,
+                chunk_vert_cap,
+                chunk_cluster_cap,
+                chunk_mesh_id_cap,
+            ): (usize, usize, usize, usize, usize, usize, usize, usize) = {
+                let s_cap: usize = if objects.is_empty() {
+                    0
+                } else {
+                    lod0_tris_sum.clamp(8_192, ENGINE3D_NATIVE_SHADED_RESERVE_CAP)
+                };
+                let sm_cap: usize = if smooth_lod0_tris_sum == 0 {
+                    0
+                } else {
+                    smooth_lod0_tris_sum.clamp(4_096, ENGINE3D_NATIVE_SMOOTH_RESERVE_CAP)
+                };
+                let per_chunk_fair: usize = s_cap
+                    .div_ceil(effective_chunks.max(1))
+                    .saturating_add(max_obj_tris.saturating_mul(3))
+                    .clamp(1_024, ENGINE3D_NATIVE_CHUNK_TRI_MAX_CAP);
+                let per_chunk_smooth: usize = if sm_cap == 0 {
+                    0
+                } else {
+                    sm_cap
+                        .div_ceil(effective_chunks.max(1))
+                        .saturating_add(max_obj_tris.saturating_mul(3))
+                        .clamp(512, ENGINE3D_NATIVE_CHUNK_SMOOTH_MAX_CAP)
+                };
+                (
+                    s_cap,
+                    sm_cap,
+                    s_cap,
+                    per_chunk_fair,
+                    per_chunk_smooth,
+                    max_mesh_verts,
+                    max_mesh_clusters,
+                    obj_cap.div_ceil(effective_chunks.max(1)).max(64),
+                )
+            };
             if visible_scratch.capacity() < obj_cap {
                 visible_scratch.reserve(obj_cap.saturating_sub(visible_scratch.len()));
             }
@@ -21052,15 +21173,14 @@ impl Renderer3D {
             if unique_meshes_scratch.capacity() < mesh_cap {
                 unique_meshes_scratch.reserve(mesh_cap.saturating_sub(unique_meshes_scratch.len()));
             }
-            if shaded_tris.capacity() < max_scene_tris {
-                shaded_tris.reserve(max_scene_tris.saturating_sub(shaded_tris.len()));
+            if shaded_tris.capacity() < shaded_cap {
+                shaded_tris.reserve(shaded_cap.saturating_sub(shaded_tris.len()));
             }
-            if smooth_tris.capacity() < max_scene_tris {
-                smooth_tris.reserve(max_scene_tris.saturating_sub(smooth_tris.len()));
+            if smooth_cap > 0 && smooth_tris.capacity() < smooth_cap {
+                smooth_tris.reserve(smooth_cap.saturating_sub(smooth_tris.len()));
             }
-            if raster_tris_scratch.capacity() < max_scene_tris {
-                raster_tris_scratch
-                    .reserve(max_scene_tris.saturating_sub(raster_tris_scratch.len()));
+            if raster_tris_scratch.capacity() < raster_cap {
+                raster_tris_scratch.reserve(raster_cap.saturating_sub(raster_tris_scratch.len()));
             }
             if projected_verts_scratch.capacity() < max_mesh_verts {
                 projected_verts_scratch
@@ -21070,39 +21190,41 @@ impl Renderer3D {
                 cluster_ranges_scratch
                     .reserve(max_mesh_clusters.saturating_sub(cluster_ranges_scratch.len()));
             }
-            if geom_chunks_scratch.len() != GEOM_PARALLEL_CHUNKS {
-                geom_chunks_scratch.resize_with(GEOM_PARALLEL_CHUNKS, GeomChunkScratch::default);
-            }
-            for chunk_buf in geom_chunks_scratch.iter_mut() {
-                if chunk_buf.shaded_tris.capacity() < chunk_tri_cap {
-                    chunk_buf
-                        .shaded_tris
-                        .reserve(chunk_tri_cap.saturating_sub(chunk_buf.shaded_tris.len()));
+            if effective_chunks > 1 && objects.len() >= GEOM_PARALLEL_MIN_OBJECTS {
+                if geom_chunks_scratch.len() != effective_chunks {
+                    geom_chunks_scratch.resize_with(effective_chunks, GeomChunkScratch::default);
                 }
-                if chunk_buf.smooth_tris.capacity() < chunk_tri_cap {
-                    chunk_buf
-                        .smooth_tris
-                        .reserve(chunk_tri_cap.saturating_sub(chunk_buf.smooth_tris.len()));
-                }
-                if chunk_buf.raster_tris.capacity() < chunk_tri_cap {
-                    chunk_buf
-                        .raster_tris
-                        .reserve(chunk_tri_cap.saturating_sub(chunk_buf.raster_tris.len()));
-                }
-                if chunk_buf.projected_verts.capacity() < max_mesh_verts {
-                    chunk_buf
-                        .projected_verts
-                        .reserve(max_mesh_verts.saturating_sub(chunk_buf.projected_verts.len()));
-                }
-                if chunk_buf.cluster_ranges.capacity() < max_mesh_clusters {
-                    chunk_buf
-                        .cluster_ranges
-                        .reserve(max_mesh_clusters.saturating_sub(chunk_buf.cluster_ranges.len()));
-                }
-                if chunk_buf.mesh_ids.capacity() < obj_cap {
-                    chunk_buf
-                        .mesh_ids
-                        .reserve(obj_cap.saturating_sub(chunk_buf.mesh_ids.len()));
+                for chunk_buf in geom_chunks_scratch.iter_mut() {
+                    if chunk_buf.shaded_tris.capacity() < chunk_tri_cap {
+                        chunk_buf
+                            .shaded_tris
+                            .reserve(chunk_tri_cap.saturating_sub(chunk_buf.shaded_tris.len()));
+                    }
+                    if chunk_smooth_cap > 0 && chunk_buf.smooth_tris.capacity() < chunk_smooth_cap {
+                        chunk_buf
+                            .smooth_tris
+                            .reserve(chunk_smooth_cap.saturating_sub(chunk_buf.smooth_tris.len()));
+                    }
+                    if chunk_buf.raster_tris.capacity() < chunk_tri_cap {
+                        chunk_buf
+                            .raster_tris
+                            .reserve(chunk_tri_cap.saturating_sub(chunk_buf.raster_tris.len()));
+                    }
+                    if chunk_buf.projected_verts.capacity() < chunk_vert_cap {
+                        chunk_buf.projected_verts.reserve(
+                            chunk_vert_cap.saturating_sub(chunk_buf.projected_verts.len()),
+                        );
+                    }
+                    if chunk_buf.cluster_ranges.capacity() < chunk_cluster_cap {
+                        chunk_buf.cluster_ranges.reserve(
+                            chunk_cluster_cap.saturating_sub(chunk_buf.cluster_ranges.len()),
+                        );
+                    }
+                    if chunk_buf.mesh_ids.capacity() < chunk_mesh_id_cap {
+                        chunk_buf
+                            .mesh_ids
+                            .reserve(chunk_mesh_id_cap.saturating_sub(chunk_buf.mesh_ids.len()));
+                    }
                 }
             }
             *reserved_object_cap = obj_cap;
@@ -21120,9 +21242,19 @@ impl Renderer3D {
         if tile_cursors_scratch.capacity() < total_tiles {
             tile_cursors_scratch.reserve(total_tiles.saturating_sub(tile_cursors_scratch.len()));
         }
+        #[cfg(target_arch = "wasm32")]
+        let min_tile_indices: usize = {
+            let tile_tri_hint: usize = shaded_tris.capacity().min(ENGINE3D_SHADED_RESERVE_CAP);
+            let raw_tile_indices: usize = total_tiles
+                .saturating_mul(64)
+                .max(tile_tri_hint.saturating_mul(4));
+            raw_tile_indices.min(ENGINE3D_TILE_INDICES_RESERVE_CAP)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let min_tile_indices: usize = total_tiles
-            .saturating_mul(256)
-            .max(shaded_tris.capacity().saturating_mul(8));
+            .saturating_mul(2_048)
+            .max(shaded_tris.capacity().saturating_mul(8))
+            .min(ENGINE3D_NATIVE_TILE_INDICES_RESERVE_CAP);
         if tile_tri_indices_scratch.capacity() < min_tile_indices {
             tile_tri_indices_scratch
                 .reserve(min_tile_indices.saturating_sub(tile_tri_indices_scratch.len()));
@@ -21286,13 +21418,13 @@ impl Renderer3D {
         let inv_tile_mul: u32 = (1u32 << 20).div_ceil(tile_px_u32);
         let tiles_x_max: usize = tiles_x.saturating_sub(1);
         let tiles_y_max: usize = tiles_y.saturating_sub(1);
-        if vis_len >= GEOM_PARALLEL_MIN_OBJECTS {
-            if geom_chunks_scratch.len() != GEOM_PARALLEL_CHUNKS {
-                geom_chunks_scratch.resize_with(GEOM_PARALLEL_CHUNKS, || GeomChunkScratch {
-                    shaded_tris: Vec::with_capacity(512),
-                    smooth_tris: Vec::with_capacity(512),
-                    raster_tris: Vec::with_capacity(512),
-                    mesh_ids: Vec::with_capacity(64),
+        if effective_chunks > 1 && vis_len >= GEOM_PARALLEL_MIN_OBJECTS {
+            if geom_chunks_scratch.len() != effective_chunks {
+                geom_chunks_scratch.resize_with(effective_chunks, || GeomChunkScratch {
+                    shaded_tris: Vec::with_capacity(ENGINE3D_CHUNK_TRI_MIN_CAP),
+                    smooth_tris: Vec::new(),
+                    raster_tris: Vec::with_capacity(ENGINE3D_CHUNK_TRI_MIN_CAP),
+                    mesh_ids: Vec::with_capacity(32),
                     projected_verts: Vec::with_capacity(512),
                     cluster_ranges: Vec::with_capacity(64),
                     tile_counts: Vec::with_capacity(total_tiles),
@@ -21318,7 +21450,7 @@ impl Renderer3D {
             }
             let vis_slice: &[(f32, usize)] = visible_scratch.as_slice();
             let chunks_base: RawAddr = RawAddr::from_mut_ptr(geom_chunks_scratch.as_mut_ptr());
-            parallel_for_ranges(GEOM_PARALLEL_CHUNKS, 1, |c0: usize, c1: usize| {
+            parallel_for_ranges(effective_chunks, 1, |c0: usize, c1: usize| {
                 for ci in c0..c1 {
                     let chunk: &mut GeomChunkScratch =
                         unsafe { &mut *chunks_base.as_mut_ptr::<GeomChunkScratch>().add(ci) };
@@ -21355,7 +21487,7 @@ impl Renderer3D {
                             obj_idx,
                             &mut out_view,
                         );
-                        vis_slot += GEOM_PARALLEL_CHUNKS;
+                        vis_slot += effective_chunks;
                     }
                     chunk.visible_objects = out_view.visible_objects;
                     chunk.hiz_culled_objects = out_view.hiz_culled_objects;
@@ -21445,7 +21577,7 @@ impl Renderer3D {
             let raster_dst_base: RawAddr = RawAddr::from_mut_ptr(raster_tris_scratch.as_mut_ptr());
             let tile_idx_dst_base: RawAddr =
                 RawAddr::from_mut_ptr(tile_tri_indices_scratch.as_mut_ptr());
-            parallel_for_ranges(GEOM_PARALLEL_CHUNKS, 1, |c0: usize, c1: usize| {
+            parallel_for_ranges(effective_chunks, 1, |c0: usize, c1: usize| {
                 for ci in c0..c1 {
                     unsafe {
                         let chunk: &mut GeomChunkScratch =
@@ -22368,6 +22500,23 @@ impl Renderer3D {
         let height_val: u32 = (((viewport_h as f32) * scale).round() as u32)
             .max(min_height)
             .min(4096);
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            if width_val > ENGINE3D_GUEST_WASM_MAX_W || height_val > ENGINE3D_GUEST_WASM_MAX_H {
+                let fit: f32 = ((ENGINE3D_GUEST_WASM_MAX_W as f32) / (width_val as f32))
+                    .min((ENGINE3D_GUEST_WASM_MAX_H as f32) / (height_val as f32))
+                    .min(1.0);
+                let capped_w: u32 = ((width_val as f32) * fit)
+                    .round()
+                    .clamp(1.0, ENGINE3D_GUEST_WASM_MAX_W as f32)
+                    as u32;
+                let capped_h: u32 = ((height_val as f32) * fit)
+                    .round()
+                    .clamp(1.0, ENGINE3D_GUEST_WASM_MAX_H as f32)
+                    as u32;
+                return (capped_w, capped_h);
+            }
+        }
         (width_val, height_val)
     }
 

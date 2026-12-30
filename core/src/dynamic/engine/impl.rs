@@ -1062,6 +1062,193 @@ impl DynamicUpdateHub {
         false
     }
 
+    /// Stores or clears an in-flight asynchronous proxy `GuestApp` staging record on this hub's extension map.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub reference.
+    /// - `Option<(PreparedReleaseCandidate, u64, u64)>` - Pending `(candidate, start_swap_generation, start_error_seq)` tuple, or `None` to clear.
+    fn set_pending_proxy_guest_stage(&self, pending: Option<(PreparedReleaseCandidate, u64, u64)>) {
+        let Self { extensions, .. } = self;
+        if let Ok(mut map) = extensions.try_borrow_mut() {
+            let key: TypeId = TypeId::of::<(PreparedReleaseCandidate, u64, u64)>();
+            if let Some(entry) = pending {
+                let slot: Rc<(PreparedReleaseCandidate, u64, u64)> = Rc::new(entry);
+                let _: Option<Rc<dyn Any>> = map.insert(key, slot);
+            } else {
+                let _: Option<Rc<dyn Any>> = map.remove(&key);
+            }
+        }
+    }
+
+    /// Returns `true` when an asynchronous proxy `GuestApp` staging/commit is still awaiting reconciliation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether a pending proxy guest stage exists.
+    #[must_use]
+    fn has_pending_proxy_guest_stage(&self) -> bool {
+        let Self { extensions, .. } = self;
+        extensions
+            .try_borrow()
+            .map(|map: Ref<'_, HashMap<TypeId, Rc<dyn Any>>>| {
+                map.contains_key(&TypeId::of::<(PreparedReleaseCandidate, u64, u64)>())
+            })
+            .unwrap_or(false)
+    }
+
+    /// Reconciles any previously staged proxy `GuestApp` candidate against `GuestHotSwapManager` once staging and commit settle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub reference.
+    /// - `bool` - Current worker SSE live flag.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a settled guest stage updated `HotUpdateLiveStatus` on this poll.
+    fn reconcile_pending_proxy_guest_stage(&self, worker_live: bool) -> bool {
+        let Self {
+            inner,
+            extensions,
+            hot_update_attention,
+            ..
+        } = self;
+        let key: TypeId = TypeId::of::<(PreparedReleaseCandidate, u64, u64)>();
+        let entry_rc: Option<Rc<(PreparedReleaseCandidate, u64, u64)>> = extensions
+            .try_borrow()
+            .ok()
+            .and_then(|map: Ref<'_, HashMap<TypeId, Rc<dyn Any>>>| map.get(&key).cloned())
+            .and_then(|any_rc: Rc<dyn Any>| {
+                any_rc
+                    .downcast::<(PreparedReleaseCandidate, u64, u64)>()
+                    .ok()
+            });
+        let Some(entry) = entry_rc else {
+            return false;
+        };
+        let Some(mgr_rc) = self.guest_hot_swap() else {
+            self.set_pending_proxy_guest_stage(None);
+            return false;
+        };
+        let target_sha: String = Self::guest_app_candidate_sha256(&entry.0).unwrap_or_default();
+        let start_swap_gen: u64 = entry.1;
+        let start_err_seq: u64 = entry.2;
+        let (still_in_flight, committed_ok, err_opt): (bool, bool, Option<String>) =
+            if let Ok(mgr) = mgr_rc.try_borrow() {
+                if mgr.is_staging() || mgr.has_staged_ready() {
+                    (true, false, None)
+                } else if !target_sha.is_empty()
+                    && mgr.active_sha256() == target_sha
+                    && (mgr.swap_generation() > start_swap_gen || mgr.last_error().is_none())
+                {
+                    (false, true, None)
+                } else {
+                    let err: Option<String> = mgr.last_error().and_then(|msg: &str| {
+                        if mgr.error_seq() > start_err_seq || !msg.is_empty() {
+                            Some(msg.to_string())
+                        } else {
+                            None
+                        }
+                    });
+                    (false, false, err)
+                }
+            } else {
+                (true, false, None)
+            };
+        if still_in_flight {
+            hot_update_attention.store(true, Ordering::Release);
+            return false;
+        }
+        self.set_pending_proxy_guest_stage(None);
+        if committed_ok {
+            let cache_dir: Option<PathBuf> = inner
+                .try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, DynamicHubState>| guard.hot_update_cache_dir.clone());
+            #[cfg(not(target_arch = "wasm32"))]
+            let persist_err: String = if let Some(dir) = cache_dir.as_deref() {
+                match persist_active_manifest(dir, entry.0.get_manifest()) {
+                    Ok(()) => String::new(),
+                    Err(err) => err.to_string(),
+                }
+            } else {
+                String::new()
+            };
+            #[cfg(target_arch = "wasm32")]
+            let persist_err: String = {
+                let _: &Option<PathBuf> = &cache_dir;
+                String::new()
+            };
+            let mut next_status: HotUpdateLiveStatus = self.hot_update_status();
+            let next_applied: u64 = next_status.get_applied_count().saturating_add(1);
+            let _: &mut HotUpdateLiveStatus = next_status
+                .set_sse_live(worker_live)
+                .set_active_release_seq(entry.0.get_manifest().get_release_seq())
+                .set_active_manifest_sha256(entry.0.get_manifest_sha256().clone())
+                .set_applied_count(next_applied)
+                .set_restored_from_cache(entry.0.is_restored_from_cache())
+                .set_pending_safe_boundary(false)
+                .set_last_error(persist_err);
+            self.update_hot_update_status(next_status);
+            return true;
+        }
+        let mut next_status: HotUpdateLiveStatus = self.hot_update_status();
+        let _: &mut HotUpdateLiveStatus = next_status
+            .set_sse_live(worker_live)
+            .set_pending_safe_boundary(false);
+        if let Some(err_msg) = err_opt {
+            let _: &mut HotUpdateLiveStatus = next_status.set_last_error(err_msg);
+        }
+        self.update_hot_update_status(next_status);
+        true
+    }
+
+    /// Extracts the verified SHA-256 digest of a `GuestApp` artifact from `candidate`, if present.
+    ///
+    /// # Arguments
+    ///
+    /// - `&PreparedReleaseCandidate` - Prepared release candidate to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Target lowercase SHA-256 hex digest when `candidate` carries a `GuestApp` artifact.
+    #[must_use]
+    fn guest_app_candidate_sha256(candidate: &PreparedReleaseCandidate) -> Option<String> {
+        let manifest: &ReleaseManifest = candidate.get_manifest();
+        let pair: (String, Arc<Vec<u8>>) = manifest
+            .get_routes()
+            .values()
+            .find_map(|route_manifest: &RouteManifest| {
+                let entry_key: &str = route_manifest.get_entry_module().as_str();
+                match candidate.get_warmed_artifacts().get(entry_key) {
+                    Some(WarmedArtifact::GuestApp(bytes)) => {
+                        Some((entry_key.to_string(), Arc::clone(bytes)))
+                    }
+                    _ => None,
+                }
+            })
+            .or_else(|| {
+                candidate.get_warmed_artifacts().iter().find_map(
+                    |(key, warmed): (&String, &WarmedArtifact)| match warmed {
+                        WarmedArtifact::GuestApp(bytes) => Some((key.clone(), Arc::clone(bytes))),
+                        _ => None,
+                    },
+                )
+            })?;
+        let sha256: String = manifest
+            .get_artifacts()
+            .get(&pair.0)
+            .map(|art: &BlobArtifact| art.get_sha256().clone())
+            .filter(|h: &String| !h.is_empty())
+            .unwrap_or_else(|| sha256_hex(pair.1.as_slice()));
+        Some(sha256)
+    }
+
     /// Returns `true` when a prepared or safe-boundary-deferred hot-update candidate is waiting to be applied.
     ///
     /// # Arguments
@@ -1073,7 +1260,7 @@ impl DynamicUpdateHub {
     /// - `bool` - Whether at least one verified candidate is queued.
     #[must_use]
     pub fn has_pending_hot_update(&self) -> bool {
-        if self.needs_hot_update_poll() {
+        if self.needs_hot_update_poll() || self.has_pending_proxy_guest_stage() {
             return true;
         }
         let Self { inner, .. } = self;
@@ -1108,8 +1295,36 @@ impl DynamicUpdateHub {
                 return Ok(None);
             };
             let candidate: PreparedReleaseCandidate = restored.candidate;
+            let guest_stage_probe: Option<(u64, u64)> =
+                Self::guest_app_candidate_sha256(&candidate).and_then(|_: String| {
+                    self.guest_hot_swap()
+                        .map(|mgr_rc: Rc<RefCell<GuestHotSwapManager>>| {
+                            mgr_rc
+                                .try_borrow()
+                                .map(|mgr: Ref<'_, GuestHotSwapManager>| {
+                                    (mgr.swap_generation(), mgr.error_seq())
+                                })
+                                .unwrap_or((0, 0))
+                        })
+                });
             let _: usize =
                 self.apply_prepared_release_with_sandbox(&candidate, &config.get_sandbox_config())?;
+            if let Some((start_swap_gen, start_err_seq)) = guest_stage_probe {
+                self.set_pending_proxy_guest_stage(Some((
+                    candidate.clone(),
+                    start_swap_gen,
+                    start_err_seq,
+                )));
+                let Self {
+                    hot_update_attention,
+                    ..
+                } = self;
+                hot_update_attention.store(true, Ordering::Release);
+                let mut next_status: HotUpdateLiveStatus = self.hot_update_status();
+                let _: &mut HotUpdateLiveStatus = next_status.set_pending_safe_boundary(true);
+                self.update_hot_update_status(next_status);
+                return Ok(Some(candidate));
+            }
             let mut next_status: HotUpdateLiveStatus = self.hot_update_status();
             let next_applied: u64 = next_status.get_applied_count().saturating_add(1);
             let _: &mut HotUpdateLiveStatus = next_status
@@ -1191,6 +1406,7 @@ impl DynamicUpdateHub {
             guard.hot_update_connected = true;
             guard.hot_update_status.clone()
         };
+        self.set_pending_proxy_guest_stage(None);
         let _: &mut HotUpdateLiveStatus = next_status
             .set_connected(true)
             .set_sse_live(false)
@@ -1228,6 +1444,7 @@ impl DynamicUpdateHub {
                 return;
             }
         };
+        self.set_pending_proxy_guest_stage(None);
         let _: &mut HotUpdateLiveStatus = next_status
             .set_connected(false)
             .set_sse_live(false)
@@ -1348,8 +1565,20 @@ impl DynamicUpdateHub {
             }
         };
         let Some(candidate) = candidate_opt else {
+            let settled_guest: bool = self.reconcile_pending_proxy_guest_stage(worker_live);
+            if settled_guest {
+                return Ok(None);
+            }
+            let has_worker: bool = inner
+                .try_borrow()
+                .map(|guard: Ref<'_, DynamicHubState>| guard.hot_update_worker.is_some())
+                .unwrap_or(false);
             let cur_status: HotUpdateLiveStatus = self.hot_update_status();
-            let desired_err: String = worker_err.unwrap_or_default();
+            let desired_err: String = if has_worker {
+                worker_err.unwrap_or_default()
+            } else {
+                worker_err.unwrap_or_else(|| cur_status.get_last_error().clone())
+            };
             if cur_status.get_last_error() != &desired_err
                 || cur_status.get_sse_live() != worker_live
             {
@@ -1361,6 +1590,19 @@ impl DynamicUpdateHub {
             }
             return Ok(None);
         };
+        let _: bool = self.reconcile_pending_proxy_guest_stage(worker_live);
+        let guest_stage_probe: Option<(u64, u64)> = Self::guest_app_candidate_sha256(&candidate)
+            .and_then(|_: String| {
+                self.guest_hot_swap()
+                    .map(|mgr_rc: Rc<RefCell<GuestHotSwapManager>>| {
+                        mgr_rc
+                            .try_borrow()
+                            .map(|mgr: Ref<'_, GuestHotSwapManager>| {
+                                (mgr.swap_generation(), mgr.error_seq())
+                            })
+                            .unwrap_or((0, 0))
+                    })
+            });
         match self.apply_prepared_release_with_sandbox(&candidate, &sandbox) {
             Ok(0) => {
                 let is_deferred: bool = inner
@@ -1378,6 +1620,20 @@ impl DynamicUpdateHub {
                 Ok(Some(candidate))
             }
             Ok(_) => {
+                if let Some((start_swap_gen, start_err_seq)) = guest_stage_probe {
+                    self.set_pending_proxy_guest_stage(Some((
+                        candidate.clone(),
+                        start_swap_gen,
+                        start_err_seq,
+                    )));
+                    hot_update_attention.store(true, Ordering::Release);
+                    let mut next_status: HotUpdateLiveStatus = self.hot_update_status();
+                    let _: &mut HotUpdateLiveStatus = next_status
+                        .set_sse_live(worker_live)
+                        .set_pending_safe_boundary(true);
+                    self.update_hot_update_status(next_status);
+                    return Ok(Some(candidate));
+                }
                 #[cfg(not(target_arch = "wasm32"))]
                 let persist_err: String = if let Some(dir) = cache_dir.as_deref() {
                     match persist_active_manifest(dir, candidate.get_manifest()) {

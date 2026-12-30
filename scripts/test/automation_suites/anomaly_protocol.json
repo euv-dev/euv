@@ -1,0 +1,33 @@
+{
+  "schema_version": "euv-automation-suite/v1",
+  "id": "anomaly_protocol",
+  "description": "UI anomaly auditor rules, EuvVerifyProtocol truthfulness, and diagnostics",
+  "tiers": ["quick", "gate", "full"],
+  "requires_guest_wasm": false,
+  "lanes": [
+    {
+      "id": "automation-anomaly",
+      "package": "euv-automation",
+      "crate": "euv_automation",
+      "filters": ["tests::anomaly::"],
+      "exact": false,
+      "timeout_sec": 300
+    },
+    {
+      "id": "automation-verify-protocol",
+      "package": "euv-automation",
+      "crate": "euv_automation",
+      "filters": ["tests::verify_protocol::"],
+      "exact": false,
+      "timeout_sec": 300
+    },
+    {
+      "id": "automation-diagnostics",
+      "package": "euv-automation",
+      "crate": "euv_automation",
+      "filters": ["tests::diagnostics::"],
+      "exact": false,
+      "timeout_sec": 300
+    }
+  ]
+}

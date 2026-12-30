@@ -4234,8 +4234,17 @@ impl ShowcaseState {
             let _: bool = group.get_media_bg_task().set(Some(task));
             return;
         }
-        let bundle: MediaSampleBundle = Self::build_media_sample_bundle();
-        self.commit_media_sample_bundle(bundle);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let group: MediaSignals = self.media_group();
+            let _: bool = group.get_media_loading().set_if_changed(true);
+            Context::notify_frame_needed();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let bundle: MediaSampleBundle = Self::build_media_sample_bundle();
+            self.commit_media_sample_bundle(bundle);
+        }
     }
 
     /// Builds the complete Media Studio sample codec bundle (GIF89a, LIVE Photo, MP4, WAV, PDF).
@@ -4276,14 +4285,94 @@ impl ShowcaseState {
         let _: bool = group.get_media_loading().set_if_changed(false);
     }
 
+    /// Advances single-threaded `wasm32` Media Studio hydration by strictly one sample asset per frame tick to stay within guest fuel budgets.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    /// - `&MediaSignals` - Active Media Studio signal group.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if a staged asset committed or loading completed on this tick.
+    #[cfg(target_arch = "wasm32")]
+    fn step_staged_media_load(&self, media: &MediaSignals) -> bool {
+        if media
+            .get_media_gif()
+            .get_untracked()
+            .get_frames()
+            .is_empty()
+        {
+            let gif: GifAnimation = Self::build_decoded_sample_gif();
+            let _: bool = media.get_media_gif().set(gif);
+            Context::notify_frame_needed();
+            return true;
+        }
+        if media
+            .get_media_live()
+            .get_untracked()
+            .get_motion_frames()
+            .is_empty()
+        {
+            let live: LivePhotoAsset = LivePhotoAsset::sample_live_photo();
+            let _: bool = media.get_media_live().set(live);
+            Context::notify_frame_needed();
+            return true;
+        }
+        if media
+            .get_media_video()
+            .get_untracked()
+            .get_frames()
+            .is_empty()
+        {
+            let video: VideoTrack = Self::build_decoded_sample_mp4();
+            let _: bool = media.get_media_video().set(video);
+            Context::notify_frame_needed();
+            return true;
+        }
+        if media
+            .get_media_audio()
+            .get_untracked()
+            .get_samples()
+            .is_empty()
+        {
+            let audio: AudioTrack = AudioTrack::sample_synth_wav();
+            let _: bool = media.get_media_audio().set(audio);
+            Context::notify_frame_needed();
+            return true;
+        }
+        if media.get_media_pdf().get_untracked().get_pages().is_empty() {
+            let pdf: PdfDocument = PdfDocument::sample_pdf();
+            let _: bool = media.get_media_pdf().set(pdf);
+            let _: bool = media.get_media_loading().set_if_changed(false);
+            return true;
+        }
+        let _: bool = media.get_media_loading().set_if_changed(false);
+        true
+    }
+
     /// Encodes and decodes a real LZW-compressed GIF89a sample stream through `GifEncoder` and `MediaCodecRegistry::decode_gif`.
     ///
     /// # Returns
     ///
     /// - `GifAnimation` - Decoded animated GIF ready for Media Studio playback.
     fn build_decoded_sample_gif() -> GifAnimation {
-        let width: u16 = 220;
-        let height: u16 = 124;
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        let (width, height, frame_count, band_start, band_end): (
+            u16,
+            u16,
+            usize,
+            usize,
+            usize,
+        ) = (128, 72, 4, 24, 48);
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        let (width, height, frame_count, band_start, band_end): (
+            u16,
+            u16,
+            usize,
+            usize,
+            usize,
+        ) = (220, 124, 8, 42, 82);
         let palette: [[u8; 3]; 8] = [
             [17, 24, 39],
             [30, 41, 59],
@@ -4295,14 +4384,14 @@ impl ShowcaseState {
             [15, 23, 42],
         ];
         let pixel_count: usize = (width as usize) * (height as usize);
-        let mut inputs: Vec<GifEncodeFrameInput> = Vec::with_capacity(8);
-        for frame_idx in 0..8usize {
+        let mut inputs: Vec<GifEncodeFrameInput> = Vec::with_capacity(frame_count);
+        for frame_idx in 0..frame_count {
             let accent_idx: u8 = (2 + (frame_idx % 4)) as u8;
             let bar_x: usize = (frame_idx * 24) % (width as usize);
             let mut indices: Vec<u8> = vec![0u8; pixel_count];
             for pos_y in 0..(height as usize) {
                 let row_off: usize = pos_y * (width as usize);
-                let is_band: bool = (42..82).contains(&pos_y);
+                let is_band: bool = (band_start..band_end).contains(&pos_y);
                 for pos_x in 0..(width as usize) {
                     let dist: usize = pos_x.abs_diff(bar_x);
                     let color_idx: u8 = if is_band && dist < 18 {
@@ -4335,16 +4424,18 @@ impl ShowcaseState {
     ///
     /// - `VideoTrack` - Decoded HDR MP4 video track ready for Media Studio playback.
     fn build_decoded_sample_mp4() -> VideoTrack {
-        let width: u32 = 280;
-        let height: u32 = 158;
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        let (width, height, frame_count): (u32, u32, usize) = (160, 90, 4);
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        let (width, height, frame_count): (u32, u32, usize) = (280, 158, 12);
         let accents: [Color; 4] = [
             Color::hex(0x22D3EE),
             Color::hex(0x6366F1),
             Color::hex(0xEC4899),
             Color::hex(0x10B981),
         ];
-        let mut samples: Vec<Mp4BuilderSample> = Vec::with_capacity(12);
-        for idx in 0..12usize {
+        let mut samples: Vec<Mp4BuilderSample> = Vec::with_capacity(frame_count);
+        for idx in 0..frame_count {
             let img: ImageBuffer = MediaCodecRegistry::synthesize_frame(
                 width,
                 height,
@@ -4443,6 +4534,15 @@ impl ShowcaseState {
             self.commit_media_sample_bundle(bundle);
             committed = true;
         }
+        #[cfg(target_arch = "wasm32")]
+        if !committed
+            && let Some(media) = self.get_media_signals().get()
+            && media.get_media_bg_task().get_untracked().is_none()
+            && media.get_media_loading().get_untracked()
+            && self.step_staged_media_load(&media)
+        {
+            committed = true;
+        }
         if let Some(dyn_group) = self.get_dynamic_signals().get()
             && let Some(task) = dyn_group.get_wasm_bg_task().get_untracked()
             && let Some(bundle) = task.try_take()
@@ -4484,7 +4584,17 @@ impl ShowcaseState {
         let media_busy: bool = self
             .get_media_signals()
             .get()
-            .is_some_and(|media: MediaSignals| media.get_media_bg_task().get_untracked().is_some());
+            .is_some_and(|media: MediaSignals| {
+                let bg_active: bool = media.get_media_bg_task().get_untracked().is_some();
+                #[cfg(target_arch = "wasm32")]
+                {
+                    bg_active || media.get_media_loading().get_untracked()
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    bg_active
+                }
+            });
         let wasm_busy: bool =
             self.get_dynamic_signals()
                 .get()
@@ -4503,7 +4613,6 @@ impl ShowcaseState {
         {
             let _: bool =
                 GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::CheckRelease);
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -4532,7 +4641,6 @@ impl ShowcaseState {
                 GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::DownloadRelease {
                     kind,
                 });
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -4556,7 +4664,6 @@ impl ShowcaseState {
             let _: bool = GuestSdkHost::host_send_updater_command(
                 &GuestUpdaterCommand::CancelReleaseDownload,
             );
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -4579,7 +4686,6 @@ impl ShowcaseState {
         {
             let _: bool =
                 GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::InstallReadyRelease);
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -4612,7 +4718,6 @@ impl ShowcaseState {
                 GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::SwitchVersion {
                     sha256: target_sha,
                 });
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -4637,7 +4742,6 @@ impl ShowcaseState {
         {
             let _: bool =
                 GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::RollbackWasm);
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -4660,7 +4764,6 @@ impl ShowcaseState {
         {
             let _: bool =
                 GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::RestoreBuiltin);
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -4706,7 +4809,6 @@ impl ShowcaseState {
                     proxy_url: clean_proxy,
                     channel: clean_channel,
                 });
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -4737,7 +4839,6 @@ impl ShowcaseState {
         {
             let _: bool =
                 GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::DisconnectProxy);
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -4750,7 +4851,6 @@ impl ShowcaseState {
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
             let _: bool = GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::PullProxy);
-            return;
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {
@@ -7649,6 +7749,10 @@ impl DemoOpenWorld3DScene {
         bundle: OpenWorldCityBundle3D,
         game_audio: GameAudioSession,
     ) -> Self {
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        let frame_pool_cap: usize = 2;
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        let frame_pool_cap: usize = 3;
         let mut scene: Self = Self {
             world: World3D::default(),
             renderer: Renderer3D::default(),
@@ -7661,7 +7765,7 @@ impl DemoOpenWorld3DScene {
             fps_window_frames: 0,
             fps_wake_discarded: false,
             snapshots: DoubleBufferedSnapshot::new(World3DSnapshot::default()),
-            frame_pool: RenderBufferPool::with_capacity(3),
+            frame_pool: RenderBufferPool::with_capacity(frame_pool_cap),
             gpu_target: GpuCompositeTarget::default(),
             frame_fence: 0,
             last_camera_mode: 0,
@@ -8269,6 +8373,18 @@ impl GameScene for DemoOpenWorld3DScene {
         let signals: Engine3dSignals = self.active_signals();
         let mut quality: RenderQualityConfig = signals.get_engine3d_quality().get_untracked();
         let direct_gpu_active: bool = ctx.is_direct_gpu_active();
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        if !direct_gpu_active {
+            if matches!(
+                quality.get_preset(),
+                QualityPreset::High | QualityPreset::Ultra | QualityPreset::Cinematic
+            ) {
+                quality = RenderQualityConfig::from_preset(QualityPreset::Low);
+            }
+            let _: &mut RenderQualityConfig = quality
+                .set_ray_tracing(RayTracingMode::Off)
+                .set_anti_aliasing(AntiAliasingMode::Off);
+        }
         let raw_user_res_scale: f32 =
             if quality.get_resolution_scale().is_finite() && quality.get_resolution_scale() > 0.0 {
                 quality.get_resolution_scale().clamp(0.25, 2.0)
@@ -8303,6 +8419,24 @@ impl GameScene for DemoOpenWorld3DScene {
             dpr,
         );
         let (vw, vh): (u32, u32) = (phys_w.clamp(160, 16_384), phys_h.clamp(160, 16_384));
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        let (vw, vh): (u32, u32) = if !direct_gpu_active {
+            let max_w: u32 = 320;
+            let max_h: u32 = 180;
+            if vw > max_w || vh > max_h {
+                let scale_w: f32 = (max_w as f32) / (vw.max(1) as f32);
+                let scale_h: f32 = (max_h as f32) / (vh.max(1) as f32);
+                let fit: f32 = scale_w.min(scale_h);
+                (
+                    (((vw as f32) * fit).round() as u32).clamp(160, max_w),
+                    (((vh as f32) * fit).round() as u32).clamp(120, max_h),
+                )
+            } else {
+                (vw, vh)
+            }
+        } else {
+            (vw, vh)
+        };
         let next_fence: u64 = self.get_frame_fence().saturating_add(1);
         self.set_frame_fence(next_fence);
         let dst_rect: Rect = Rect::new(0.0, 0.0, size.get_width(), size.get_height());

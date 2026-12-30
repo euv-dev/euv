@@ -727,9 +727,14 @@ fn mount_water_fullscreen_portal(
     let handle: SceneHandle = ctx.get_scene().clone();
     let ctx_portal: Context = ctx.clone();
     let focus_ctx: Context = ctx.clone();
+    EuvFullscreenContext::bind(&ctx);
     let prev_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
+    let in_enter_guard: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let in_enter_watch: Rc<Cell<bool>> = Rc::clone(&in_enter_guard);
+    let ctx_fs_sig: Signal<bool> = ctx.immersive_fullscreen_signal();
+    let global_fs_sig: Signal<bool> = EuvFullscreenContext::use_active();
     let focus_state: ShowcaseState = state.clone();
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         ReactiveRuntime::on_cleanup(move || {
@@ -739,15 +744,19 @@ fn mount_water_fullscreen_portal(
         });
         let _: Effect =
             EuvOverlayStack::bind_signal(open, WATER_FS_OVERLAY_NAME, Z_INDEX_FULLSCREEN);
+        let _: Effect = Effect::new(move || {
+            let global_active: bool = global_fs_sig.get();
+            let ctx_active: bool = ctx_fs_sig.get();
+            if !in_enter_watch.get() && open.get_untracked() && (!global_active || !ctx_active) {
+                let _: bool = open.set(false);
+            }
+        });
         Effect::new(move || {
             let is_open: bool = open.get();
             if is_open == prev_fs.replace(is_open) {
                 return;
             }
             if is_open {
-                if !fs_acquired.replace(true) {
-                    EuvFullscreenContext::enter();
-                }
                 handle.with_write(
                     |tree: &mut SceneTree| {
                         tree.cancel_subtree_transitions(portal);
@@ -772,6 +781,30 @@ fn mount_water_fullscreen_portal(
                     },
                     (),
                 );
+                if !fs_acquired.get() {
+                    in_enter_guard.set(true);
+                    let entered: bool = EuvFullscreenContext::enter_for_portal(&ctx_portal, portal);
+                    in_enter_guard.set(false);
+                    if entered {
+                        fs_acquired.set(true);
+                    } else {
+                        handle.with_write(
+                            |tree: &mut SceneTree| {
+                                if let Some(item_count) = tree.get_node_mut(inline_viewport) {
+                                    let mut computed_style: Style = item_count.get_style();
+                                    computed_style.get_mut_layout().set_display(Display::Flex);
+                                    item_count.set_style(computed_style);
+                                    tree.mark_dirty(inline_viewport, DIRTY_LAYOUT | DIRTY_PAINT);
+                                }
+                            },
+                            (),
+                        );
+                        EuvFullscreenButton::animate_portal_exit(&ctx_portal, portal, false);
+                        prev_fs.set(false);
+                        let _: bool = open.set(false);
+                        return;
+                    }
+                }
                 focus_state.record_primary_game_viewport(ROUTE_WATER, fs_viewport);
                 let _: bool =
                     focus_state.focus_primary_game_viewport_with_context(ROUTE_WATER, &focus_ctx);

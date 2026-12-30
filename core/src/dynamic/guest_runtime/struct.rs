@@ -32,6 +32,29 @@ pub struct GuestRuntimeConfig {
     pub(crate) auto_rollback: bool,
 }
 
+/// Per-call instruction fuel and linear-memory telemetry captured for a live `GuestAppRuntime`.
+#[derive(Clone, Copy, Debug, Default, Eq, Getter, PartialEq)]
+pub struct GuestCallTelemetry {
+    /// Instruction fuel consumed by the most recent exported guest call.
+    #[get(type(copy))]
+    pub(crate) last_fuel_used: u64,
+    /// Instruction fuel budget assigned to the most recent exported guest call.
+    #[get(type(copy))]
+    pub(crate) last_fuel_budget: u64,
+    /// Peak instruction fuel consumed by any single exported guest call since creation or reset.
+    #[get(type(copy))]
+    pub(crate) peak_fuel_used: u64,
+    /// Current guest linear memory footprint in bytes.
+    #[get(type(copy))]
+    pub(crate) linear_memory_bytes: usize,
+    /// Peak guest linear memory footprint in bytes observed since creation or reset.
+    #[get(type(copy))]
+    pub(crate) peak_linear_memory_bytes: usize,
+    /// Configured sandbox linear memory growth limit in bytes.
+    #[get(type(copy))]
+    pub(crate) memory_limit_bytes: usize,
+}
+
 /// Default in-memory `GuestHostBridge` supporting image registration, deterministic PRNG, and monotonic clocks.
 #[derive(Clone, Debug)]
 pub struct NoopGuestHostBridge {
@@ -165,6 +188,8 @@ pub(crate) struct GuestStoreState {
     /// Cached linear memory handle populated immediately after instantiation.
     #[debug(skip)]
     pub(crate) memory: Option<wasmi::Memory>,
+    /// Most recent guest error or panic forensics log line captured during the active export call.
+    pub(crate) last_error_log: Option<String>,
 }
 
 /// Live sandboxed Full-App WebAssembly guest instance executing ABI v2 lifecycle and rendering entrypoints.
@@ -182,6 +207,8 @@ pub struct GuestAppRuntime {
     pub(crate) source_url: String,
     /// Active runtime sandboxing and fuel configuration.
     pub(crate) config: GuestRuntimeConfig,
+    /// Cumulative fuel and linear-memory telemetry recorded across exported guest calls.
+    pub(crate) telemetry: GuestCallTelemetry,
     /// Reusable host-side scratch buffer for encoding `GuestHostEvent` wire payloads.
     #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     #[debug(skip)]
@@ -256,6 +283,10 @@ pub struct GuestAppRuntime {
     /// Reusable 8-byte guest linear-memory out-parameter slot on Web host builds.
     #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     pub(crate) web_out_slot_ptr: u32,
+    /// Shared error or panic forensics log slot captured by JS `euv_host::log` imports on Web host builds.
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+    #[debug(skip)]
+    pub(crate) web_last_error_log: Rc<RefCell<Option<String>>>,
 }
 
 /// Orchestrator managing background compilation, atomic frame-boundary hot-swap, warm LKG rollback, and cold-start persistence.
@@ -318,4 +349,8 @@ pub struct GuestHotSwapManager {
     pub(crate) version_blobs: HashMap<String, Vec<u8>>,
     /// Most recent staging or frame-boundary commit failure diagnostic surfaced to host updaters.
     pub(crate) last_error: Option<String>,
+    /// Monotonic counter incremented every time `last_error` is written with a new failure diagnostic.
+    pub(crate) error_seq: u64,
+    /// `error_seq` recorded when an automatic trap rollback restored a warm LKG module, surviving subsequent `render_into()` state transitions.
+    pub(crate) last_lkg_rollback_error_seq: u64,
 }

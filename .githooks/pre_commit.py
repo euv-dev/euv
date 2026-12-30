@@ -322,6 +322,8 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
             )
         ],
         ("UI verification fixtures", [sys.executable, "-B", "scripts/test/test-ui-verify.py"], snapshot, test_env),
+        ("hot-update e2e fixtures", [sys.executable, "-B", "scripts/test/test-hot-update-e2e.py"], snapshot, test_env),
+        ("automation batch fixtures", [sys.executable, "-B", "scripts/test/test-automation-batch.py"], snapshot, test_env),
         ("UI stress coverage", [sys.executable, "-B", "scripts/test/test-ui-stress-coverage.py"], snapshot, test_env),
         ("perf ratchet self-test", [sys.executable, "-B", "scripts/bench/ci-perf-ratchet.py", "--self-test"], snapshot, test_env),
     ]
@@ -341,6 +343,22 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
         "UI interactions",
         [sys.executable, "-B", "scripts/test/ui_verify.py", "showcase", "--suite", "quick", "--json-out", str(artifacts / "quick.json"), "--timeout", "900"],
         snapshot, env,
+    )
+    run_gate(
+        "automation batch",
+        [
+            sys.executable,
+            "-B",
+            "scripts/test/automation_batch.py",
+            "--tier",
+            "gate",
+            "--with-guest-wasm",
+            "--fail-fast",
+            "--json-out",
+            str(artifacts / "automation-batch.json"),
+        ],
+        snapshot,
+        env,
     )
 
     print("pre-commit (euv): [ci tests] running workspace tests ...", flush=True)

@@ -776,12 +776,25 @@ fn build_settings_update_body(
     .bordered(true)
     .mount();
     let phase: ReleaseUpdatePhase = snap.get_phase();
-    let base_summary: &str = if !snap.get_error().is_empty() {
+    let has_error: bool = !snap.get_error().trim().is_empty();
+    let is_lkg_rollback_notice: bool =
+        full_app_active && phase == ReleaseUpdatePhase::AppliedWasm && has_error;
+    let show_sha256_verified: bool = snap.get_sha256_verified()
+        && !has_error
+        && matches!(
+            phase,
+            ReleaseUpdatePhase::ReadyToInstall
+                | ReleaseUpdatePhase::Installing
+                | ReleaseUpdatePhase::AppliedWasm
+        );
+    let base_summary: &str = if is_lkg_rollback_notice && !snap.get_detail().trim().is_empty() {
+        snap.get_detail().as_str()
+    } else if has_error {
         snap.get_error().as_str()
     } else {
         snap.get_detail().as_str()
     };
-    let summary_text: String = if snap.get_sha256_verified() {
+    let summary_text: String = if show_sha256_verified {
         if base_summary.is_empty() {
             SETTINGS_UPD_SHA256_OK.to_string()
         } else {
@@ -798,25 +811,39 @@ fn build_settings_update_body(
             Flex::Wrap(FlexWrap::Wrap)
             Space::Gap(Length::Number(SPACE_XS))
         };
+        let active_badge_label: &str = if is_lkg_rollback_notice {
+            UPDATER_BADGE_LKG_FALLBACK
+        } else {
+            SETTINGS_UPD_FULL_APP_ACTIVE
+        };
+        let active_badge_tone: EuvTone =
+            if is_lkg_rollback_notice || phase == ReleaseUpdatePhase::Failed {
+                EuvTone::Warning
+            } else {
+                EuvTone::Success
+            };
         status_nodes.push(view! {
             row {
                 style: active_badge_row_style
                 EuvBadge {
-                    label: SETTINGS_UPD_FULL_APP_ACTIVE.to_string()
-                    tone: EuvTone::Success
+                    label: active_badge_label.to_string()
+                    tone: active_badge_tone
                     tokens: tokens
                 }
             }
         });
     }
     if !summary_text.is_empty() {
+        let summary_color: Color = if phase == ReleaseUpdatePhase::Failed {
+            palette.readable_foreground_with(palette.get_destructive(), palette.get_card())
+        } else if is_lkg_rollback_notice {
+            palette.readable_foreground_with(palette.get_warning(), palette.get_card())
+        } else {
+            palette.readable_foreground_with(palette.get_muted_foreground(), palette.get_card())
+        };
         let summary_style: Style = style! {
             Text::Size(Length::Number(13.0))
-            Text::Color(if phase == ReleaseUpdatePhase::Failed {
-                palette.readable_foreground_with(palette.get_destructive(), palette.get_card())
-                } else {
-                    palette.readable_foreground_with(palette.get_muted_foreground(), palette.get_card())
-            })
+            Text::Color(summary_color)
         };
         let status_row_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -1008,7 +1035,22 @@ fn build_settings_update_body(
             }
         });
     }
-    if full_app_active {
+    let has_history_rollback_target: bool =
+        snap.get_version_history()
+            .iter()
+            .any(|entry: &GuestVersionHistoryEntry| {
+                !entry.get_active()
+                    && !entry.get_sha256().is_empty()
+                    && entry.get_sha256() != snap.get_active_sha256()
+                    && !snap
+                        .get_quarantined_sha256s()
+                        .iter()
+                        .any(|q: &String| q == entry.get_sha256())
+            });
+    let is_legacy_synthetic_active: bool =
+        snap.get_version_history().is_empty() && snap.get_active_sha256().is_empty();
+    let has_rollback_target: bool = snap.get_has_lkg_target() || has_history_rollback_target;
+    if full_app_active && (has_rollback_target || is_legacy_synthetic_active) {
         let st_rollback: ShowcaseState = state.clone();
         let on_rollback = move |_: &Event| {
             st_rollback.rollback_release_app_wasm();
@@ -1191,6 +1233,34 @@ fn build_settings_version_history_section(
                 }
             }
         };
+        let is_quarantined: bool = snap
+            .get_quarantined_sha256s()
+            .iter()
+            .any(|q: &String| q == entry.get_sha256());
+        let mut title_children: Vec<NodeId> = vec![
+            view! {
+                text {
+                    style: ver_text_style
+                    { ver_label }
+                }
+            },
+            view! {
+                EuvBadge {
+                    label: src_label.to_string()
+                    tone: src_tone
+                    tokens: tokens
+                }
+            },
+        ];
+        if is_quarantined {
+            title_children.push(view! {
+                EuvBadge {
+                    label: UPDATER_BADGE_QUARANTINED.to_string()
+                    tone: EuvTone::Destructive
+                    tokens: tokens
+                }
+            });
+        }
         rows.push(view! {
             row {
                 style: row_card_style
@@ -1198,15 +1268,7 @@ fn build_settings_version_history_section(
                     style: info_col_style
                     row {
                         style: title_row_style
-                        text {
-                            style: ver_text_style
-                            { ver_label }
-                        }
-                        EuvBadge {
-                            label: src_label.to_string()
-                            tone: src_tone
-                            tokens: tokens
-                        }
+                        ..title_children
                     }
                     text {
                         style: meta_text_style

@@ -33,27 +33,24 @@ ROUTER_FACTORY_USAGE: dict[str, tuple[str, ...]] = {
 
 
 def discover_renderable_widgets() -> set[str]:
-    """Return every public `Euv*` struct whose module defines `pub fn render` or `pub fn mount_with`."""
-    declared: dict[pathlib.Path, set[str]] = {}
+    """Return every public `Euv*` struct whose crate subtree defines `pub fn render` or `pub fn mount_with`."""
+    declared: set[str] = set()
+    all_texts: list[str] = []
     for root in COMPONENT_ROOTS:
         if not root.is_dir():
             continue
         for rs_file in sorted(root.rglob("*.rs")):
             text = rs_file.read_text(encoding="utf-8")
-            names = set(STRUCT_RE.findall(text))
-            if names:
-                declared.setdefault(rs_file.parent, set()).update(names)
+            declared.update(STRUCT_RE.findall(text))
+            all_texts.append(text)
 
     renderable: set[str] = set()
-    for mod_dir, struct_names in declared.items():
-        combined_impl = []
-        for rs_file in sorted(mod_dir.glob("*.rs")):
-            combined_impl.append(rs_file.read_text(encoding="utf-8"))
-        blob = "\n".join(combined_impl)
-        # Match every `impl EuvFoo { ... }` block and check whether it defines `pub fn render` or `pub fn mount_with`.
+    for blob in all_texts:
+        # Match every `impl EuvFoo { ... }` block across component/router sub-modules
+        # and check whether it defines `pub fn render` or `pub fn mount_with`.
         for match in IMPL_WIDGET_RE.finditer(blob):
             name = match.group(1)
-            if name not in struct_names:
+            if name not in declared:
                 continue
             start = match.end()
             depth = 1

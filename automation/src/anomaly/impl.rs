@@ -3,7 +3,7 @@ use super::*;
 /// Machine-readable rule codes for `UiAnomalyRule`.
 impl UiAnomalyRule {
     /// Complete ordered catalog of all UI anomaly rules.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 24] = [
         Self::EdgeFlushInset,
         Self::ClippedOrOverflowingContent,
         Self::SafeAreaCollision,
@@ -23,6 +23,11 @@ impl UiAnomalyRule {
         Self::StaleGhostPixels,
         Self::OrphanInputActionButton,
         Self::InteriorBlankVoid,
+        Self::FullscreenStateParity,
+        Self::ExcessiveBackdropBlur,
+        Self::OccludedInteractiveControl,
+        Self::ContinuousDirtyFrames,
+        Self::ScrollbarAlignmentDrift,
     ];
     /// Returns the stable snake_case machine code for this anomaly rule.
     ///
@@ -55,6 +60,11 @@ impl UiAnomalyRule {
             Self::StaleGhostPixels => RULE_CODE_STALE_GHOST_PIXELS,
             Self::OrphanInputActionButton => RULE_CODE_ORPHAN_INPUT_ACTION_BUTTON,
             Self::InteriorBlankVoid => RULE_CODE_INTERIOR_BLANK_VOID,
+            Self::FullscreenStateParity => RULE_CODE_FULLSCREEN_STATE_PARITY,
+            Self::ExcessiveBackdropBlur => RULE_CODE_EXCESSIVE_BACKDROP_BLUR,
+            Self::OccludedInteractiveControl => RULE_CODE_OCCLUDED_INTERACTIVE_CONTROL,
+            Self::ContinuousDirtyFrames => RULE_CODE_CONTINUOUS_DIRTY_FRAMES,
+            Self::ScrollbarAlignmentDrift => RULE_CODE_SCROLLBAR_ALIGNMENT_DRIFT,
         }
     }
 }
@@ -227,6 +237,7 @@ impl Default for UiAnomalyAuditConfig {
             min_interior_void_ratio: ANOMALY_DEFAULT_MIN_INTERIOR_VOID_RATIO,
             max_orphan_input_button_gap: ANOMALY_DEFAULT_MAX_ORPHAN_INPUT_BTN_GAP,
             ghost_channel_tolerance: ANOMALY_DEFAULT_GHOST_CHANNEL_TOLERANCE,
+            max_portal_blur_area_ratio: ANOMALY_DEFAULT_MAX_PORTAL_BLUR_AREA_RATIO,
             check_edge_flush_inset: true,
             check_clipped_overflow: true,
             check_safe_area_collision: true,
@@ -244,6 +255,11 @@ impl Default for UiAnomalyAuditConfig {
             check_stale_ghost_pixels: false,
             check_orphan_input_action_button: true,
             check_interior_blank_void: true,
+            check_fullscreen_state_parity: true,
+            check_excessive_backdrop_blur: true,
+            check_occluded_interactive_control: true,
+            check_continuous_dirty_frames: true,
+            check_scrollbar_alignment_drift: true,
             fail_on_warnings: false,
         }
     }
@@ -617,9 +633,18 @@ impl UiAnomalyAuditor {
                     (app.get_last_rendered_revision(), 0, Vec::new()),
                 )
             });
+        if config.get_check_fullscreen_state_parity() {
+            let fs_findings: Vec<UiAnomalyFinding> = app.get_scene().with_read(
+                |tree: &SceneTree| Self::audit_fullscreen_state_parity(app, tree, viewport),
+                Vec::new(),
+            );
+            findings.extend(fs_findings);
+        }
         if config.get_check_display_list_z_order()
             || config.get_check_painted_text_overlap()
             || config.get_check_text_native_box_overflow()
+            || config.get_check_excessive_backdrop_blur()
+            || config.get_check_scrollbar_alignment_drift()
         {
             let draw_commands: &DisplayList = app.get_renderer().get_display_list();
             if !draw_commands.is_empty() {
@@ -637,6 +662,15 @@ impl UiAnomalyAuditor {
                             Vec::new(),
                         );
                         findings.extend(blur_findings);
+                    }
+                    if config.get_check_excessive_backdrop_blur() {
+                        let excess_blur: Vec<UiAnomalyFinding> =
+                            Self::audit_excessive_backdrop_blur(
+                                draw_commands,
+                                viewport,
+                                config.get_max_portal_blur_area_ratio(),
+                            );
+                        findings.extend(excess_blur);
                     }
                     if config.get_check_painted_text_overlap() {
                         let text_findings: Vec<UiAnomalyFinding> =
@@ -660,8 +694,24 @@ impl UiAnomalyAuditor {
                             );
                         findings.extend(box_fit_findings);
                     }
+                    if config.get_check_scrollbar_alignment_drift()
+                        && !Self::is_scrollbar_suppressed_platform(app.platform_kind())
+                    {
+                        let sb_findings: Vec<UiAnomalyFinding> = app.get_scene().with_read(
+                            |tree: &SceneTree| {
+                                Self::audit_scrollbar_alignment(tree, draw_commands, viewport)
+                            },
+                            Vec::new(),
+                        );
+                        findings.extend(sb_findings);
+                    }
                 });
             }
+        }
+        if config.get_check_occluded_interactive_control() {
+            let occluded_findings: Vec<UiAnomalyFinding> =
+                Self::audit_occluded_portal_controls(app);
+            findings.extend(occluded_findings);
         }
         if config.get_check_stale_ghost_pixels()
             && let Ok(ghost_report) =
@@ -5412,5 +5462,1439 @@ impl UiAnomalyAuditor {
                 }
             }
         }
+    }
+
+    /// Audits 1:1 fullscreen state parity between `app.is_immersive_fullscreen()`, `WindowState::fullscreen`, and visible active `Z_INDEX_FULLSCREEN` portals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Live application runtime.
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `Size` - Logical viewport dimensions.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - `FullscreenStateParity` findings when state disagrees.
+    #[must_use]
+    pub fn audit_fullscreen_state_parity(
+        app: &App,
+        tree: &SceneTree,
+        viewport: Size,
+    ) -> Vec<UiAnomalyFinding> {
+        let immersive: bool = app.is_immersive_fullscreen();
+        let window_mode: FullscreenMode = app.get_window_state().get_fullscreen();
+        let window_fs: bool = window_mode != FullscreenMode::Windowed;
+        let visible_portals: usize = AiSchemaProtocol::count_visible_fullscreen_portals(tree);
+        let has_portal: bool = visible_portals > 0;
+        if immersive == has_portal && window_fs == has_portal && immersive == window_fs {
+            return Vec::new();
+        }
+        let first_portal_idx: Option<u32> =
+            tree.get_nodes()
+                .iter()
+                .enumerate()
+                .find_map(|(idx, node): (usize, &SceneNode)| {
+                    if !node.get_alive() || !matches!(node.get_kind(), NodeKind::Portal) {
+                        return None;
+                    }
+                    let st: &Style = node.style_ref();
+                    if st.get_layout().get_z_index() < Z_INDEX_FULLSCREEN
+                        || st.get_paint().get_pointer_events() == PointerEvents::None
+                    {
+                        return None;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if EuvFullscreenContext::is_portal_visible(tree, nid) {
+                        Some(idx as u32)
+                    } else {
+                        None
+                    }
+                });
+        vec![UiAnomalyFinding::new(
+            UiAnomalyRule::FullscreenStateParity,
+            UiAnomalySeverity::Error,
+            first_portal_idx,
+            None,
+            AiRect::new(0.0, 0.0, viewport.get_width(), viewport.get_height()),
+            format!(
+                "Fullscreen state parity mismatch: immersive_fullscreen={immersive}, window_fullscreen={window_mode:?}, visible_fullscreen_portals={visible_portals}"
+            ),
+        )]
+    }
+
+    /// Inspects the full `DisplayList` (including the portal/overlay slice `split..cmds.len()`) and flags any portal/overlay `DrawCommand::BackdropBlur` covering at least `max_area_ratio` of the viewport.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DisplayList` - Compiled frame display list.
+    /// - `Size` - Logical viewport dimensions.
+    /// - `f32` - Maximum permitted viewport area fraction (`0.25` by default).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - All `ExcessiveBackdropBlur` error findings.
+    #[must_use]
+    pub fn audit_excessive_backdrop_blur(
+        display_list: &DisplayList,
+        viewport: Size,
+        max_area_ratio: f32,
+    ) -> Vec<UiAnomalyFinding> {
+        let cmds: &[DrawCommand] = display_list.get_commands();
+        let vp_area: f32 = viewport.get_width() * viewport.get_height();
+        if cmds.is_empty() || vp_area <= 1.0 {
+            return Vec::new();
+        }
+        let region: Rect = Rect::new(0.0, 0.0, viewport.get_width(), viewport.get_height());
+        let split: usize = display_list.get_portal_split_index().min(cmds.len());
+        let threshold: f32 = max_area_ratio.clamp(0.01, 1.0);
+        let mut clip_stack: Vec<Rect> = Vec::new();
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        for (idx, cmd) in cmds.iter().enumerate() {
+            match cmd {
+                DrawCommand::PushClip(rect) => {
+                    let next_clip: Rect = match clip_stack.last().copied() {
+                        Some(top) => top.intersect(*rect).unwrap_or_default(),
+                        None => *rect,
+                    };
+                    clip_stack.push(next_clip);
+                }
+                DrawCommand::PushRoundedClip { rect, .. } => {
+                    let next_clip: Rect = match clip_stack.last().copied() {
+                        Some(top) => top.intersect(*rect).unwrap_or_default(),
+                        None => *rect,
+                    };
+                    clip_stack.push(next_clip);
+                }
+                DrawCommand::PopClip => {
+                    let _: Option<Rect> = clip_stack.pop();
+                }
+                DrawCommand::BackdropBlur {
+                    rect, blur_radius, ..
+                } if idx >= split && *blur_radius > 0.0 => {
+                    let Some(blur_vis) =
+                        Self::clip_rect_with_region(*rect, clip_stack.last().copied(), region)
+                    else {
+                        continue;
+                    };
+                    let area_ratio: f32 = (blur_vis.get_width() * blur_vis.get_height()) / vp_area;
+                    if area_ratio >= threshold {
+                        findings.push(UiAnomalyFinding::new(
+                            UiAnomalyRule::ExcessiveBackdropBlur,
+                            UiAnomalySeverity::Error,
+                            Some(idx as u32),
+                            None,
+                            AiRect::from_rect(blur_vis),
+                            format!(
+                                "Portal/overlay BackdropBlur #{idx} covers {:.1}% of viewport ({:.1}x{:.1}px, radius={:.1}px), exceeding {:.0}% limit",
+                                area_ratio * 100.0,
+                                blur_vis.get_width(),
+                                blur_vis.get_height(),
+                                blur_radius,
+                                threshold * 100.0
+                            ),
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        findings
+    }
+
+    /// Runs `AiSchemaProtocol::check_actionable` on visible enabled buttons inside active portals (especially `Z_INDEX_FULLSCREEN` exit/close controls) and flags `OccludedInteractiveControl` when center hit-testing hits an unrelated occluder.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Live application runtime after layout/render.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - All `OccludedInteractiveControl` error findings.
+    #[must_use]
+    pub fn audit_occluded_portal_controls(app: &App) -> Vec<UiAnomalyFinding> {
+        let (viewport, _): (Size, SafeAreaInsets) = Self::effective_viewport_and_safe_area(app);
+        let vp_rect: Rect = Rect::new(0.0, 0.0, viewport.get_width(), viewport.get_height());
+        let portal_buttons: Vec<(u32, i32, String, Rect)> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut active_portals: Vec<(NodeId, i32)> = Vec::new();
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() || !matches!(node.get_kind(), NodeKind::Portal) {
+                        continue;
+                    }
+                    let st: &Style = node.style_ref();
+                    if st.get_layout().get_display() == Display::None
+                        || st.get_paint().get_opacity() <= 0.001
+                        || st.get_paint().get_pointer_events() == PointerEvents::None
+                    {
+                        continue;
+                    }
+                    let pid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if tree.is_node_visible(pid) && tree.has_children(pid) {
+                        active_portals.push((pid, st.get_layout().get_z_index()));
+                    }
+                }
+                if active_portals.is_empty() {
+                    return Vec::new();
+                }
+                let max_z: i32 = active_portals
+                    .iter()
+                    .map(|&(_, z): &(NodeId, i32)| z)
+                    .max()
+                    .unwrap_or(0);
+                let mut collected: Vec<(u32, i32, String, Rect)> = Vec::new();
+                for (pid, portal_z) in active_portals.into_iter() {
+                    if portal_z < Z_INDEX_FULLSCREEN && portal_z < max_z {
+                        continue;
+                    }
+                    Self::collect_portal_buttons(
+                        tree,
+                        pid,
+                        portal_z,
+                        Some(vp_rect),
+                        &mut collected,
+                    );
+                }
+                collected
+            },
+            Vec::new(),
+        );
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        for (btn_idx, portal_z, btn_label, btn_rect) in portal_buttons.into_iter() {
+            let act: AiActionabilityReport =
+                AiSchemaProtocol::check_actionable(app, &UiSelector::ByNodeIndex(btn_idx));
+            if !act.get_occluded() {
+                continue;
+            }
+            let occluded_by_higher_dialog: bool =
+                act.hit_node_index_value().is_some_and(|hit_idx: u32| {
+                    app.get_scene().with_read(
+                        |tree: &SceneTree| {
+                            Self::is_node_in_higher_dialog_portal(tree, hit_idx, portal_z)
+                        },
+                        false,
+                    )
+                });
+            if occluded_by_higher_dialog {
+                continue;
+            }
+            findings.push(UiAnomalyFinding::new(
+                UiAnomalyRule::OccludedInteractiveControl,
+                UiAnomalySeverity::Error,
+                Some(btn_idx),
+                act.hit_node_index_value(),
+                AiRect::from_rect(btn_rect),
+                format!(
+                    "Portal interactive button #{btn_idx} ('{btn_label}', z={portal_z}) is occluded at ({:.1},{:.1}) by node #{:?}: {}",
+                    act.get_center_x(),
+                    act.get_center_y(),
+                    act.hit_node_index_value(),
+                    act.get_detail()
+                ),
+            ));
+        }
+        findings
+    }
+
+    /// Recursively collects visible, enabled, unclipped `A11yRole::Button` descendants inside an active portal subtree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Current subtree node handle.
+    /// - `i32` - Enclosing portal z-index.
+    /// - `Option<Rect>` - Effective visible clip rectangle intersected with viewport.
+    /// - `&mut Vec<(u32, i32, String, Rect)>` - Output list of `(node_index, portal_z, label, screen_bounds)`.
+    fn collect_portal_buttons(
+        tree: &SceneTree,
+        node_id: NodeId,
+        portal_z: i32,
+        clip_rect: Option<Rect>,
+        out: &mut Vec<(u32, i32, String, Rect)>,
+    ) {
+        let Some(node) = tree.get_node(node_id) else {
+            return;
+        };
+        if !node.get_alive() {
+            return;
+        }
+        let st: &Style = node.style_ref();
+        if st.get_layout().get_display() == Display::None
+            || st.get_paint().get_opacity() <= 0.001
+            || st.get_paint().get_pointer_events() == PointerEvents::None
+        {
+            return;
+        }
+        let bounds: Rect = tree.node_screen_bounds(node_id).unwrap_or_default();
+        let next_clip: Option<Rect> = if matches!(node.get_kind(), NodeKind::ScrollView)
+            || st.get_layout().get_overflow() == Overflow::Hidden
+        {
+            match clip_rect {
+                Some(prev) => prev.intersect(bounds),
+                None => Some(bounds),
+            }
+        } else {
+            clip_rect
+        };
+        if let Some(a11y) = node.a11y_props_ref()
+            && a11y.get_role() == A11yRole::Button
+            && !a11y.get_disabled()
+            && bounds.get_width() >= 2.0
+            && bounds.get_height() >= 2.0
+        {
+            let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+            let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+            let center_visible: bool = match clip_rect {
+                Some(clip) => {
+                    cx >= clip.get_x()
+                        && cx <= clip.right()
+                        && cy >= clip.get_y()
+                        && cy <= clip.bottom()
+                }
+                None => true,
+            };
+            if center_visible {
+                out.push((
+                    node_id.get_index(),
+                    portal_z,
+                    a11y.get_label().clone(),
+                    bounds,
+                ));
+            }
+        }
+        for child_id in tree.children_iter(node_id) {
+            Self::collect_portal_buttons(tree, child_id, portal_z, next_clip, out);
+        }
+    }
+
+    /// Returns `true` when `node_idx` descends from an active dialog or menu portal whose stacking z-index exceeds `base_portal_z`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `u32` - Arena index of the occluding hit node.
+    /// - `i32` - Stacking z-index of the audited portal.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` iff `node_idx` lives inside a strictly higher-Z dialog or menu portal.
+    #[must_use]
+    fn is_node_in_higher_dialog_portal(
+        tree: &SceneTree,
+        node_idx: u32,
+        base_portal_z: i32,
+    ) -> bool {
+        let Some(start_node) = tree.get_nodes().get(node_idx as usize) else {
+            return false;
+        };
+        if !start_node.get_alive() {
+            return false;
+        }
+        let mut saw_dialog_or_menu: bool = false;
+        let mut cur: Option<NodeId> = Some(NodeId::new(node_idx, start_node.get_generation()));
+        while let Some(nid) = cur {
+            let Some(node) = tree.get_node(nid) else {
+                break;
+            };
+            if node.a11y_props_ref().is_some_and(|props: &A11yProps| {
+                matches!(props.get_role(), A11yRole::Dialog | A11yRole::Menu)
+            }) {
+                saw_dialog_or_menu = true;
+            }
+            if matches!(node.get_kind(), NodeKind::Portal) {
+                let pz: i32 = node.style_ref().get_layout().get_z_index();
+                return pz > base_portal_z && saw_dialog_or_menu;
+            }
+            cur = node.parent_id();
+        }
+        false
+    }
+
+    /// Steps `settle_frames` fixed-timestep frames to settle animations, transitions to idle, then observes `observe_frames` frames and flags `ContinuousDirtyFrames` if dirty-frame ratio exceeds `max_dirty_ratio`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut App` - Live mutable application runtime.
+    /// - `usize` - Number of fixed-timestep frames (`16ms`) stepped before idle observation.
+    /// - `usize` - Number of post-settle idle frames to observe (clamped to `>= 1`).
+    /// - `f32` - Maximum allowed dirty-frame ratio in `[0.0, 1.0]` (e.g. `0.0` for strictly static surfaces).
+    ///
+    /// # Returns
+    ///
+    /// - `UiAnomalyReport` - Structured report containing a `ContinuousDirtyFrames` finding on violation.
+    #[must_use]
+    pub fn audit_idle_settle(
+        app: &mut App,
+        settle_frames: usize,
+        observe_frames: usize,
+        max_dirty_ratio: f32,
+    ) -> UiAnomalyReport {
+        let observe_count: usize = observe_frames.max(1);
+        let ratio_limit: f32 = max_dirty_ratio.clamp(0.0, 1.0);
+        for _ in 0..settle_frames {
+            let _: Result<FrameStats, PlatformError> = app.step_game_frame(HEADLESS_SETTLE_DT_SECS);
+            ReactiveRuntime::flush_effects();
+        }
+        let _: bool = Context::take_frame_needed();
+        let _: bool = app.transition_to_idle_if_settled();
+        let _: Result<FrameStats, PlatformError> = app.step_frame();
+        let _: bool = Context::take_frame_needed();
+        let mut dirty_frames: usize = 0;
+        for _ in 0..observe_count {
+            let had_pending: bool = app.has_pending_work();
+            let shaded_pixels: usize = app
+                .step_frame()
+                .map(|stats: FrameStats| stats.get_pixels_shaded())
+                .unwrap_or(0);
+            if had_pending || shaded_pixels > 0 {
+                dirty_frames += 1;
+            }
+        }
+        let dirty_ratio: f32 = (dirty_frames as f32) / (observe_count as f32);
+        let (viewport, _): (Size, SafeAreaInsets) = Self::effective_viewport_and_safe_area(app);
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        if dirty_ratio > ratio_limit {
+            findings.push(UiAnomalyFinding::new(
+                UiAnomalyRule::ContinuousDirtyFrames,
+                UiAnomalySeverity::Error,
+                None,
+                None,
+                AiRect::new(0.0, 0.0, viewport.get_width(), viewport.get_height()),
+                format!(
+                    "Static surface produced {dirty_frames}/{observe_count} dirty frames after {settle_frames} settle frames (dirty_ratio={dirty_ratio:.2}, max={ratio_limit:.2})"
+                ),
+            ));
+        }
+        let frame_id: u64 = app.get_renderer().get_frame_index();
+        let scene_rev: u64 = app.get_last_rendered_revision();
+        UiAnomalyReport::from_findings(frame_id, scene_rev, viewport, 0, findings)
+    }
+
+    /// Scans `display_list` across base and portal slices to extract all painted desktop scrollbar thumb primitives along with their clip-survived visible bounds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DisplayList` - Compiled display list for the active frame.
+    /// - `Size` - Active logical viewport size.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<RenderedScrollbarThumb>` - Ordered list of rendered scrollbar thumb candidates.
+    #[must_use]
+    fn collect_rendered_scrollbar_thumbs(
+        display_list: &DisplayList,
+        viewport: Size,
+    ) -> Vec<RenderedScrollbarThumb> {
+        let cmds: &[DrawCommand] = display_list.get_commands();
+        let split: usize = display_list.get_portal_split_index().min(cmds.len());
+        let vp_rect: Rect = Rect::new(0.0, 0.0, viewport.get_width(), viewport.get_height());
+        let mut clip_stack: Vec<Rect> = Vec::new();
+        let mut thumbs: Vec<RenderedScrollbarThumb> = Vec::new();
+        for (idx, cmd) in cmds.iter().enumerate() {
+            match cmd {
+                DrawCommand::PushClip(rect) => {
+                    let next_clip: Rect = match clip_stack.last().copied() {
+                        Some(top) => top.intersect(*rect).unwrap_or_default(),
+                        None => *rect,
+                    };
+                    clip_stack.push(next_clip);
+                }
+                DrawCommand::PushRoundedClip { rect, .. } => {
+                    let next_clip: Rect = match clip_stack.last().copied() {
+                        Some(top) => top.intersect(*rect).unwrap_or_default(),
+                        None => *rect,
+                    };
+                    clip_stack.push(next_clip);
+                }
+                DrawCommand::PopClip => {
+                    let _: Option<Rect> = clip_stack.pop();
+                }
+                DrawCommand::FillRoundedRect {
+                    rect,
+                    color,
+                    border,
+                    ..
+                } if border.get_width() <= 0.001
+                    && color.get_red() == ANOMALY_SCROLLBAR_RGB_R
+                    && color.get_green() == ANOMALY_SCROLLBAR_RGB_G
+                    && color.get_blue() == ANOMALY_SCROLLBAR_RGB_B
+                    && color.get_alpha() >= ANOMALY_SCROLLBAR_MIN_THUMB_ALPHA =>
+                {
+                    let w: f32 = rect.get_width();
+                    let h: f32 = rect.get_height();
+                    let is_vertical: bool = (1.0..=6.0).contains(&w) && h >= 6.0 && h > w;
+                    let is_horizontal: bool = (1.0..=8.0).contains(&h) && w >= 6.0 && w > h;
+                    if is_vertical || is_horizontal {
+                        let clipped_rect: Option<Rect> =
+                            Self::clip_rect_with_region(*rect, clip_stack.last().copied(), vp_rect);
+                        thumbs.push(RenderedScrollbarThumb {
+                            in_portal_layer: idx >= split,
+                            raw_rect: *rect,
+                            clipped_rect,
+                            is_vertical,
+                            is_horizontal,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        thumbs
+    }
+
+    /// Resolves whether `node_id` paints in the deferred top-layer portal pass and returns its enclosing top-layer root handle and stacking z-index.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Target scene node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `(bool, Option<NodeId>, i32)` - Tuple `(in_portal_layer, top_layer_root, top_layer_z)`.
+    #[must_use]
+    fn scrollbar_top_layer_info(tree: &SceneTree, node_id: NodeId) -> (bool, Option<NodeId>, i32) {
+        let mut cur: Option<NodeId> = Some(node_id);
+        while let Some(nid) = cur {
+            let Some(node) = tree.get_node(nid) else {
+                break;
+            };
+            let layout: &LayoutStyle = node.style_ref().layout_ref();
+            let is_portal_or_fixed: bool = matches!(node.get_kind(), NodeKind::Portal)
+                || layout.get_position() == Position::Fixed;
+            if is_portal_or_fixed {
+                return (true, Some(nid), layout.get_z_index());
+            }
+            cur = node.parent_id();
+        }
+        (false, None, 0)
+    }
+
+    /// Identifies the highest-z opaque fullscreen portal covering `viewport` when base-layer display-list emission was skipped (`portal_split_index == 0`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `Size` - Active logical viewport dimensions.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(i32, NodeId)>` - Tuple `(z_index, portal_id)` of the occluding opaque fullscreen portal if active.
+    #[must_use]
+    fn opaque_fullscreen_occluder_portal(
+        tree: &SceneTree,
+        viewport: Size,
+    ) -> Option<(i32, NodeId)> {
+        let mut best: Option<(i32, usize, NodeId)> = None;
+        for (order_idx, &pid) in tree.portal_nodes().iter().enumerate() {
+            let Some(node) = tree.get_node(pid) else {
+                continue;
+            };
+            let style: &Style = node.style_ref();
+            let layout: &LayoutStyle = style.layout_ref();
+            let is_top: bool = matches!(node.get_kind(), NodeKind::Portal)
+                || layout.get_position() == Position::Fixed;
+            if !is_top
+                || layout.get_z_index() < 140
+                || !tree.is_node_visible(pid)
+                || tree.node_effective_opacity(pid) < 0.999
+            {
+                continue;
+            }
+            let paint: &PaintStyle = style.paint_ref();
+            let opaque_bg: bool = paint
+                .background_color()
+                .is_some_and(|bg: Color| bg.get_alpha() == 255);
+            let bounds: Rect = node.get_layout_box().get_bounds();
+            let covers: bool = bounds.get_x() <= 0.5
+                && bounds.get_y() <= 0.5
+                && bounds.right() >= viewport.get_width() - 0.5
+                && bounds.bottom() >= viewport.get_height() - 0.5;
+            let rounded: bool = paint.get_radius().max_radius() > 0.25;
+            if !(opaque_bg && covers) || rounded {
+                continue;
+            }
+            let cand: (i32, usize, NodeId) = (layout.get_z_index(), order_idx, pid);
+            if best.is_none_or(|(bz, bo, _): (i32, usize, NodeId)| {
+                cand.0 > bz || (cand.0 == bz && cand.1 > bo)
+            }) {
+                best = Some(cand);
+            }
+        }
+        best.map(|(z, _, pid): (i32, usize, NodeId)| (z, pid))
+    }
+
+    /// Independently computes the top-layer-safe visible screen-space clip rectangle for a scroll container, clamping `inner_rect` to `viewport` and same-layer clipping ancestors without crossing `Portal` or `Position::Fixed` barriers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Target scroll container handle.
+    /// - `Rect` - Inner screen-space rectangle of the scroll container.
+    /// - `Size` - Active logical viewport size.
+    ///
+    /// # Returns
+    ///
+    /// - `Rect` - Clamped visible clip rectangle in logical coordinates.
+    #[must_use]
+    fn independent_scrollbar_visible_clip(
+        tree: &SceneTree,
+        node_id: NodeId,
+        inner_rect: Rect,
+        viewport: Size,
+    ) -> Rect {
+        let mut vis_left: f32 = inner_rect.get_x().max(0.0);
+        let mut vis_top: f32 = inner_rect.get_y().max(0.0);
+        let mut vis_right: f32 = inner_rect.right().min(viewport.get_width().max(0.0));
+        let mut vis_bottom: f32 = inner_rect.bottom().min(viewport.get_height().max(0.0));
+        let Some(node) = tree.get_node(node_id) else {
+            return Rect::new(
+                vis_left,
+                vis_top,
+                (vis_right - vis_left).max(0.0),
+                (vis_bottom - vis_top).max(0.0),
+            );
+        };
+        let self_barrier: bool = matches!(node.get_kind(), NodeKind::Portal)
+            || node.style_ref().layout_ref().get_position() == Position::Fixed;
+        if !self_barrier {
+            let mut cur: Option<NodeId> = node.parent_id();
+            while let Some(anc_id) = cur {
+                let Some(anc) = tree.get_node(anc_id) else {
+                    break;
+                };
+                if matches!(
+                    anc.style_ref().layout_ref().get_overflow(),
+                    Overflow::Hidden | Overflow::Scroll
+                ) && let Some(anc_rect) = tree.node_painted_bounds(anc_id)
+                {
+                    let anc_bw: f32 = anc.style_ref().paint_ref().get_border().get_width();
+                    vis_left = vis_left.max(anc_rect.get_x() + anc_bw);
+                    vis_top = vis_top.max(anc_rect.get_y() + anc_bw);
+                    vis_right = vis_right.min(anc_rect.right() - anc_bw);
+                    vis_bottom = vis_bottom.min(anc_rect.bottom() - anc_bw);
+                }
+                let anc_barrier: bool = matches!(anc.get_kind(), NodeKind::Portal)
+                    || anc.style_ref().layout_ref().get_position() == Position::Fixed;
+                if anc_barrier {
+                    break;
+                }
+                cur = anc.parent_id();
+            }
+        }
+        Rect::new(
+            vis_left,
+            vis_top,
+            (vis_right - vis_left).max(0.0),
+            (vis_bottom - vis_top).max(0.0),
+        )
+    }
+
+    /// Resolves the enclosing V-scrolling container's inner bottom edge when `node_id` is the primary nested H-only horizontal scroller of a fullscreen portal or fill-height body container.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Target horizontal-only `Overflow::Scroll` node handle.
+    /// - `Size` - Active logical viewport dimensions.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(u32, f32)>` - Tuple `(ancestor_node_index, ancestor_inner_bottom)` when `node_id` must anchor flush to its enclosing V-scroll body bottom.
+    #[must_use]
+    fn primary_v_scroll_ancestor_bottom(
+        tree: &SceneTree,
+        node_id: NodeId,
+        viewport: Size,
+    ) -> Option<(u32, f32)> {
+        let node: &SceneNode = tree.get_node(node_id)?;
+        let mut child_on_path: NodeId = node_id;
+        let mut cur: Option<NodeId> = node.parent_id();
+        while let Some(anc_id) = cur {
+            let anc: &SceneNode = tree.get_node(anc_id)?;
+            let anc_style: &Style = anc.style_ref();
+            let anc_layout: &LayoutStyle = anc_style.layout_ref();
+            if anc_layout.get_overflow() == Overflow::Scroll {
+                let mut visible_children: Vec<NodeId> = Vec::new();
+                for cid in tree.children_iter(anc_id) {
+                    if tree.get_node(cid).is_some_and(|cn: &SceneNode| {
+                        cn.get_alive() && cn.style_ref().layout_ref().get_display() != Display::None
+                    }) {
+                        visible_children.push(cid);
+                    }
+                }
+                let is_primary_body_child: bool = visible_children.len() <= 2
+                    && visible_children.last().copied() == Some(child_on_path);
+                if !is_primary_body_child {
+                    return None;
+                }
+                let anc_rect: Rect = tree.node_screen_bounds(anc_id)?;
+                let anc_bw: f32 = anc_style.paint_ref().get_border().get_width();
+                let anc_inner_bottom: f32 = (anc_rect.bottom() - anc_bw).min(viewport.get_height());
+                let (in_portal, top_root, top_z): (bool, Option<NodeId>, i32) =
+                    Self::scrollbar_top_layer_info(tree, anc_id);
+                let portal_covers_vp: bool = top_root.is_some_and(|pid: NodeId| {
+                    tree.node_screen_bounds(pid).is_some_and(|pr: Rect| {
+                        pr.get_width() >= viewport.get_width() * 0.9
+                            && pr.get_height() >= viewport.get_height() * 0.9
+                    })
+                });
+                let in_fullscreen_portal: bool =
+                    in_portal && (top_z >= Z_INDEX_FULLSCREEN || portal_covers_vp);
+                let fills_body_height: bool = anc_rect.get_height() >= 200.0
+                    && (anc_layout.get_flex_grow() > 0.0
+                        || anc_layout.get_height() == Length::Percent(100.0));
+                if in_fullscreen_portal || fills_body_height {
+                    return Some((anc_id.get_index(), anc_inner_bottom));
+                }
+                return None;
+            }
+            if anc_style.paint_ref().get_border().get_width() > 0.0 {
+                return None;
+            }
+            let is_barrier: bool = matches!(anc.get_kind(), NodeKind::Portal)
+                || anc_layout.get_position() == Position::Fixed;
+            if is_barrier {
+                return None;
+            }
+            child_on_path = anc_id;
+            cur = anc.parent_id();
+        }
+        None
+    }
+
+    /// Selects the closest matching rendered scrollbar thumb inside `eff_clip` on the requested layer and orientation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[RenderedScrollbarThumb]` - Candidate thumbs extracted from the display list.
+    /// - `bool` - Required display-list layer (`true` for portal slice, `false` for base slice).
+    /// - `Rect` - Expected visible clip rectangle of the scroll container.
+    /// - `bool` - `true` to match vertical thumbs; `false` to match horizontal thumbs.
+    /// - `f32` - Expected right edge (vertical) or bottom edge (horizontal) coordinate.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<RenderedScrollbarThumb>` - Best matching rendered scrollbar thumb if present.
+    #[must_use]
+    fn match_rendered_thumb(
+        thumbs: &[RenderedScrollbarThumb],
+        in_portal_layer: bool,
+        eff_clip: Rect,
+        is_vertical: bool,
+        expected_edge: f32,
+    ) -> Option<RenderedScrollbarThumb> {
+        let mut best: Option<(bool, f32, RenderedScrollbarThumb)> = None;
+        for &thumb in thumbs.iter() {
+            if thumb.in_portal_layer != in_portal_layer {
+                continue;
+            }
+            if is_vertical && !thumb.is_vertical {
+                continue;
+            }
+            if !is_vertical && !thumb.is_horizontal {
+                continue;
+            }
+            let raw: Rect = thumb.raw_rect;
+            if raw.get_x() < eff_clip.get_x() - 2.5
+                || raw.right() > eff_clip.right() + 2.5
+                || raw.get_y() < eff_clip.get_y() - 2.5
+                || raw.bottom() > eff_clip.bottom() + 2.5
+            {
+                continue;
+            }
+            let edge_delta: f32 = if is_vertical {
+                (raw.right() - expected_edge).abs()
+            } else {
+                (raw.bottom() - expected_edge).abs()
+            };
+            let survived_clip: bool = thumb.clipped_rect.is_some_and(|cr: Rect| {
+                cr.get_width() >= raw.get_width() - 1.5 && cr.get_height() >= raw.get_height() - 1.5
+            });
+            let better: bool = match best {
+                None => true,
+                Some((best_ok, best_delta, _)) => {
+                    (survived_clip && !best_ok)
+                        || (survived_clip == best_ok && edge_delta < best_delta)
+                }
+            };
+            if better {
+                best = Some((survived_clip, edge_delta, thumb));
+            }
+        }
+        best.map(|(_, _, thumb): (bool, f32, RenderedScrollbarThumb)| thumb)
+    }
+
+    /// Returns `true` when `kind` is a touch-first mobile, tablet, wearable, or mini-container platform that suppresses desktop scrollbars.
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformKind` - Active host platform kind.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when desktop scrollbars are suppressed on `kind`.
+    #[must_use]
+    fn is_scrollbar_suppressed_platform(kind: PlatformKind) -> bool {
+        kind.is_mobile_or_tablet() || kind.is_wearable() || kind.is_mini_container()
+    }
+
+    /// Audits every visible desktop `Overflow::Scroll` container against `display_list` to verify horizontal and vertical scrollbar thumb presence, clip survival, visible-edge pinning, fullscreen bottom anchoring, and V/H corner non-overlap.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Laid-out retained scene tree.
+    /// - `&DisplayList` - Compiled display list for the active frame.
+    /// - `Size` - Active logical viewport dimensions.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - All `ScrollbarAlignmentDrift` error findings.
+    #[must_use]
+    pub fn audit_scrollbar_alignment(
+        tree: &SceneTree,
+        display_list: &DisplayList,
+        viewport: Size,
+    ) -> Vec<UiAnomalyFinding> {
+        if viewport.get_width() < ANOMALY_SCROLLBAR_MIN_VP_W
+            || viewport.get_height() < ANOMALY_SCROLLBAR_MIN_VP_H
+            || display_list.is_empty()
+        {
+            return Vec::new();
+        }
+        let thumbs: Vec<RenderedScrollbarThumb> =
+            Self::collect_rendered_scrollbar_thumbs(display_list, viewport);
+        let split: usize = display_list
+            .get_portal_split_index()
+            .min(display_list.get_commands().len());
+        let base_layer_culled: bool = split == 0;
+        let opaque_occluder: Option<(i32, NodeId)> = if base_layer_culled {
+            Self::opaque_fullscreen_occluder_portal(tree, viewport)
+        } else {
+            None
+        };
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        let mut matched_v_thumbs: Vec<(u32, bool, Rect)> = Vec::new();
+        let mut matched_h_thumbs: Vec<(u32, bool, Rect)> = Vec::new();
+        for (idx, node) in tree.get_nodes().iter().enumerate() {
+            if !node.get_alive() || node.style_ref().layout_ref().get_overflow() != Overflow::Scroll
+            {
+                continue;
+            }
+            let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+            if !tree.is_node_visible(nid) || tree.node_effective_opacity(nid) <= 0.001 {
+                continue;
+            }
+            let (in_portal_layer, top_root, top_z): (bool, Option<NodeId>, i32) =
+                Self::scrollbar_top_layer_info(tree, nid);
+            if base_layer_culled {
+                if !in_portal_layer {
+                    continue;
+                }
+                if let Some((occ_z, occ_id)) = opaque_occluder
+                    && top_root != Some(occ_id)
+                    && top_z < occ_z
+                {
+                    continue;
+                }
+            }
+            let Some(screen_bounds) = tree.node_painted_bounds(nid) else {
+                continue;
+            };
+            if screen_bounds.get_width() <= 0.0 || screen_bounds.get_height() <= 0.0 {
+                continue;
+            }
+            let layout_box: LayoutBox = node.get_layout_box();
+            let border_w: f32 = node.style_ref().paint_ref().get_border().get_width();
+            let inner_rect: Rect = Rect::new(
+                screen_bounds.get_x() + border_w,
+                screen_bounds.get_y() + border_w,
+                (screen_bounds.get_width() - border_w * 2.0).max(1.0),
+                (screen_bounds.get_height() - border_w * 2.0).max(1.0),
+            );
+            let eff_clip: Rect =
+                Self::independent_scrollbar_visible_clip(tree, nid, inner_rect, viewport);
+            let view_w: f32 = layout_box.get_content_bounds().get_width().max(1.0);
+            let view_h: f32 = layout_box.get_content_bounds().get_height().max(1.0);
+            let total_h: f32 = node
+                .virtual_scroll_metrics()
+                .map(|(_, vh): (f32, f32)| vh)
+                .unwrap_or_else(|| layout_box.get_content_size().get_height());
+            let total_w: f32 = layout_box.get_content_size().get_width();
+            let max_scroll_y: f32 = (total_h - view_h).max(0.0);
+            let max_scroll_x: f32 = (total_w - view_w).max(0.0);
+            let has_v_bar: bool = max_scroll_y > 1.0 && screen_bounds.get_height() > 24.0;
+            let has_h_bar: bool = max_scroll_x > 1.0
+                && screen_bounds.get_width() > 24.0
+                && screen_bounds.get_height() >= 16.0;
+            if !has_v_bar && !has_h_bar {
+                continue;
+            }
+            if has_h_bar {
+                let h_only: bool = !has_v_bar;
+                let h_track_margin: f32 = if h_only { 4.0 } else { 3.0 };
+                let h_edge_inset: f32 = if h_only { 2.0 } else { 1.0 };
+                let h_corner_est: f32 = if has_v_bar { 6.0 } else { 0.0 };
+                let h_track_w_est: f32 = eff_clip.get_width() - h_track_margin * 2.0 - h_corner_est;
+                if h_only
+                    && eff_clip.get_width() > 24.0
+                    && eff_clip.get_height() > 12.0
+                    && let Some((v_anc_idx, v_anc_inner_bottom)) =
+                        Self::primary_v_scroll_ancestor_bottom(tree, nid, viewport)
+                {
+                    let bottom_gap: f32 = (eff_clip.bottom() - v_anc_inner_bottom).abs();
+                    if bottom_gap > ANOMALY_DEFAULT_MAX_SCROLLBAR_DRIFT {
+                        findings.push(UiAnomalyFinding::new(
+                            UiAnomalyRule::ScrollbarAlignmentDrift,
+                            UiAnomalySeverity::Error,
+                            Some(idx as u32),
+                            Some(v_anc_idx),
+                            AiRect::from_rect(eff_clip),
+                            format!(
+                                "Nested horizontal scroll node #{idx} visible bottom ({:.1}) drifts {:.1}dp from enclosing V-scroll body #{v_anc_idx} inner bottom ({:.1})",
+                                eff_clip.bottom(),
+                                bottom_gap,
+                                v_anc_inner_bottom
+                            ),
+                        ));
+                    }
+                }
+                if eff_clip.bottom() > eff_clip.get_y() + 12.0 && h_track_w_est >= 8.0 {
+                    let expected_bottom: f32 = eff_clip.bottom() - h_edge_inset;
+                    match Self::match_rendered_thumb(
+                        thumbs.as_slice(),
+                        in_portal_layer,
+                        eff_clip,
+                        false,
+                        expected_bottom,
+                    ) {
+                        None => {
+                            findings.push(UiAnomalyFinding::new(
+                                UiAnomalyRule::ScrollbarAlignmentDrift,
+                                UiAnomalySeverity::Error,
+                                Some(idx as u32),
+                                None,
+                                AiRect::from_rect(eff_clip),
+                                format!(
+                                    "Horizontal scrollbar thumb missing or clipped out for scroll node #{idx} (eff_clip=({:.1},{:.1},{:.1}x{:.1}), portal={in_portal_layer})",
+                                    eff_clip.get_x(),
+                                    eff_clip.get_y(),
+                                    eff_clip.get_width(),
+                                    eff_clip.get_height()
+                                ),
+                            ));
+                        }
+                        Some(thumb) => {
+                            let clipped_ok: bool = thumb.clipped_rect.is_some_and(|cr: Rect| {
+                                cr.get_width() >= thumb.raw_rect.get_width() - 1.5
+                                    && cr.get_height() >= thumb.raw_rect.get_height() - 1.5
+                            });
+                            if !clipped_ok {
+                                findings.push(UiAnomalyFinding::new(
+                                    UiAnomalyRule::ScrollbarAlignmentDrift,
+                                    UiAnomalySeverity::Error,
+                                    Some(idx as u32),
+                                    None,
+                                    AiRect::from_rect(thumb.raw_rect),
+                                    format!(
+                                        "Horizontal scrollbar thumb clipped away for scroll node #{idx} (raw=({:.1},{:.1},{:.1}x{:.1}), clipped={:?})",
+                                        thumb.raw_rect.get_x(),
+                                        thumb.raw_rect.get_y(),
+                                        thumb.raw_rect.get_width(),
+                                        thumb.raw_rect.get_height(),
+                                        thumb.clipped_rect
+                                    ),
+                                ));
+                            } else {
+                                let drift: f32 = (thumb.raw_rect.bottom() - expected_bottom).abs();
+                                if drift > ANOMALY_DEFAULT_MAX_SCROLLBAR_DRIFT {
+                                    findings.push(UiAnomalyFinding::new(
+                                        UiAnomalyRule::ScrollbarAlignmentDrift,
+                                        UiAnomalySeverity::Error,
+                                        Some(idx as u32),
+                                        None,
+                                        AiRect::from_rect(thumb.raw_rect),
+                                        format!(
+                                            "Horizontal scrollbar thumb bottom ({:.1}) drifts {:.1}dp from visible clip edge ({:.1}) on scroll node #{idx}",
+                                            thumb.raw_rect.bottom(),
+                                            drift,
+                                            expected_bottom
+                                        ),
+                                    ));
+                                }
+                                matched_h_thumbs.push((
+                                    idx as u32,
+                                    in_portal_layer,
+                                    thumb.raw_rect,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            if has_v_bar {
+                let v_track_margin: f32 = 3.0;
+                let v_edge_inset: f32 = 1.0;
+                let v_corner_est: f32 = if has_h_bar { 6.0 } else { 0.0 };
+                let v_track_h_est: f32 =
+                    eff_clip.get_height() - v_track_margin * 2.0 - v_corner_est;
+                if eff_clip.right() > eff_clip.get_x() + 12.0 && v_track_h_est >= 8.0 {
+                    let expected_right: f32 = eff_clip.right() - v_edge_inset;
+                    match Self::match_rendered_thumb(
+                        thumbs.as_slice(),
+                        in_portal_layer,
+                        eff_clip,
+                        true,
+                        expected_right,
+                    ) {
+                        None => {
+                            findings.push(UiAnomalyFinding::new(
+                                UiAnomalyRule::ScrollbarAlignmentDrift,
+                                UiAnomalySeverity::Error,
+                                Some(idx as u32),
+                                None,
+                                AiRect::from_rect(eff_clip),
+                                format!(
+                                    "Vertical scrollbar thumb missing or clipped out for scroll node #{idx} (eff_clip=({:.1},{:.1},{:.1}x{:.1}), portal={in_portal_layer})",
+                                    eff_clip.get_x(),
+                                    eff_clip.get_y(),
+                                    eff_clip.get_width(),
+                                    eff_clip.get_height()
+                                ),
+                            ));
+                        }
+                        Some(thumb) => {
+                            let clipped_ok: bool = thumb.clipped_rect.is_some_and(|cr: Rect| {
+                                cr.get_width() >= thumb.raw_rect.get_width() - 1.5
+                                    && cr.get_height() >= thumb.raw_rect.get_height() - 1.5
+                            });
+                            if !clipped_ok {
+                                findings.push(UiAnomalyFinding::new(
+                                    UiAnomalyRule::ScrollbarAlignmentDrift,
+                                    UiAnomalySeverity::Error,
+                                    Some(idx as u32),
+                                    None,
+                                    AiRect::from_rect(thumb.raw_rect),
+                                    format!(
+                                        "Vertical scrollbar thumb clipped away for scroll node #{idx} (raw=({:.1},{:.1},{:.1}x{:.1}), clipped={:?})",
+                                        thumb.raw_rect.get_x(),
+                                        thumb.raw_rect.get_y(),
+                                        thumb.raw_rect.get_width(),
+                                        thumb.raw_rect.get_height(),
+                                        thumb.clipped_rect
+                                    ),
+                                ));
+                            } else {
+                                let right_drift: f32 =
+                                    (thumb.raw_rect.right() - expected_right).abs();
+                                let out_of_v_span: bool = thumb.raw_rect.get_y()
+                                    < eff_clip.get_y() - 1.0
+                                    || thumb.raw_rect.bottom() > eff_clip.bottom() + 1.0;
+                                if right_drift > ANOMALY_DEFAULT_MAX_SCROLLBAR_DRIFT
+                                    || out_of_v_span
+                                {
+                                    findings.push(UiAnomalyFinding::new(
+                                        UiAnomalyRule::ScrollbarAlignmentDrift,
+                                        UiAnomalySeverity::Error,
+                                        Some(idx as u32),
+                                        None,
+                                        AiRect::from_rect(thumb.raw_rect),
+                                        format!(
+                                            "Vertical scrollbar thumb ({:.1}..{:.1}, right={:.1}) drifts from visible clip ({:.1}..{:.1}, expected_right={:.1}) on scroll node #{idx}",
+                                            thumb.raw_rect.get_y(),
+                                            thumb.raw_rect.bottom(),
+                                            thumb.raw_rect.right(),
+                                            eff_clip.get_y(),
+                                            eff_clip.bottom(),
+                                            expected_right
+                                        ),
+                                    ));
+                                }
+                                matched_v_thumbs.push((
+                                    idx as u32,
+                                    in_portal_layer,
+                                    thumb.raw_rect,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for &(v_idx, v_layer, v_rect) in matched_v_thumbs.iter() {
+            for &(h_idx, h_layer, h_rect) in matched_h_thumbs.iter() {
+                if v_layer == h_layer
+                    && let Some(ov) = v_rect.intersect(h_rect)
+                    && ov.get_width() > 0.5
+                    && ov.get_height() > 0.5
+                {
+                    findings.push(UiAnomalyFinding::new(
+                        UiAnomalyRule::ScrollbarAlignmentDrift,
+                        UiAnomalySeverity::Error,
+                        Some(v_idx),
+                        Some(h_idx),
+                        AiRect::from_rect(ov),
+                        format!(
+                            "Vertical scrollbar thumb (node #{v_idx}) overlaps horizontal scrollbar thumb (node #{h_idx}) by {:.1}x{:.1}dp at bottom-right corner",
+                            ov.get_width(),
+                            ov.get_height()
+                        ),
+                    ));
+                }
+            }
+        }
+        findings
+    }
+
+    /// Reads the rendered scrollbar thumb coordinate (top `y` for horizontal scrollbar, left `x` for vertical scrollbar) for `node_id` from the latest display list.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Live application runtime after frame render.
+    /// - `NodeId` - Target scroll container handle.
+    /// - `bool` - `true` to query the vertical scrollbar thumb; `false` to query the horizontal scrollbar thumb.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(Rect, Rect)>` - Tuple `(eff_clip, thumb_rect)` when a matching unclipped scrollbar thumb was painted.
+    #[must_use]
+    fn sample_rendered_scrollbar_thumb(
+        app: &App,
+        node_id: NodeId,
+        is_vertical: bool,
+    ) -> Option<(Rect, Rect)> {
+        let (viewport, _): (Size, SafeAreaInsets) = Self::effective_viewport_and_safe_area(app);
+        let dl: &DisplayList = app.get_renderer().get_display_list();
+        let thumbs: Vec<RenderedScrollbarThumb> =
+            Self::collect_rendered_scrollbar_thumbs(dl, viewport);
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let node: &SceneNode = tree.get_node(node_id)?;
+                let screen_bounds: Rect = tree.node_screen_bounds(node_id)?;
+                let border_w: f32 = node.style_ref().paint_ref().get_border().get_width();
+                let inner_rect: Rect = Rect::new(
+                    screen_bounds.get_x() + border_w,
+                    screen_bounds.get_y() + border_w,
+                    (screen_bounds.get_width() - border_w * 2.0).max(1.0),
+                    (screen_bounds.get_height() - border_w * 2.0).max(1.0),
+                );
+                let eff_clip: Rect =
+                    Self::independent_scrollbar_visible_clip(tree, node_id, inner_rect, viewport);
+                let (in_portal_layer, _, _): (bool, Option<NodeId>, i32) =
+                    Self::scrollbar_top_layer_info(tree, node_id);
+                let layout_box: LayoutBox = node.get_layout_box();
+                let view_h: f32 = layout_box.get_content_bounds().get_height().max(1.0);
+                let total_h: f32 = node
+                    .virtual_scroll_metrics()
+                    .map(|(_, vh): (f32, f32)| vh)
+                    .unwrap_or_else(|| layout_box.get_content_size().get_height());
+                let has_v_bar: bool =
+                    (total_h - view_h).max(0.0) > 1.0 && screen_bounds.get_height() > 24.0;
+                let expected_edge: f32 = if is_vertical {
+                    eff_clip.right() - 1.0
+                } else if has_v_bar {
+                    eff_clip.bottom() - 1.0
+                } else {
+                    eff_clip.bottom() - 2.0
+                };
+                let thumb: RenderedScrollbarThumb = Self::match_rendered_thumb(
+                    thumbs.as_slice(),
+                    in_portal_layer,
+                    eff_clip,
+                    is_vertical,
+                    expected_edge,
+                )?;
+                let survived: bool = thumb.clipped_rect.is_some_and(|cr: Rect| {
+                    cr.get_width() >= thumb.raw_rect.get_width() - 1.5
+                        && cr.get_height() >= thumb.raw_rect.get_height() - 1.5
+                });
+                if survived {
+                    Some((eff_clip, thumb.raw_rect))
+                } else {
+                    None
+                }
+            },
+            None,
+        )
+    }
+
+    /// Drives every visible desktop scrollable container (and its enclosing same-layer V/H scroll parent when nested) through `0`, `mid`, and `max` scroll positions, re-rendering at each step to verify horizontal scrollbar `y` invariance across vertical scroll and vertical scrollbar `x` invariance across horizontal scroll.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut App` - Live mutable application runtime after initial frame render.
+    ///
+    /// # Returns
+    ///
+    /// - `UiAnomalyReport` - Structured report containing any `ScrollbarAlignmentDrift` violations discovered across scroll positions.
+    #[must_use]
+    pub fn audit_scrollbar_scroll_invariance(app: &mut App) -> UiAnomalyReport {
+        let (viewport, _): (Size, SafeAreaInsets) = Self::effective_viewport_and_safe_area(app);
+        if Self::is_scrollbar_suppressed_platform(app.platform_kind())
+            || viewport.get_width() < ANOMALY_SCROLLBAR_MIN_VP_W
+            || viewport.get_height() < ANOMALY_SCROLLBAR_MIN_VP_H
+        {
+            let frame_id: u64 = app.get_renderer().get_frame_index();
+            let scene_rev: u64 = app.get_last_rendered_revision();
+            return UiAnomalyReport::from_findings(frame_id, scene_rev, viewport, 0, Vec::new());
+        }
+        let split: usize = app
+            .get_renderer()
+            .get_display_list()
+            .get_portal_split_index();
+        let base_layer_culled: bool = split == 0;
+        let targets: Vec<ScrollInvarianceTarget> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let opaque_occ: Option<(i32, NodeId)> = if base_layer_culled {
+                    Self::opaque_fullscreen_occluder_portal(tree, viewport)
+                } else {
+                    None
+                };
+                let mut out: Vec<ScrollInvarianceTarget> = Vec::new();
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive()
+                        || node.style_ref().layout_ref().get_overflow() != Overflow::Scroll
+                    {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) || tree.node_effective_opacity(nid) <= 0.001 {
+                        continue;
+                    }
+                    let (in_portal, top_root, top_z): (bool, Option<NodeId>, i32) =
+                        Self::scrollbar_top_layer_info(tree, nid);
+                    if base_layer_culled {
+                        if !in_portal {
+                            continue;
+                        }
+                        if let Some((occ_z, occ_id)) = opaque_occ
+                            && top_root != Some(occ_id)
+                            && top_z < occ_z
+                        {
+                            continue;
+                        }
+                    }
+                    let Some(sb) = tree.node_screen_bounds(nid) else {
+                        continue;
+                    };
+                    let lb: LayoutBox = node.get_layout_box();
+                    let view_w: f32 = lb.get_content_bounds().get_width().max(1.0);
+                    let view_h: f32 = lb.get_content_bounds().get_height().max(1.0);
+                    let total_w: f32 = lb.get_content_size().get_width();
+                    let total_h: f32 = node
+                        .virtual_scroll_metrics()
+                        .map(|(_, vh): (f32, f32)| vh)
+                        .unwrap_or_else(|| lb.get_content_size().get_height());
+                    let max_x: f32 = (total_w - view_w).max(0.0);
+                    let max_y: f32 = (total_h - view_h).max(0.0);
+                    if max_x <= 1.0 && max_y <= 1.0 {
+                        continue;
+                    }
+                    let mut enc_v: Option<(NodeId, Point, f32)> = None;
+                    let mut enc_h: Option<(NodeId, Point, f32)> = None;
+                    let self_barrier: bool = matches!(node.get_kind(), NodeKind::Portal)
+                        || node.style_ref().layout_ref().get_position() == Position::Fixed;
+                    if !self_barrier {
+                        let mut cur: Option<NodeId> = node.parent_id();
+                        while let Some(aid) = cur {
+                            let Some(anc) = tree.get_node(aid) else {
+                                break;
+                            };
+                            if anc.style_ref().layout_ref().get_overflow() == Overflow::Scroll
+                                && let Some(anc_b) = tree.node_screen_bounds(aid)
+                            {
+                                let anc_bw: f32 =
+                                    anc.style_ref().paint_ref().get_border().get_width();
+                                let anc_lb: LayoutBox = anc.get_layout_box();
+                                let anc_vh: f32 = anc_lb.get_content_bounds().get_height().max(1.0);
+                                let anc_vw: f32 = anc_lb.get_content_bounds().get_width().max(1.0);
+                                let anc_th: f32 = anc
+                                    .virtual_scroll_metrics()
+                                    .map(|(_, vh): (f32, f32)| vh)
+                                    .unwrap_or_else(|| anc_lb.get_content_size().get_height());
+                                let anc_tw: f32 = anc_lb.get_content_size().get_width();
+                                let anc_max_y: f32 = (anc_th - anc_vh).max(0.0);
+                                let anc_max_x: f32 = (anc_tw - anc_vw).max(0.0);
+                                let anc_inner_h: f32 = (anc_b.get_height() - anc_bw * 2.0).max(1.0);
+                                let anc_inner_w: f32 = (anc_b.get_width() - anc_bw * 2.0).max(1.0);
+                                if enc_v.is_none()
+                                    && anc_max_y > 1.0
+                                    && sb.get_height() >= anc_inner_h - 4.0
+                                {
+                                    enc_v = Some((aid, anc_lb.get_scroll_offset(), anc_max_y));
+                                }
+                                if enc_h.is_none()
+                                    && anc_max_x > 1.0
+                                    && sb.get_width() >= anc_inner_w - 4.0
+                                {
+                                    enc_h = Some((aid, anc_lb.get_scroll_offset(), anc_max_x));
+                                }
+                            }
+                            let anc_barrier: bool = matches!(anc.get_kind(), NodeKind::Portal)
+                                || anc.style_ref().layout_ref().get_position() == Position::Fixed;
+                            if anc_barrier {
+                                break;
+                            }
+                            cur = anc.parent_id();
+                        }
+                    }
+                    out.push(ScrollInvarianceTarget {
+                        node_id: nid,
+                        orig_offset: lb.get_scroll_offset(),
+                        max_scroll_x: max_x,
+                        max_scroll_y: max_y,
+                        enclosing_v: enc_v,
+                        enclosing_h: enc_h,
+                    });
+                }
+                out
+            },
+            Vec::new(),
+        );
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        for target in targets.into_iter() {
+            let ScrollInvarianceTarget {
+                node_id: nid,
+                orig_offset: orig_off,
+                max_scroll_x: max_x,
+                max_scroll_y: max_y,
+                enclosing_v: enc_v,
+                enclosing_h: enc_h,
+            } = target;
+            if max_x > 1.0 {
+                let v_driver: Option<(NodeId, Point, f32)> = if max_y > 1.0 {
+                    Some((nid, orig_off, max_y))
+                } else {
+                    enc_v
+                };
+                if let Some((v_node, v_orig, v_max)) = v_driver {
+                    let steps: [f32; 3] = [0.0, v_max * 0.5, v_max];
+                    let mut baseline_h_y: Option<f32> = None;
+                    for &sy in steps.iter() {
+                        app.get_scene().with_write(
+                            |tree: &mut SceneTree| {
+                                tree.set_scroll_offset(v_node, Point::new(v_orig.get_x(), sy));
+                            },
+                            (),
+                        );
+                        let _: Result<FrameStats, PlatformError> = app.step_frame();
+                        let step_findings: Vec<UiAnomalyFinding> = app.get_scene().with_read(
+                            |tree: &SceneTree| {
+                                Self::audit_scrollbar_alignment(
+                                    tree,
+                                    app.get_renderer().get_display_list(),
+                                    viewport,
+                                )
+                            },
+                            Vec::new(),
+                        );
+                        findings.extend(step_findings);
+                        if let Some((_, h_thumb)) =
+                            Self::sample_rendered_scrollbar_thumb(app, nid, false)
+                        {
+                            let cur_y: f32 = h_thumb.get_y();
+                            if let Some(base_y) = baseline_h_y {
+                                let delta_y: f32 = (cur_y - base_y).abs();
+                                if delta_y > ANOMALY_DEFAULT_MAX_SCROLLBAR_INVARIANCE_DRIFT {
+                                    findings.push(UiAnomalyFinding::new(
+                                        UiAnomalyRule::ScrollbarAlignmentDrift,
+                                        UiAnomalySeverity::Error,
+                                        Some(nid.get_index()),
+                                        Some(v_node.get_index()),
+                                        AiRect::from_rect(h_thumb),
+                                        format!(
+                                            "Horizontal scrollbar y shifted by {:.2}dp (baseline={:.1}, at scroll_y={:.1} got {:.1}) on node #{} driven by node #{}",
+                                            delta_y,
+                                            base_y,
+                                            sy,
+                                            cur_y,
+                                            nid.get_index(),
+                                            v_node.get_index()
+                                        ),
+                                    ));
+                                }
+                            } else {
+                                baseline_h_y = Some(cur_y);
+                            }
+                        }
+                    }
+                    app.get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            tree.set_scroll_offset(v_node, v_orig);
+                        },
+                        (),
+                    );
+                    let _: Result<FrameStats, PlatformError> = app.step_frame();
+                }
+            }
+            if max_y > 1.0 {
+                let h_driver: Option<(NodeId, Point, f32)> = if max_x > 1.0 {
+                    Some((nid, orig_off, max_x))
+                } else {
+                    enc_h
+                };
+                if let Some((h_node, h_orig, h_max)) = h_driver {
+                    let steps: [f32; 3] = [0.0, h_max * 0.5, h_max];
+                    let mut baseline_v_x: Option<f32> = None;
+                    for &sx in steps.iter() {
+                        app.get_scene().with_write(
+                            |tree: &mut SceneTree| {
+                                tree.set_scroll_offset(h_node, Point::new(sx, h_orig.get_y()));
+                            },
+                            (),
+                        );
+                        let _: Result<FrameStats, PlatformError> = app.step_frame();
+                        let step_findings: Vec<UiAnomalyFinding> = app.get_scene().with_read(
+                            |tree: &SceneTree| {
+                                Self::audit_scrollbar_alignment(
+                                    tree,
+                                    app.get_renderer().get_display_list(),
+                                    viewport,
+                                )
+                            },
+                            Vec::new(),
+                        );
+                        findings.extend(step_findings);
+                        if let Some((_, v_thumb)) =
+                            Self::sample_rendered_scrollbar_thumb(app, nid, true)
+                        {
+                            let cur_x: f32 = v_thumb.get_x();
+                            if let Some(base_x) = baseline_v_x {
+                                let delta_x: f32 = (cur_x - base_x).abs();
+                                if delta_x > ANOMALY_DEFAULT_MAX_SCROLLBAR_INVARIANCE_DRIFT {
+                                    findings.push(UiAnomalyFinding::new(
+                                        UiAnomalyRule::ScrollbarAlignmentDrift,
+                                        UiAnomalySeverity::Error,
+                                        Some(nid.get_index()),
+                                        Some(h_node.get_index()),
+                                        AiRect::from_rect(v_thumb),
+                                        format!(
+                                            "Vertical scrollbar x shifted by {:.2}dp (baseline={:.1}, at scroll_x={:.1} got {:.1}) on node #{} driven by node #{}",
+                                            delta_x,
+                                            base_x,
+                                            sx,
+                                            cur_x,
+                                            nid.get_index(),
+                                            h_node.get_index()
+                                        ),
+                                    ));
+                                }
+                            } else {
+                                baseline_v_x = Some(cur_x);
+                            }
+                        }
+                    }
+                    app.get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            tree.set_scroll_offset(h_node, h_orig);
+                        },
+                        (),
+                    );
+                    let _: Result<FrameStats, PlatformError> = app.step_frame();
+                }
+            }
+        }
+        let frame_id: u64 = app.get_renderer().get_frame_index();
+        let scene_rev: u64 = app.get_last_rendered_revision();
+        UiAnomalyReport::from_findings(frame_id, scene_rev, viewport, 0, findings)
     }
 }

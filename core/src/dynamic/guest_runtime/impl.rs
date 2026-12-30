@@ -90,7 +90,7 @@ impl Default for GuestRuntimeConfig {
     ///
     /// # Returns
     ///
-    /// - `Self` - Default configuration (`64 MiB` max binary, `256 MiB` linear memory cap, full-app fuel budgets enabled).
+    /// - `Self` - Default configuration (`64 MiB` max binary, `512 MiB` linear memory cap, full-app fuel budgets enabled).
     fn default() -> Self {
         Self {
             max_wasm_bytes: GUEST_DEFAULT_MAX_WASM_BYTES,
@@ -1193,23 +1193,13 @@ impl StagedGuestModule {
     ) -> Result<Self, GuestRuntimeError> {
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
-            let _: (
-                Vec<u8>,
-                String,
-                Option<&str>,
-                Option<&str>,
-                Option<&[u8]>,
-                &HashSet<String>,
-                &GuestRuntimeConfig,
-            ) = (
-                wasm_bytes,
-                version,
-                expected_sha256,
-                signature,
-                verify_key,
-                quarantined,
-                config,
-            );
+            let _: Vec<u8> = wasm_bytes;
+            let _: String = version;
+            let _: Option<&str> = expected_sha256;
+            let _: Option<&str> = signature;
+            let _: Option<&[u8]> = verify_key;
+            let _: &HashSet<String> = quarantined;
+            let _: &GuestRuntimeConfig = config;
             Err(GuestRuntimeError::UnsupportedPlatform)
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
@@ -1405,25 +1395,120 @@ impl GuestAppRuntime {
             .and_then(wasmi::Extern::into_memory)
     }
 
-    /// Classifies a `wasmi` call error into `OutOfFuel` or `Trap`.
+    /// Extracts a concise human-readable panic message and source location from a captured guest error log line.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw error or `[EUV_PANIC_FORENSICS_JSON]` log line emitted by the guest.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Concise bounded panic diagnostic summary.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    fn extract_guest_panic_detail(raw_log: &str) -> String {
+        let trimmed: &str = raw_log.trim();
+        let detail: String = if let Some(rest) = trimmed.strip_prefix(PANIC_FORENSICS_STDERR_PREFIX)
+        {
+            let json_tail: &str = rest.trim();
+            if let Ok(rec) = from_str::<PanicForensicsRecord>(json_tail) {
+                let msg: &str = rec.get_message().trim();
+                let file: &str = rec.get_location_file().trim();
+                let line: u32 = rec.get_location_line();
+                let col: u32 = rec.get_location_col();
+                if !file.is_empty() && line > 0 {
+                    format!("{msg} ({file}:{line}:{col})")
+                } else if !file.is_empty() {
+                    format!("{msg} ({file})")
+                } else if !msg.is_empty() {
+                    msg.to_string()
+                } else {
+                    trimmed.to_string()
+                }
+            } else if let Ok(val) = from_str::<Value>(json_tail) {
+                let msg: &str = val
+                    .get(GUEST_PANIC_JSON_KEY_MESSAGE)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                let file: &str = val
+                    .get(GUEST_PANIC_JSON_KEY_FILE)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                let line: u64 = val
+                    .get(GUEST_PANIC_JSON_KEY_LINE)
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let col: u64 = val
+                    .get(GUEST_PANIC_JSON_KEY_COL)
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                if !msg.is_empty() && !file.is_empty() && line > 0 {
+                    format!("{msg} ({file}:{line}:{col})")
+                } else if !msg.is_empty() {
+                    msg.to_string()
+                } else {
+                    trimmed.to_string()
+                }
+            } else {
+                trimmed.to_string()
+            }
+        } else {
+            trimmed.to_string()
+        };
+        SafeSync::utf8_prefix(&detail, GUEST_PANIC_DIAG_MAX_BYTES).to_string()
+    }
+
+    /// Formats a trap message, appending captured guest panic forensics when present.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Base runtime trap message.
+    /// - `Option<&str>` - Optional captured guest error or panic forensics line.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Enriched diagnostic trap message.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    fn format_trap_message(base_message: &str, captured_log: Option<&str>) -> String {
+        if let Some(raw) = captured_log {
+            let trimmed: &str = raw.trim();
+            if !trimmed.is_empty() {
+                let detail: String = Self::extract_guest_panic_detail(trimmed);
+                return format!("{base_message} | guest panic: {detail}");
+            }
+        }
+        base_message.to_string()
+    }
+
+    /// Classifies a `wasmi` call error into `OutOfFuel` or `Trap`, enriching traps with captured guest panic forensics.
     ///
     /// # Arguments
     ///
     /// - `&'static str` - Exported guest function name.
     /// - `wasmi::Error` - Underlying `wasmi` execution error.
+    /// - `Option<&str>` - Optional captured guest error or panic forensics line.
     ///
     /// # Returns
     ///
     /// - `GuestRuntimeError` - Classified runtime error.
     #[cfg(not(target_arch = "wasm32"))]
-    fn classify_wasmi_error(function: &'static str, err: wasmi::Error) -> GuestRuntimeError {
+    fn classify_wasmi_error(
+        function: &'static str,
+        err: wasmi::Error,
+        captured_log: Option<&str>,
+    ) -> GuestRuntimeError {
         if err.as_trap_code() == Some(wasmi::TrapCode::OutOfFuel) {
             return GuestRuntimeError::OutOfFuel { function };
         }
-        GuestRuntimeError::Trap {
-            function,
-            message: err.to_string(),
+        let base_msg: String = err.to_string();
+        let message: String = Self::format_trap_message(&base_msg, captured_log);
+        if captured_log.is_some() {
+            let mut err_stream: io::Stderr = stderr();
+            let _: io::Result<()> =
+                writeln!(err_stream, "guest WASM trap in '{function}': {message}");
         }
+        GuestRuntimeError::Trap { function, message }
     }
 
     /// Converts a `wasmi` linker registration result into `GuestRuntimeError::InstantiationFailed`.
@@ -1500,6 +1585,11 @@ impl GuestAppRuntime {
                 if let Some((start, end)) = Self::checked_mem_range(bytes.len(), ptr, len)
                     && let Ok(text) = from_utf8(&bytes[start..end])
                 {
+                    if level >= GUEST_LOG_LEVEL_ERROR
+                        || text.starts_with(PANIC_FORENSICS_STDERR_PREFIX)
+                    {
+                        state.last_error_log = Some(text.to_string());
+                    }
                     state.bridge.log(level, text);
                 }
             },
@@ -1878,6 +1968,7 @@ impl GuestAppRuntime {
     ///
     /// - `&Rc<RefCell<Box<dyn GuestHostBridge>>>` - Shared bridge cell.
     /// - `&Rc<RefCell<Option<WebAssembly::Memory>>>` - Deferred guest memory cell.
+    /// - `&Rc<RefCell<Option<String>>>` - Shared cell capturing guest error or panic forensics log lines.
     ///
     /// # Returns
     ///
@@ -1886,6 +1977,7 @@ impl GuestAppRuntime {
     fn build_web_imports(
         bridge_cell: &Rc<RefCell<Box<dyn GuestHostBridge>>>,
         mem_cell: &Rc<RefCell<Option<WebAssembly::Memory>>>,
+        err_log_cell: &Rc<RefCell<Option<String>>>,
     ) -> (Object, Vec<Box<dyn Any>>) {
         let imports: Object = Object::new();
         let host_obj: Object = Object::new();
@@ -1929,12 +2021,19 @@ impl GuestAppRuntime {
         {
             let b: Rc<RefCell<Box<dyn GuestHostBridge>>> = Rc::clone(bridge_cell);
             let m: Rc<RefCell<Option<WebAssembly::Memory>>> = Rc::clone(mem_cell);
+            let err_log: Rc<RefCell<Option<String>>> = Rc::clone(err_log_cell);
             let cb: Closure<dyn FnMut(u32, u32, u32)> =
                 Closure::wrap(Box::new(move |level: u32, ptr: u32, len: u32| {
                     if let Some(mem) = m.borrow().clone()
                         && let Ok(bytes) = Self::web_read_mem(&mem, ptr, len)
                         && let Ok(text) = from_utf8(&bytes)
                     {
+                        if (level >= GUEST_LOG_LEVEL_ERROR
+                            || text.starts_with(PANIC_FORENSICS_STDERR_PREFIX))
+                            && let Ok(mut guard) = err_log.try_borrow_mut()
+                        {
+                            *guard = Some(text.to_string());
+                        }
                         b.borrow_mut().log(level, text);
                     }
                 }));
@@ -2264,6 +2363,7 @@ impl GuestAppRuntime {
                     limits,
                     bridge,
                     memory: None,
+                    last_error_log: None,
                 },
             );
             store.limiter(|state: &mut GuestStoreState| &mut state.limits);
@@ -2332,7 +2432,14 @@ impl GuestAppRuntime {
                 })?;
             let actual_abi: u32 = match fn_abi_version.call(&mut store, ()) {
                 Ok(ver) => ver,
-                Err(err) => return Err(Self::classify_wasmi_error(GUEST_EXPORT_ABI_VERSION, err)),
+                Err(err) => {
+                    let captured: Option<String> = store.data_mut().last_error_log.take();
+                    return Err(Self::classify_wasmi_error(
+                        GUEST_EXPORT_ABI_VERSION,
+                        err,
+                        captured.as_deref(),
+                    ));
+                }
             };
             if actual_abi != GUEST_APP_ABI_VERSION {
                 return Err(GuestRuntimeError::InvalidAbiVersion {
@@ -2340,18 +2447,35 @@ impl GuestAppRuntime {
                     actual: actual_abi,
                 });
             }
+            store.data_mut().last_error_log = None;
             let out_slot_ptr: u32 =
                 match fn_alloc.call(&mut store, (GUEST_OUT_PARAMS_BYTES, GUEST_OUT_PARAMS_ALIGN)) {
                     Ok(ptr) => ptr,
-                    Err(err) => return Err(Self::classify_wasmi_error(GUEST_EXPORT_ALLOC, err)),
+                    Err(err) => {
+                        let captured: Option<String> = store.data_mut().last_error_log.take();
+                        return Err(Self::classify_wasmi_error(
+                            GUEST_EXPORT_ALLOC,
+                            err,
+                            captured.as_deref(),
+                        ));
+                    }
                 };
-            let mem_len: usize = memory.data(&store).len();
+            let mem_len: usize = memory.data_size(&store);
             if Self::checked_mem_range(mem_len, out_slot_ptr, GUEST_OUT_PARAMS_BYTES).is_none() {
                 return Err(GuestRuntimeError::MemoryOutOfBounds {
                     ptr: out_slot_ptr,
                     len: GUEST_OUT_PARAMS_BYTES,
                 });
             }
+            let memory_limit_bytes: usize = config.get_memory_limit_bytes();
+            let telemetry: GuestCallTelemetry = GuestCallTelemetry {
+                last_fuel_used: 0,
+                last_fuel_budget: 0,
+                peak_fuel_used: 0,
+                linear_memory_bytes: mem_len,
+                peak_linear_memory_bytes: mem_len,
+                memory_limit_bytes,
+            };
             Ok(Self {
                 version: staged.version.clone(),
                 sha256: staged.sha256.clone(),
@@ -2359,6 +2483,7 @@ impl GuestAppRuntime {
                 source: staged.source.clone(),
                 source_url: staged.source_url.clone(),
                 config,
+                telemetry,
                 event_scratch: Vec::with_capacity(256),
                 store,
                 memory,
@@ -2379,8 +2504,9 @@ impl GuestAppRuntime {
         {
             let bridge_cell: Rc<RefCell<Box<dyn GuestHostBridge>>> = Rc::new(RefCell::new(bridge));
             let mem_cell: Rc<RefCell<Option<WebAssembly::Memory>>> = Rc::new(RefCell::new(None));
+            let err_log_cell: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
             let (imports, web_closures): (Object, Vec<Box<dyn Any>>) =
-                Self::build_web_imports(&bridge_cell, &mem_cell);
+                Self::build_web_imports(&bridge_cell, &mem_cell, &err_log_cell);
             let web_instance: WebAssembly::Instance =
                 match WebAssembly::Instance::new(&staged.web_module, &imports) {
                     Ok(inst) => inst,
@@ -2411,9 +2537,16 @@ impl GuestAppRuntime {
             let abi_val: JsValue = match Reflect::apply(&abi_fn, &JsValue::NULL, &Array::new()) {
                 Ok(val) => val,
                 Err(err) => {
+                    let captured: Option<String> = err_log_cell
+                        .try_borrow_mut()
+                        .ok()
+                        .and_then(|mut g: RefMut<'_, Option<String>>| g.take());
                     return Err(GuestRuntimeError::Trap {
                         function: GUEST_EXPORT_ABI_VERSION,
-                        message: format!("{err:?}"),
+                        message: Self::format_trap_message(
+                            &format!("{err:?}"),
+                            captured.as_deref(),
+                        ),
                     });
                 }
             };
@@ -2424,21 +2557,45 @@ impl GuestAppRuntime {
                     actual: actual_abi,
                 });
             }
+            if let Ok(mut g) = err_log_cell.try_borrow_mut() {
+                *g = None;
+            }
             let alloc_args: Array = Array::new();
             alloc_args.push(&JsValue::from_f64(f64::from(GUEST_OUT_PARAMS_BYTES)));
             alloc_args.push(&JsValue::from_f64(f64::from(GUEST_OUT_PARAMS_ALIGN)));
             let slot_val: JsValue = match Reflect::apply(&alloc_fn, &JsValue::NULL, &alloc_args) {
                 Ok(val) => val,
                 Err(err) => {
+                    let captured: Option<String> = err_log_cell
+                        .try_borrow_mut()
+                        .ok()
+                        .and_then(|mut g: RefMut<'_, Option<String>>| g.take());
                     return Err(GuestRuntimeError::Trap {
                         function: GUEST_EXPORT_ALLOC,
-                        message: format!("{err:?}"),
+                        message: Self::format_trap_message(
+                            &format!("{err:?}"),
+                            captured.as_deref(),
+                        ),
                     });
                 }
             };
             let web_out_slot_ptr: u32 = slot_val.as_f64().unwrap_or(0.0) as u32;
             let _: Vec<u8> =
                 Self::web_read_mem(&web_memory, web_out_slot_ptr, GUEST_OUT_PARAMS_BYTES)?;
+            let initial_mem_bytes: usize = web_memory
+                .buffer()
+                .dyn_into::<ArrayBuffer>()
+                .map(|buf: ArrayBuffer| buf.byte_length() as usize)
+                .unwrap_or(0);
+            let memory_limit_bytes: usize = config.get_memory_limit_bytes();
+            let telemetry: GuestCallTelemetry = GuestCallTelemetry {
+                last_fuel_used: 0,
+                last_fuel_budget: 0,
+                peak_fuel_used: 0,
+                linear_memory_bytes: initial_mem_bytes,
+                peak_linear_memory_bytes: initial_mem_bytes,
+                memory_limit_bytes,
+            };
             Ok(Self {
                 version: staged.version.clone(),
                 sha256: staged.sha256.clone(),
@@ -2446,12 +2603,14 @@ impl GuestAppRuntime {
                 source: staged.source.clone(),
                 source_url: staged.source_url.clone(),
                 config,
+                telemetry,
                 event_scratch: Vec::with_capacity(256),
                 web_instance,
                 web_memory,
                 web_bridge: bridge_cell,
                 web_closures,
                 web_out_slot_ptr,
+                web_last_error_log: err_log_cell,
             })
         }
     }
@@ -2526,6 +2685,126 @@ impl GuestAppRuntime {
         &self.config
     }
 
+    /// Returns the latest per-call fuel and linear-memory telemetry snapshot for this runtime.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Runtime reference.
+    ///
+    /// # Returns
+    ///
+    /// - `GuestCallTelemetry` - Current and peak fuel and linear-memory metrics.
+    #[must_use]
+    pub fn telemetry(&self) -> GuestCallTelemetry {
+        let Self { telemetry, .. } = self;
+        *telemetry
+    }
+
+    /// Resets peak fuel and peak linear-memory high-water marks on this runtime to current baselines.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable runtime reference.
+    pub fn reset_peak_telemetry(&mut self) {
+        let Self { telemetry, .. } = self;
+        telemetry.peak_fuel_used = 0;
+        telemetry.peak_linear_memory_bytes = telemetry.linear_memory_bytes;
+    }
+
+    /// Clears any previously captured guest error or panic forensics log line before an export call.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable runtime reference.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    fn clear_error_log(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { store, .. } = self;
+            store.data_mut().last_error_log = None;
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            let Self {
+                web_last_error_log, ..
+            } = self;
+            if let Ok(mut guard) = web_last_error_log.try_borrow_mut() {
+                *guard = None;
+            }
+        }
+    }
+
+    /// Takes the most recently captured guest error or panic forensics log line, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable runtime reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Captured error or panic forensics line.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    fn take_error_log(&mut self) -> Option<String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { store, .. } = self;
+            store.data_mut().last_error_log.take()
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            let Self {
+                web_last_error_log, ..
+            } = self;
+            web_last_error_log
+                .try_borrow_mut()
+                .ok()
+                .and_then(|mut guard: RefMut<'_, Option<String>>| guard.take())
+        }
+    }
+
+    /// Updates `telemetry` with instruction fuel consumed and current linear memory bytes after an exported call.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable runtime reference.
+    /// - `u64` - Fuel budget granted to the completed call.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    fn record_call_telemetry(&mut self, fuel_budget: u64) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self {
+                store,
+                memory,
+                telemetry,
+                ..
+            } = self;
+            let remaining: u64 = store.get_fuel().unwrap_or(0);
+            let used: u64 = fuel_budget.saturating_sub(remaining);
+            let mem_bytes: usize = memory.data_size(store);
+            telemetry.last_fuel_used = used;
+            telemetry.last_fuel_budget = fuel_budget;
+            telemetry.peak_fuel_used = telemetry.peak_fuel_used.max(used);
+            telemetry.linear_memory_bytes = mem_bytes;
+            telemetry.peak_linear_memory_bytes = telemetry.peak_linear_memory_bytes.max(mem_bytes);
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            let Self {
+                web_memory,
+                telemetry,
+                ..
+            } = self;
+            let mem_bytes: usize = web_memory
+                .buffer()
+                .dyn_into::<ArrayBuffer>()
+                .map(|buf: ArrayBuffer| buf.byte_length() as usize)
+                .unwrap_or(telemetry.linear_memory_bytes);
+            telemetry.last_fuel_budget = fuel_budget;
+            telemetry.linear_memory_bytes = mem_bytes;
+            telemetry.peak_linear_memory_bytes = telemetry.peak_linear_memory_bytes.max(mem_bytes);
+        }
+    }
+
     /// Returns the guest ABI version reported by `euv_app_abi_version`.
     ///
     /// # Arguments
@@ -2543,33 +2822,54 @@ impl GuestAppRuntime {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Self {
-                config,
-                store,
-                fn_abi_version,
-                ..
-            } = self;
-            if let Err(err) = store.set_fuel(config.get_event_fuel()) {
-                return Err(GuestRuntimeError::Trap {
-                    function: GUEST_EXPORT_ABI_VERSION,
-                    message: err.to_string(),
-                });
-            }
-            match fn_abi_version.call(store, ()) {
+            self.clear_error_log();
+            let call_res: Result<u32, wasmi::Error> = {
+                let Self {
+                    config,
+                    store,
+                    fn_abi_version,
+                    ..
+                } = self;
+                if let Err(err) = store.set_fuel(config.get_event_fuel()) {
+                    return Err(GuestRuntimeError::Trap {
+                        function: GUEST_EXPORT_ABI_VERSION,
+                        message: err.to_string(),
+                    });
+                }
+                fn_abi_version.call(store, ())
+            };
+            match call_res {
                 Ok(ver) => Ok(ver),
-                Err(err) => Err(Self::classify_wasmi_error(GUEST_EXPORT_ABI_VERSION, err)),
+                Err(err) => {
+                    let captured: Option<String> = self.take_error_log();
+                    Err(Self::classify_wasmi_error(
+                        GUEST_EXPORT_ABI_VERSION,
+                        err,
+                        captured.as_deref(),
+                    ))
+                }
             }
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
-            let Self { web_instance, .. } = self;
-            let abi_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_ABI_VERSION)?;
-            match Reflect::apply(&abi_fn, &JsValue::NULL, &Array::new()) {
+            self.clear_error_log();
+            let call_res: Result<JsValue, JsValue> = {
+                let Self { web_instance, .. } = self;
+                let abi_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_ABI_VERSION)?;
+                Reflect::apply(&abi_fn, &JsValue::NULL, &Array::new())
+            };
+            match call_res {
                 Ok(val) => Ok(val.as_f64().unwrap_or(0.0) as u32),
-                Err(err) => Err(GuestRuntimeError::Trap {
-                    function: GUEST_EXPORT_ABI_VERSION,
-                    message: format!("{err:?}"),
-                }),
+                Err(err) => {
+                    let captured: Option<String> = self.take_error_log();
+                    Err(GuestRuntimeError::Trap {
+                        function: GUEST_EXPORT_ABI_VERSION,
+                        message: Self::format_trap_message(
+                            &format!("{err:?}"),
+                            captured.as_deref(),
+                        ),
+                    })
+                }
             }
         }
     }
@@ -2606,7 +2906,14 @@ impl GuestAppRuntime {
         };
         let ptr: u32 = match fn_alloc.call(&mut *store, (len, 4)) {
             Ok(addr) => addr,
-            Err(err) => return Err(Self::classify_wasmi_error(GUEST_EXPORT_ALLOC, err)),
+            Err(err) => {
+                let captured: Option<String> = store.data_mut().last_error_log.take();
+                return Err(Self::classify_wasmi_error(
+                    GUEST_EXPORT_ALLOC,
+                    err,
+                    captured.as_deref(),
+                ));
+            }
         };
         let mem: &mut [u8] = memory.data_mut(store);
         let Some((start, end)) = Self::checked_mem_range(mem.len(), ptr, len) else {
@@ -2684,24 +2991,40 @@ impl GuestAppRuntime {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let payload: Vec<u8> = host_init.encode_json()?;
+            let budget: u64 = self.get_config().get_init_fuel();
+            self.clear_error_log();
             {
-                let Self { config, store, .. } = self;
-                if let Err(err) = store.set_fuel(config.get_init_fuel()) {
+                let Self { store, .. } = self;
+                if let Err(err) = store.set_fuel(budget) {
                     return Err(GuestRuntimeError::Trap {
                         function: GUEST_EXPORT_INIT,
                         message: err.to_string(),
                     });
                 }
             }
-            let (ptr, len): (u32, u32) = self.native_write_guest_bytes(&payload)?;
+            let (ptr, len): (u32, u32) = match self.native_write_guest_bytes(&payload) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    self.record_call_telemetry(budget);
+                    return Err(err);
+                }
+            };
             let call_res: Result<u32, wasmi::Error> = {
                 let Self { store, fn_init, .. } = self;
                 fn_init.call(store, (ptr, len))
             };
+            let captured: Option<String> = self.take_error_log();
             self.native_free_guest_bytes(ptr, len);
+            self.record_call_telemetry(budget);
             let code: u32 = match call_res {
                 Ok(status) => status,
-                Err(err) => return Err(Self::classify_wasmi_error(GUEST_EXPORT_INIT, err)),
+                Err(err) => {
+                    return Err(Self::classify_wasmi_error(
+                        GUEST_EXPORT_INIT,
+                        err,
+                        captured.as_deref(),
+                    ));
+                }
             };
             if code != 0 {
                 return Err(GuestRuntimeError::GuestErrorCode {
@@ -2713,46 +3036,56 @@ impl GuestAppRuntime {
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
-            let Self {
-                web_instance,
-                web_memory,
-                ..
-            } = self;
+            let budget: u64 = self.get_config().get_init_fuel();
+            self.clear_error_log();
             let payload: Vec<u8> = host_init.encode_json()?;
-            let alloc_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_ALLOC)?;
-            let dealloc_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_DEALLOC)?;
-            let init_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_INIT)?;
-            let len: u32 = payload.len() as u32;
-            let alloc_args: Array = Array::new();
-            alloc_args.push(&JsValue::from_f64(f64::from(len)));
-            alloc_args.push(&JsValue::from_f64(4.0));
-            let ptr: u32 = match Reflect::apply(&alloc_fn, &JsValue::NULL, &alloc_args) {
-                Ok(val) => val.as_f64().unwrap_or(0.0) as u32,
-                Err(err) => {
-                    return Err(GuestRuntimeError::Trap {
-                        function: GUEST_EXPORT_ALLOC,
-                        message: format!("{err:?}"),
-                    });
-                }
+            let call_res: Result<JsValue, JsValue> = {
+                let Self {
+                    web_instance,
+                    web_memory,
+                    ..
+                } = self;
+                let alloc_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_ALLOC)?;
+                let dealloc_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_DEALLOC)?;
+                let init_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_INIT)?;
+                let len: u32 = payload.len() as u32;
+                let alloc_args: Array = Array::new();
+                alloc_args.push(&JsValue::from_f64(f64::from(len)));
+                alloc_args.push(&JsValue::from_f64(4.0));
+                let ptr: u32 = match Reflect::apply(&alloc_fn, &JsValue::NULL, &alloc_args) {
+                    Ok(val) => val.as_f64().unwrap_or(0.0) as u32,
+                    Err(err) => {
+                        return Err(GuestRuntimeError::Trap {
+                            function: GUEST_EXPORT_ALLOC,
+                            message: format!("{err:?}"),
+                        });
+                    }
+                };
+                Self::web_write_mem(web_memory, ptr, &payload)?;
+                let init_args: Array = Array::new();
+                init_args.push(&JsValue::from_f64(f64::from(ptr)));
+                init_args.push(&JsValue::from_f64(f64::from(len)));
+                let res: Result<JsValue, JsValue> =
+                    Reflect::apply(&init_fn, &JsValue::NULL, &init_args);
+                let free_args: Array = Array::new();
+                free_args.push(&JsValue::from_f64(f64::from(ptr)));
+                free_args.push(&JsValue::from_f64(f64::from(len)));
+                free_args.push(&JsValue::from_f64(4.0));
+                let _: Result<JsValue, JsValue> =
+                    Reflect::apply(&dealloc_fn, &JsValue::NULL, &free_args);
+                res
             };
-            Self::web_write_mem(web_memory, ptr, &payload)?;
-            let init_args: Array = Array::new();
-            init_args.push(&JsValue::from_f64(f64::from(ptr)));
-            init_args.push(&JsValue::from_f64(f64::from(len)));
-            let call_res: Result<JsValue, JsValue> =
-                Reflect::apply(&init_fn, &JsValue::NULL, &init_args);
-            let free_args: Array = Array::new();
-            free_args.push(&JsValue::from_f64(f64::from(ptr)));
-            free_args.push(&JsValue::from_f64(f64::from(len)));
-            free_args.push(&JsValue::from_f64(4.0));
-            let _: Result<JsValue, JsValue> =
-                Reflect::apply(&dealloc_fn, &JsValue::NULL, &free_args);
+            let captured: Option<String> = self.take_error_log();
+            self.record_call_telemetry(budget);
             let code: u32 = match call_res {
                 Ok(val) => val.as_f64().unwrap_or(1.0) as u32,
                 Err(err) => {
                     return Err(GuestRuntimeError::Trap {
                         function: GUEST_EXPORT_INIT,
-                        message: format!("{err:?}"),
+                        message: Self::format_trap_message(
+                            &format!("{err:?}"),
+                            captured.as_deref(),
+                        ),
                     });
                 }
             };
@@ -2784,15 +3117,16 @@ impl GuestAppRuntime {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let budget: u64 = self.get_config().get_event_fuel();
+            self.clear_error_log();
             let payload: Vec<u8> = {
                 let Self {
-                    config,
                     event_scratch,
                     store,
                     ..
                 } = self;
                 GuestHostEventCodec::encode(event, event_scratch)?;
-                if let Err(err) = store.set_fuel(config.get_event_fuel()) {
+                if let Err(err) = store.set_fuel(budget) {
                     return Err(GuestRuntimeError::Trap {
                         function: GUEST_EXPORT_HANDLE_EVENT,
                         message: err.to_string(),
@@ -2800,7 +3134,13 @@ impl GuestAppRuntime {
                 }
                 event_scratch.clone()
             };
-            let (ptr, len): (u32, u32) = self.native_write_guest_bytes(&payload)?;
+            let (ptr, len): (u32, u32) = match self.native_write_guest_bytes(&payload) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    self.record_call_telemetry(budget);
+                    return Err(err);
+                }
+            };
             let call_res: Result<u32, wasmi::Error> = {
                 let Self {
                     store,
@@ -2809,53 +3149,66 @@ impl GuestAppRuntime {
                 } = self;
                 fn_handle_event.call(store, (ptr, len))
             };
+            let captured: Option<String> = self.take_error_log();
             self.native_free_guest_bytes(ptr, len);
+            self.record_call_telemetry(budget);
             match call_res {
                 Ok(flags) => Ok(flags),
-                Err(err) => Err(Self::classify_wasmi_error(GUEST_EXPORT_HANDLE_EVENT, err)),
+                Err(err) => Err(Self::classify_wasmi_error(
+                    GUEST_EXPORT_HANDLE_EVENT,
+                    err,
+                    captured.as_deref(),
+                )),
             }
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
-            let Self {
-                event_scratch,
-                web_instance,
-                web_memory,
-                ..
-            } = self;
-            GuestHostEventCodec::encode(event, event_scratch)?;
-            let alloc_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_ALLOC)?;
-            let dealloc_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_DEALLOC)?;
-            let ev_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_HANDLE_EVENT)?;
-            let len: u32 = event_scratch.len() as u32;
-            let alloc_args: Array = Array::new();
-            alloc_args.push(&JsValue::from_f64(f64::from(len)));
-            alloc_args.push(&JsValue::from_f64(4.0));
-            let ptr: u32 = match Reflect::apply(&alloc_fn, &JsValue::NULL, &alloc_args) {
-                Ok(val) => val.as_f64().unwrap_or(0.0) as u32,
-                Err(err) => {
-                    return Err(GuestRuntimeError::Trap {
-                        function: GUEST_EXPORT_ALLOC,
-                        message: format!("{err:?}"),
-                    });
-                }
+            let budget: u64 = self.get_config().get_event_fuel();
+            self.clear_error_log();
+            let call_res: Result<JsValue, JsValue> = {
+                let Self {
+                    event_scratch,
+                    web_instance,
+                    web_memory,
+                    ..
+                } = self;
+                GuestHostEventCodec::encode(event, event_scratch)?;
+                let alloc_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_ALLOC)?;
+                let dealloc_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_DEALLOC)?;
+                let ev_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_HANDLE_EVENT)?;
+                let len: u32 = event_scratch.len() as u32;
+                let alloc_args: Array = Array::new();
+                alloc_args.push(&JsValue::from_f64(f64::from(len)));
+                alloc_args.push(&JsValue::from_f64(4.0));
+                let ptr: u32 = match Reflect::apply(&alloc_fn, &JsValue::NULL, &alloc_args) {
+                    Ok(val) => val.as_f64().unwrap_or(0.0) as u32,
+                    Err(err) => {
+                        return Err(GuestRuntimeError::Trap {
+                            function: GUEST_EXPORT_ALLOC,
+                            message: format!("{err:?}"),
+                        });
+                    }
+                };
+                Self::web_write_mem(web_memory, ptr, event_scratch)?;
+                let args: Array = Array::new();
+                args.push(&JsValue::from_f64(f64::from(ptr)));
+                args.push(&JsValue::from_f64(f64::from(len)));
+                let res: Result<JsValue, JsValue> = Reflect::apply(&ev_fn, &JsValue::NULL, &args);
+                let free_args: Array = Array::new();
+                free_args.push(&JsValue::from_f64(f64::from(ptr)));
+                free_args.push(&JsValue::from_f64(f64::from(len)));
+                free_args.push(&JsValue::from_f64(4.0));
+                let _: Result<JsValue, JsValue> =
+                    Reflect::apply(&dealloc_fn, &JsValue::NULL, &free_args);
+                res
             };
-            Self::web_write_mem(web_memory, ptr, event_scratch)?;
-            let args: Array = Array::new();
-            args.push(&JsValue::from_f64(f64::from(ptr)));
-            args.push(&JsValue::from_f64(f64::from(len)));
-            let call_res: Result<JsValue, JsValue> = Reflect::apply(&ev_fn, &JsValue::NULL, &args);
-            let free_args: Array = Array::new();
-            free_args.push(&JsValue::from_f64(f64::from(ptr)));
-            free_args.push(&JsValue::from_f64(f64::from(len)));
-            free_args.push(&JsValue::from_f64(4.0));
-            let _: Result<JsValue, JsValue> =
-                Reflect::apply(&dealloc_fn, &JsValue::NULL, &free_args);
+            let captured: Option<String> = self.take_error_log();
+            self.record_call_telemetry(budget);
             match call_res {
                 Ok(val) => Ok(val.as_f64().unwrap_or(0.0) as u32),
                 Err(err) => Err(GuestRuntimeError::Trap {
                     function: GUEST_EXPORT_HANDLE_EVENT,
-                    message: format!("{err:?}"),
+                    message: Self::format_trap_message(&format!("{err:?}"), captured.as_deref()),
                 }),
             }
         }
@@ -2880,38 +3233,51 @@ impl GuestAppRuntime {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Self {
-                config,
-                store,
-                fn_tick,
-                ..
-            } = self;
-            if let Err(err) = store.set_fuel(config.get_tick_fuel()) {
-                return Err(GuestRuntimeError::Trap {
-                    function: GUEST_EXPORT_TICK,
-                    message: err.to_string(),
-                });
-            }
-            match fn_tick.call(store, (now_ns, dt_ns)) {
+            let budget: u64 = self.get_config().get_tick_fuel();
+            self.clear_error_log();
+            let call_res: Result<u64, wasmi::Error> = {
+                let Self { store, fn_tick, .. } = self;
+                if let Err(err) = store.set_fuel(budget) {
+                    return Err(GuestRuntimeError::Trap {
+                        function: GUEST_EXPORT_TICK,
+                        message: err.to_string(),
+                    });
+                }
+                fn_tick.call(store, (now_ns, dt_ns))
+            };
+            let captured: Option<String> = self.take_error_log();
+            self.record_call_telemetry(budget);
+            match call_res {
                 Ok(raw) => Ok(GuestTickOutcome::unpack_u64(raw)),
-                Err(err) => Err(Self::classify_wasmi_error(GUEST_EXPORT_TICK, err)),
+                Err(err) => Err(Self::classify_wasmi_error(
+                    GUEST_EXPORT_TICK,
+                    err,
+                    captured.as_deref(),
+                )),
             }
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
-            let Self { web_instance, .. } = self;
-            let tick_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_TICK)?;
-            let args: Array = Array::new();
-            args.push(&JsValue::from(now_ns));
-            args.push(&JsValue::from(dt_ns));
-            match Reflect::apply(&tick_fn, &JsValue::NULL, &args) {
+            let budget: u64 = self.get_config().get_tick_fuel();
+            self.clear_error_log();
+            let call_res: Result<JsValue, JsValue> = {
+                let Self { web_instance, .. } = self;
+                let tick_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_TICK)?;
+                let args: Array = Array::new();
+                args.push(&JsValue::from(now_ns));
+                args.push(&JsValue::from(dt_ns));
+                Reflect::apply(&tick_fn, &JsValue::NULL, &args)
+            };
+            let captured: Option<String> = self.take_error_log();
+            self.record_call_telemetry(budget);
+            match call_res {
                 Ok(val) => {
                     let raw: u64 = u64::try_from(val).unwrap_or(0);
                     Ok(GuestTickOutcome::unpack_u64(raw))
                 }
                 Err(err) => Err(GuestRuntimeError::Trap {
                     function: GUEST_EXPORT_TICK,
-                    message: format!("{err:?}"),
+                    message: Self::format_trap_message(&format!("{err:?}"), captured.as_deref()),
                 }),
             }
         }
@@ -2942,15 +3308,16 @@ impl GuestAppRuntime {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let status: u32 = {
+            let budget: u64 = self.get_config().get_render_fuel();
+            self.clear_error_log();
+            let call_res: Result<u32, wasmi::Error> = {
                 let Self {
-                    config,
                     store,
                     fn_render,
                     out_slot_ptr,
                     ..
                 } = self;
-                if let Err(err) = store.set_fuel(config.get_render_fuel()) {
+                if let Err(err) = store.set_fuel(budget) {
                     return Err(GuestRuntimeError::Trap {
                         function: GUEST_EXPORT_RENDER,
                         message: err.to_string(),
@@ -2958,7 +3325,7 @@ impl GuestAppRuntime {
                 }
                 let out_ptr_addr: u32 = *out_slot_ptr;
                 let out_len_addr: u32 = *out_slot_ptr + 4;
-                match fn_render.call(
+                fn_render.call(
                     store,
                     (
                         viewport.get_width(),
@@ -2967,9 +3334,18 @@ impl GuestAppRuntime {
                         out_ptr_addr,
                         out_len_addr,
                     ),
-                ) {
-                    Ok(code) => code,
-                    Err(err) => return Err(Self::classify_wasmi_error(GUEST_EXPORT_RENDER, err)),
+                )
+            };
+            let captured: Option<String> = self.take_error_log();
+            self.record_call_telemetry(budget);
+            let status: u32 = match call_res {
+                Ok(code) => code,
+                Err(err) => {
+                    return Err(Self::classify_wasmi_error(
+                        GUEST_EXPORT_RENDER,
+                        err,
+                        captured.as_deref(),
+                    ));
                 }
             };
             if status == GUEST_RENDER_STATUS_UNCHANGED {
@@ -3000,26 +3376,34 @@ impl GuestAppRuntime {
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
-            let Self {
-                web_instance,
-                web_memory,
-                web_bridge,
-                web_out_slot_ptr,
-                ..
-            } = self;
-            let render_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_RENDER)?;
-            let args: Array = Array::new();
-            args.push(&JsValue::from_f64(f64::from(viewport.get_width())));
-            args.push(&JsValue::from_f64(f64::from(viewport.get_height())));
-            args.push(&JsValue::from_f64(f64::from(scale_factor)));
-            args.push(&JsValue::from_f64(f64::from(*web_out_slot_ptr)));
-            args.push(&JsValue::from_f64(f64::from(*web_out_slot_ptr + 4)));
-            let status: u32 = match Reflect::apply(&render_fn, &JsValue::NULL, &args) {
+            let budget: u64 = self.get_config().get_render_fuel();
+            self.clear_error_log();
+            let call_res: Result<JsValue, JsValue> = {
+                let Self {
+                    web_instance,
+                    web_out_slot_ptr,
+                    ..
+                } = self;
+                let render_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_RENDER)?;
+                let args: Array = Array::new();
+                args.push(&JsValue::from_f64(f64::from(viewport.get_width())));
+                args.push(&JsValue::from_f64(f64::from(viewport.get_height())));
+                args.push(&JsValue::from_f64(f64::from(scale_factor)));
+                args.push(&JsValue::from_f64(f64::from(*web_out_slot_ptr)));
+                args.push(&JsValue::from_f64(f64::from(*web_out_slot_ptr + 4)));
+                Reflect::apply(&render_fn, &JsValue::NULL, &args)
+            };
+            let captured: Option<String> = self.take_error_log();
+            self.record_call_telemetry(budget);
+            let status: u32 = match call_res {
                 Ok(val) => val.as_f64().unwrap_or(2.0) as u32,
                 Err(err) => {
                     return Err(GuestRuntimeError::Trap {
                         function: GUEST_EXPORT_RENDER,
-                        message: format!("{err:?}"),
+                        message: Self::format_trap_message(
+                            &format!("{err:?}"),
+                            captured.as_deref(),
+                        ),
                     });
                 }
             };
@@ -3032,6 +3416,12 @@ impl GuestAppRuntime {
                     code: status,
                 });
             }
+            let Self {
+                web_memory,
+                web_bridge,
+                web_out_slot_ptr,
+                ..
+            } = self;
             let slot: Vec<u8> =
                 Self::web_read_mem(web_memory, *web_out_slot_ptr, GUEST_OUT_PARAMS_BYTES)?;
             let buf_ptr: u32 = u32::from_le_bytes([slot[0], slot[1], slot[2], slot[3]]);
@@ -3062,15 +3452,16 @@ impl GuestAppRuntime {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let code: u32 = {
+            let budget: u64 = self.get_config().get_snapshot_fuel();
+            self.clear_error_log();
+            let call_res: Result<u32, wasmi::Error> = {
                 let Self {
-                    config,
                     store,
                     fn_snapshot_state,
                     out_slot_ptr,
                     ..
                 } = self;
-                if let Err(err) = store.set_fuel(config.get_snapshot_fuel()) {
+                if let Err(err) = store.set_fuel(budget) {
                     return Err(GuestRuntimeError::Trap {
                         function: GUEST_EXPORT_SNAPSHOT_STATE,
                         message: err.to_string(),
@@ -3078,11 +3469,18 @@ impl GuestAppRuntime {
                 }
                 let out_ptr_addr: u32 = *out_slot_ptr;
                 let out_len_addr: u32 = *out_slot_ptr + 4;
-                match fn_snapshot_state.call(store, (out_ptr_addr, out_len_addr)) {
-                    Ok(status) => status,
-                    Err(err) => {
-                        return Err(Self::classify_wasmi_error(GUEST_EXPORT_SNAPSHOT_STATE, err));
-                    }
+                fn_snapshot_state.call(store, (out_ptr_addr, out_len_addr))
+            };
+            let captured: Option<String> = self.take_error_log();
+            self.record_call_telemetry(budget);
+            let code: u32 = match call_res {
+                Ok(status) => status,
+                Err(err) => {
+                    return Err(Self::classify_wasmi_error(
+                        GUEST_EXPORT_SNAPSHOT_STATE,
+                        err,
+                        captured.as_deref(),
+                    ));
                 }
             };
             if code != 0 {
@@ -3105,22 +3503,32 @@ impl GuestAppRuntime {
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
-            let Self {
-                web_instance,
-                web_memory,
-                web_out_slot_ptr,
-                ..
-            } = self;
-            let snap_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_SNAPSHOT_STATE)?;
-            let args: Array = Array::new();
-            args.push(&JsValue::from_f64(f64::from(*web_out_slot_ptr)));
-            args.push(&JsValue::from_f64(f64::from(*web_out_slot_ptr + 4)));
-            let code: u32 = match Reflect::apply(&snap_fn, &JsValue::NULL, &args) {
+            let budget: u64 = self.get_config().get_snapshot_fuel();
+            self.clear_error_log();
+            let call_res: Result<JsValue, JsValue> = {
+                let Self {
+                    web_instance,
+                    web_out_slot_ptr,
+                    ..
+                } = self;
+                let snap_fn: Function =
+                    Self::web_export_fn(web_instance, GUEST_EXPORT_SNAPSHOT_STATE)?;
+                let args: Array = Array::new();
+                args.push(&JsValue::from_f64(f64::from(*web_out_slot_ptr)));
+                args.push(&JsValue::from_f64(f64::from(*web_out_slot_ptr + 4)));
+                Reflect::apply(&snap_fn, &JsValue::NULL, &args)
+            };
+            let captured: Option<String> = self.take_error_log();
+            self.record_call_telemetry(budget);
+            let code: u32 = match call_res {
                 Ok(val) => val.as_f64().unwrap_or(1.0) as u32,
                 Err(err) => {
                     return Err(GuestRuntimeError::Trap {
                         function: GUEST_EXPORT_SNAPSHOT_STATE,
-                        message: format!("{err:?}"),
+                        message: Self::format_trap_message(
+                            &format!("{err:?}"),
+                            captured.as_deref(),
+                        ),
                     });
                 }
             };
@@ -3130,6 +3538,11 @@ impl GuestAppRuntime {
                     code,
                 });
             }
+            let Self {
+                web_memory,
+                web_out_slot_ptr,
+                ..
+            } = self;
             let slot: Vec<u8> =
                 Self::web_read_mem(web_memory, *web_out_slot_ptr, GUEST_OUT_PARAMS_BYTES)?;
             let buf_ptr: u32 = u32::from_le_bytes([slot[0], slot[1], slot[2], slot[3]]);
@@ -3158,16 +3571,24 @@ impl GuestAppRuntime {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let encoded: Vec<u8> = envelope.encode_bytes()?;
+            let budget: u64 = self.get_config().get_init_fuel();
+            self.clear_error_log();
             {
-                let Self { config, store, .. } = self;
-                if let Err(err) = store.set_fuel(config.get_init_fuel()) {
+                let Self { store, .. } = self;
+                if let Err(err) = store.set_fuel(budget) {
                     return Err(GuestRuntimeError::Trap {
                         function: GUEST_EXPORT_RESTORE_STATE,
                         message: err.to_string(),
                     });
                 }
             }
-            let (ptr, len): (u32, u32) = self.native_write_guest_bytes(&encoded)?;
+            let (ptr, len): (u32, u32) = match self.native_write_guest_bytes(&encoded) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    self.record_call_telemetry(budget);
+                    return Err(err);
+                }
+            };
             let call_res: Result<u32, wasmi::Error> = {
                 let Self {
                     store,
@@ -3176,11 +3597,17 @@ impl GuestAppRuntime {
                 } = self;
                 fn_restore_state.call(store, (ptr, len))
             };
+            let captured: Option<String> = self.take_error_log();
             self.native_free_guest_bytes(ptr, len);
+            self.record_call_telemetry(budget);
             let code: u32 = match call_res {
                 Ok(status) => status,
                 Err(err) => {
-                    return Err(Self::classify_wasmi_error(GUEST_EXPORT_RESTORE_STATE, err));
+                    return Err(Self::classify_wasmi_error(
+                        GUEST_EXPORT_RESTORE_STATE,
+                        err,
+                        captured.as_deref(),
+                    ));
                 }
             };
             if code != 0 {
@@ -3193,47 +3620,57 @@ impl GuestAppRuntime {
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
-            let Self {
-                web_instance,
-                web_memory,
-                ..
-            } = self;
+            let budget: u64 = self.get_config().get_init_fuel();
+            self.clear_error_log();
             let encoded: Vec<u8> = envelope.encode_bytes()?;
-            let alloc_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_ALLOC)?;
-            let dealloc_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_DEALLOC)?;
-            let restore_fn: Function =
-                Self::web_export_fn(web_instance, GUEST_EXPORT_RESTORE_STATE)?;
-            let len: u32 = encoded.len() as u32;
-            let alloc_args: Array = Array::new();
-            alloc_args.push(&JsValue::from_f64(f64::from(len)));
-            alloc_args.push(&JsValue::from_f64(4.0));
-            let ptr: u32 = match Reflect::apply(&alloc_fn, &JsValue::NULL, &alloc_args) {
-                Ok(val) => val.as_f64().unwrap_or(0.0) as u32,
-                Err(err) => {
-                    return Err(GuestRuntimeError::Trap {
-                        function: GUEST_EXPORT_ALLOC,
-                        message: format!("{err:?}"),
-                    });
-                }
+            let call_res: Result<JsValue, JsValue> = {
+                let Self {
+                    web_instance,
+                    web_memory,
+                    ..
+                } = self;
+                let alloc_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_ALLOC)?;
+                let dealloc_fn: Function = Self::web_export_fn(web_instance, GUEST_EXPORT_DEALLOC)?;
+                let restore_fn: Function =
+                    Self::web_export_fn(web_instance, GUEST_EXPORT_RESTORE_STATE)?;
+                let len: u32 = encoded.len() as u32;
+                let alloc_args: Array = Array::new();
+                alloc_args.push(&JsValue::from_f64(f64::from(len)));
+                alloc_args.push(&JsValue::from_f64(4.0));
+                let ptr: u32 = match Reflect::apply(&alloc_fn, &JsValue::NULL, &alloc_args) {
+                    Ok(val) => val.as_f64().unwrap_or(0.0) as u32,
+                    Err(err) => {
+                        return Err(GuestRuntimeError::Trap {
+                            function: GUEST_EXPORT_ALLOC,
+                            message: format!("{err:?}"),
+                        });
+                    }
+                };
+                Self::web_write_mem(web_memory, ptr, &encoded)?;
+                let args: Array = Array::new();
+                args.push(&JsValue::from_f64(f64::from(ptr)));
+                args.push(&JsValue::from_f64(f64::from(len)));
+                let res: Result<JsValue, JsValue> =
+                    Reflect::apply(&restore_fn, &JsValue::NULL, &args);
+                let free_args: Array = Array::new();
+                free_args.push(&JsValue::from_f64(f64::from(ptr)));
+                free_args.push(&JsValue::from_f64(f64::from(len)));
+                free_args.push(&JsValue::from_f64(4.0));
+                let _: Result<JsValue, JsValue> =
+                    Reflect::apply(&dealloc_fn, &JsValue::NULL, &free_args);
+                res
             };
-            Self::web_write_mem(web_memory, ptr, &encoded)?;
-            let args: Array = Array::new();
-            args.push(&JsValue::from_f64(f64::from(ptr)));
-            args.push(&JsValue::from_f64(f64::from(len)));
-            let call_res: Result<JsValue, JsValue> =
-                Reflect::apply(&restore_fn, &JsValue::NULL, &args);
-            let free_args: Array = Array::new();
-            free_args.push(&JsValue::from_f64(f64::from(ptr)));
-            free_args.push(&JsValue::from_f64(f64::from(len)));
-            free_args.push(&JsValue::from_f64(4.0));
-            let _: Result<JsValue, JsValue> =
-                Reflect::apply(&dealloc_fn, &JsValue::NULL, &free_args);
+            let captured: Option<String> = self.take_error_log();
+            self.record_call_telemetry(budget);
             let code: u32 = match call_res {
                 Ok(val) => val.as_f64().unwrap_or(1.0) as u32,
                 Err(err) => {
                     return Err(GuestRuntimeError::Trap {
                         function: GUEST_EXPORT_RESTORE_STATE,
-                        message: format!("{err:?}"),
+                        message: Self::format_trap_message(
+                            &format!("{err:?}"),
+                            captured.as_deref(),
+                        ),
                     });
                 }
             };
@@ -3255,6 +3692,7 @@ impl GuestAppRuntime {
     pub fn shutdown(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            self.clear_error_log();
             let Self {
                 config,
                 store,
@@ -3266,6 +3704,7 @@ impl GuestAppRuntime {
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
+            self.clear_error_log();
             let Self {
                 web_instance,
                 web_closures,
@@ -3388,6 +3827,8 @@ impl GuestHotSwapManager {
             version_history: Vec::new(),
             version_blobs: HashMap::new(),
             last_error: None,
+            error_seq: 0,
+            last_lkg_rollback_error_seq: 0,
         }
     }
 
@@ -3594,6 +4035,22 @@ impl GuestHotSwapManager {
         &self.state
     }
 
+    /// Writes a new failure diagnostic to `last_error` and increments the monotonic `error_seq` counter.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    /// - `String` - Human-readable failure diagnostic message.
+    fn write_last_error(&mut self, msg: String) {
+        let Self {
+            last_error,
+            error_seq,
+            ..
+        } = self;
+        *last_error = Some(msg);
+        *error_seq = error_seq.saturating_add(1);
+    }
+
     /// Records the latest stage or commit failure diagnostic and synchronizes the manager state.
     ///
     /// # Arguments
@@ -3601,10 +4058,7 @@ impl GuestHotSwapManager {
     /// - `&Self` - Mutable manager reference.
     /// - `&GuestRuntimeError` - Failure encountered during staging or swap commit.
     fn record_failure(&mut self, err: &GuestRuntimeError) {
-        {
-            let Self { last_error, .. } = self;
-            *last_error = Some(err.to_string());
-        }
+        self.write_last_error(err.to_string());
         self.sync_active_state();
     }
 
@@ -3621,6 +4075,65 @@ impl GuestHotSwapManager {
     pub fn last_error(&self) -> Option<&str> {
         let Self { last_error, .. } = self;
         last_error.as_deref()
+    }
+
+    /// Returns the monotonic error sequence incremented every time `last_error` is written.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Monotonic error sequence number.
+    #[must_use]
+    pub fn error_seq(&self) -> u64 {
+        let Self { error_seq, .. } = self;
+        *error_seq
+    }
+
+    /// Returns `true` when the latest recorded error triggered an automatic warm LKG rollback, even after a subsequent healthy LKG render transitions `state` back to `Active`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` if `error_seq` matches the latest automatic LKG rollback sequence.
+    #[must_use]
+    pub fn is_last_error_lkg_rollback(&self) -> bool {
+        let Self {
+            error_seq,
+            last_lkg_rollback_error_seq,
+            ..
+        } = self;
+        *error_seq > 0 && *last_lkg_rollback_error_seq == *error_seq
+    }
+
+    /// Clears the stored `last_error` diagnostic without altering `error_seq` or active runtime state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    pub fn clear_last_error(&mut self) {
+        let Self { last_error, .. } = self;
+        *last_error = None;
+    }
+
+    /// Returns fuel and linear-memory telemetry for the currently active guest runtime, if loaded.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<GuestCallTelemetry>` - Active guest call telemetry snapshot.
+    #[must_use]
+    pub fn active_telemetry(&self) -> Option<GuestCallTelemetry> {
+        let Self { active, .. } = self;
+        active.as_ref().map(GuestAppRuntime::telemetry)
     }
 
     /// Returns the active `GuestRuntimeConfig`.
@@ -4135,6 +4648,25 @@ impl GuestHotSwapManager {
         quarantined_hashes.contains(sha256)
     }
 
+    /// Returns a sorted list of all lowercase SHA-256 hex digests currently quarantined by this manager.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Sorted quarantined SHA-256 digests.
+    #[must_use]
+    pub fn quarantined_sha256s(&self) -> Vec<String> {
+        let Self {
+            quarantined_hashes, ..
+        } = self;
+        let mut hashes: Vec<String> = quarantined_hashes.iter().cloned().collect();
+        hashes.sort();
+        hashes
+    }
+
     /// Returns the number of host events currently queued in the bounded swap replay ring buffer.
     ///
     /// # Arguments
@@ -4485,6 +5017,15 @@ impl GuestHotSwapManager {
             if staging_rx.is_some() {
                 return Err(GuestRuntimeError::AlreadyStaging);
             }
+            if let Some(expected) = expected_sha256.as_deref()
+                && quarantined_hashes.contains(expected)
+            {
+                return Err(GuestRuntimeError::QuarantinedHash(expected.to_string()));
+            }
+            let actual_sha256: String = sha256_hex(&wasm_bytes);
+            if quarantined_hashes.contains(&actual_sha256) {
+                return Err(GuestRuntimeError::QuarantinedHash(actual_sha256));
+            }
             *last_error = None;
             let (tx, rx): GuestStagingChannel = channel();
             let worker_config: GuestRuntimeConfig = config.clone();
@@ -4522,7 +5063,11 @@ impl GuestHotSwapManager {
             if web_staging_result.is_some() {
                 return Err(GuestRuntimeError::AlreadyStaging);
             }
-            *last_error = None;
+            if let Some(expected) = expected_sha256.as_deref()
+                && quarantined_hashes.contains(expected)
+            {
+                return Err(GuestRuntimeError::QuarantinedHash(expected.to_string()));
+            }
             if wasm_bytes.len() > config.max_wasm_bytes {
                 return Err(GuestRuntimeError::BinaryTooLarge {
                     actual: wasm_bytes.len(),
@@ -4541,6 +5086,7 @@ impl GuestHotSwapManager {
             if quarantined_hashes.contains(&actual_sha256) {
                 return Err(GuestRuntimeError::QuarantinedHash(actual_sha256));
             }
+            *last_error = None;
             if let Some(key) = signature_key.as_deref() {
                 let sig_str: &str = signature.as_deref().unwrap_or("");
                 if !verify_release_signature(&wasm_bytes, sig_str, key) {
@@ -4961,6 +5507,8 @@ impl GuestHotSwapManager {
             swap_generation,
             version_history,
             last_error,
+            error_seq,
+            last_lkg_rollback_error_seq,
             ..
         } = self;
         let mut lkg: GuestAppRuntime = match lkg_stack.pop_front() {
@@ -5039,6 +5587,7 @@ impl GuestHotSwapManager {
         *health_confirmed = true;
         *swap_generation = swap_generation.saturating_add(1);
         if quarantine_faulty {
+            *last_lkg_rollback_error_seq = *error_seq;
             *state = GuestHotSwapState::RolledBack {
                 version: restored_ver,
                 sha256: restored_hash,
@@ -5046,6 +5595,7 @@ impl GuestHotSwapManager {
             };
         } else {
             *last_error = None;
+            *last_lkg_rollback_error_seq = 0;
             *state = GuestHotSwapState::Active {
                 version: restored_ver,
                 sha256: restored_hash,
@@ -5127,10 +5677,7 @@ impl GuestHotSwapManager {
             Err(err) => {
                 if Self::is_rollback_trigger(&err) {
                     let err_msg: String = err.to_string();
-                    {
-                        let Self { last_error, .. } = self;
-                        *last_error = Some(err_msg.clone());
-                    }
+                    self.write_last_error(err_msg.clone());
                     if self.lkg_depth() > 0 {
                         let _: Result<(), GuestRuntimeError> = self.rollback_to_lkg(&err_msg);
                     }
@@ -5164,10 +5711,7 @@ impl GuestHotSwapManager {
             Err(err) => {
                 if Self::is_rollback_trigger(&err) {
                     let err_msg: String = err.to_string();
-                    {
-                        let Self { last_error, .. } = self;
-                        *last_error = Some(err_msg.clone());
-                    }
+                    self.write_last_error(err_msg.clone());
                     if self.lkg_depth() > 0 {
                         let _: Result<(), GuestRuntimeError> = self.rollback_to_lkg(&err_msg);
                     }
@@ -5233,10 +5777,7 @@ impl GuestHotSwapManager {
             Err(err) => {
                 if Self::is_rollback_trigger(&err) {
                     let err_msg: String = err.to_string();
-                    {
-                        let Self { last_error, .. } = self;
-                        *last_error = Some(err_msg.clone());
-                    }
+                    self.write_last_error(err_msg.clone());
                     if self.lkg_depth() > 0 {
                         let _: Result<(), GuestRuntimeError> = self.rollback_to_lkg(&err_msg);
                     }
@@ -5377,9 +5918,11 @@ impl GuestHotSwapManager {
                             let Self {
                                 quarantined_hashes,
                                 last_error,
+                                error_seq,
                                 ..
                             } = self;
                             *last_error = Some(err.to_string());
+                            *error_seq = error_seq.saturating_add(1);
                             quarantined_hashes.insert(sha256.clone());
                         }
                         let _: Result<GuestPersistenceMetadata, GuestRuntimeError> =
@@ -5472,9 +6015,11 @@ impl GuestHotSwapManager {
                                         let Self {
                                             quarantined_hashes,
                                             last_error,
+                                            error_seq,
                                             ..
                                         } = self;
                                         *last_error = Some(lkg_err.to_string());
+                                        *error_seq = error_seq.saturating_add(1);
                                         quarantined_hashes.insert(lkg_hash.clone());
                                     }
                                     let _: Result<GuestPersistenceMetadata, GuestRuntimeError> =
@@ -5568,9 +6113,11 @@ impl GuestHotSwapManager {
                             let Self {
                                 quarantined_hashes,
                                 last_error,
+                                error_seq,
                                 ..
                             } = self;
                             *last_error = Some(lkg_err.to_string());
+                            *error_seq = error_seq.saturating_add(1);
                             quarantined_hashes.insert(sha256.clone());
                         }
                         let _: Result<GuestPersistenceMetadata, GuestRuntimeError> =

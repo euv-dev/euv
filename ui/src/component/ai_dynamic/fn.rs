@@ -2610,18 +2610,36 @@ where
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let outcome: Option<Result<(AiDynamicSpec, bool), String>> = resolve_spec(live);
             Context::with(eff_ctx.clone(), || {
-                let mut state_ref: RefMut<'_, AiDynamicReconcileState> =
-                    reconcile_state_eff.borrow_mut();
+                let Some(taken_state): Option<AiDynamicReconcileState> =
+                    reconcile_state_eff.try_borrow_mut().ok().map(
+                        |mut guard: RefMut<'_, AiDynamicReconcileState>| AiDynamicReconcileState {
+                            root_slot: guard.root_slot.take(),
+                            fallback_scope: guard.fallback_scope.take(),
+                            handlers: take(&mut guard.handlers),
+                            tokens: guard.tokens.take(),
+                            stats: guard.stats,
+                        },
+                    )
+                else {
+                    return;
+                };
+                let AiDynamicReconcileState {
+                    mut root_slot,
+                    mut fallback_scope,
+                    mut handlers,
+                    mut tokens,
+                    mut stats,
+                } = taken_state;
                 match outcome {
                     None => {
                         mounted_on_complete.set(false);
                         let _: bool = title_sig.set_if_changed(String::new());
                         let _: bool = subtitle_sig.set_if_changed(String::new());
                         let _: bool = streaming_sig.set_if_changed(false);
-                        if let Some(prev_slot) = state_ref.root_slot.take() {
+                        if let Some(prev_slot) = root_slot.take() {
                             dispose_ai_dynamic_slot(prev_slot);
                         }
-                        if let Some(prev_fb) = state_ref.fallback_scope.take() {
+                        if let Some(prev_fb) = fallback_scope.take() {
                             prev_fb.dispose();
                         }
                         let (fb_scope, empty_node): (Scope, NodeId) = Scope::run(|_: Scope| {
@@ -2633,8 +2651,8 @@ where
                                 }
                             }
                         });
-                        state_ref.fallback_scope = Some(fb_scope);
-                        state_ref.tokens = Some(live);
+                        fallback_scope = Some(fb_scope);
+                        tokens = Some(live);
                         eff_ctx.get_scene().mutate(move |tree: &mut SceneTree| {
                             tree.replace_children(content_host_id, vec![empty_node]);
                         });
@@ -2644,10 +2662,10 @@ where
                         let _: bool = title_sig.set_if_changed(String::new());
                         let _: bool = subtitle_sig.set_if_changed(String::new());
                         let _: bool = streaming_sig.set_if_changed(false);
-                        if let Some(prev_slot) = state_ref.root_slot.take() {
+                        if let Some(prev_slot) = root_slot.take() {
                             dispose_ai_dynamic_slot(prev_slot);
                         }
-                        if let Some(prev_fb) = state_ref.fallback_scope.take() {
+                        if let Some(prev_fb) = fallback_scope.take() {
                             prev_fb.dispose();
                         }
                         let parse_diag: AiScriptDiagnostic = AiScriptDiagnostic::new(
@@ -2660,8 +2678,8 @@ where
                         let (fb_scope, alert_node): (Scope, NodeId) = Scope::run(|_: Scope| {
                             render_ai_dynamic_diagnostic_card(&parse_diag, live, None)
                         });
-                        state_ref.fallback_scope = Some(fb_scope);
-                        state_ref.tokens = Some(live);
+                        fallback_scope = Some(fb_scope);
+                        tokens = Some(live);
                         eff_ctx.get_scene().mutate(move |tree: &mut SceneTree| {
                             tree.replace_children(content_host_id, vec![alert_node]);
                         });
@@ -2670,7 +2688,7 @@ where
                         let _: bool = title_sig.set_if_changed(spec.get_title().clone());
                         let _: bool = subtitle_sig.set_if_changed(spec.get_subtitle().clone());
                         let _: bool = streaming_sig.set_if_changed(is_streaming);
-                        if let Some(prev_fb) = state_ref.fallback_scope.take() {
+                        if let Some(prev_fb) = fallback_scope.take() {
                             prev_fb.dispose();
                         }
                         let cur_snap: AiDynamicStateSnapshot = capture_ai_dynamic_state_snapshot(
@@ -2698,11 +2716,10 @@ where
                         } else {
                             mounted_on_complete.set(false);
                         }
-                        let same_env: bool = state_ref.handlers == *spec.get_handlers()
-                            && state_ref.tokens == Some(live);
+                        let same_env: bool =
+                            handlers == *spec.get_handlers() && tokens == Some(live);
                         let root_key: String = ai_dynamic_node_stable_key(spec.get_root(), 0);
-                        let prev_root_id: Option<NodeId> = state_ref
-                            .root_slot
+                        let prev_root_id: Option<NodeId> = root_slot
                             .as_ref()
                             .map(|slot: &AiDynamicMountedSlot| slot.node_id);
                         let rctx: AiDynamicReconcileCtx = AiDynamicReconcileCtx {
@@ -2713,13 +2730,13 @@ where
                             animate_new: is_streaming,
                         };
                         let next_slot: AiDynamicMountedSlot =
-                            if let Some(prev_slot) = state_ref.root_slot.take() {
+                            if let Some(prev_slot) = root_slot.take() {
                                 reconcile_ai_dynamic_slot(
                                     prev_slot,
                                     spec.get_root(),
                                     root_key,
                                     &rctx,
-                                    &mut state_ref.stats,
+                                    &mut stats,
                                 )
                             } else {
                                 mount_ai_dynamic_slot(
@@ -2729,19 +2746,38 @@ where
                                     rctx.scope,
                                     rctx.depth,
                                     rctx.animate_new,
-                                    &mut state_ref.stats,
+                                    &mut stats,
                                 )
                             };
                         let next_root_id: NodeId = next_slot.node_id;
-                        state_ref.root_slot = Some(next_slot);
-                        state_ref.handlers = spec.get_handlers().clone();
-                        state_ref.tokens = Some(live);
+                        root_slot = Some(next_slot);
+                        handlers = spec.get_handlers().clone();
+                        tokens = Some(live);
                         if prev_root_id != Some(next_root_id) {
                             eff_ctx.get_scene().mutate(move |tree: &mut SceneTree| {
                                 tree.replace_children(content_host_id, vec![next_root_id]);
                             });
                         }
                     }
+                }
+                let displaced: (Option<AiDynamicMountedSlot>, Option<Scope>) =
+                    if let Ok(mut guard) = reconcile_state_eff.try_borrow_mut() {
+                        let old_slot: Option<AiDynamicMountedSlot> =
+                            replace(&mut guard.root_slot, root_slot);
+                        let old_fb: Option<Scope> =
+                            replace(&mut guard.fallback_scope, fallback_scope);
+                        guard.handlers = handlers;
+                        guard.tokens = tokens;
+                        guard.stats = stats;
+                        (old_slot, old_fb)
+                    } else {
+                        (root_slot, fallback_scope)
+                    };
+                if let Some(old_slot) = displaced.0 {
+                    dispose_ai_dynamic_slot(old_slot);
+                }
+                if let Some(old_fb) = displaced.1 {
+                    old_fb.dispose();
                 }
             });
         })
