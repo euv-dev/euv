@@ -359,7 +359,10 @@ impl EuvKanbanBoard {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let st: Style = style! {
                 Flex::Direction(FlexDirection::Column)
+                Flex::AlignItems(AlignItems::Start)
                 Width::Size(Length::Percent(100.0))
+                Height::Max(Length::Number(KANBAN_BOARD_MAX_HEIGHT))
+                Layout::Overflow(Overflow::Scroll)
                 Text::Color(live.get_palette().surface(SurfaceRole::Background).get_fg())
             };
             st.with_overrides(opt_style)
@@ -367,17 +370,19 @@ impl EuvKanbanBoard {
         let lanes_row_style = move || -> Style {
             let expanded: bool = matches!(bp_sig.get(), Breakpoint::Expanded);
             let mut st: Style = style! {
-                Width::Size(Length::Percent(100.0))
+                Flex::Shrink(FlexFactor::None)
                 Space::Gap(Length::Number(SPACE_MD))
                 Space::Padding(Edges::all(SPACE_XS))
             };
             let lay: &mut LayoutStyle = st.get_mut_layout();
             if expanded {
                 let _: &mut LayoutStyle = lay
+                    .set_min_width(Length::Percent(100.0))
                     .set_flex_direction(FlexDirection::Row)
                     .set_align_items(AlignItems::Start);
             } else {
                 let _: &mut LayoutStyle = lay
+                    .set_width(Length::Percent(100.0))
                     .set_flex_direction(FlexDirection::Column)
                     .set_align_items(AlignItems::Stretch);
             }
@@ -490,6 +495,7 @@ impl EuvKanbanBoard {
                         };
                         let card_box_style: Style = style! {
                             Flex::Direction(FlexDirection::Column)
+                            Flex::Shrink(FlexFactor::None)
                             Width::Size(Length::Percent(100.0))
                             Space::Padding(Edges::all(SPACE_MD))
                             Space::Gap(Length::Number(SPACE_SM))
@@ -619,7 +625,6 @@ impl EuvKanbanBoard {
                 let muted_surface: SurfaceColors = pal.surface(SurfaceRole::Muted);
                 let mut col_box_style: Style = style! {
                     Flex::Direction(FlexDirection::Column)
-                    Width::Min(Length::Number(0.0))
                     Space::Padding(Edges::all(SPACE_MD))
                     Space::Gap(Length::Number(SPACE_SM))
                     Paint::Background(muted_surface.get_bg())
@@ -630,23 +635,34 @@ impl EuvKanbanBoard {
                 if expanded {
                     let _: &mut LayoutStyle = col_box_style
                         .get_mut_layout()
+                        .set_min_width(Length::Number(KANBAN_LANE_MIN_WIDTH))
                         .set_flex_grow(1.0)
-                        .set_flex_shrink(1.0)
-                        .set_flex_basis(Length::Number(0.0));
+                        .set_flex_shrink(0.0)
+                        .set_flex_basis(Length::Number(KANBAN_LANE_MIN_WIDTH));
                 } else {
                     let _: &mut LayoutStyle = col_box_style
                         .get_mut_layout()
-                        .set_width(Length::Percent(100.0));
+                        .set_width(Length::Percent(100.0))
+                        .set_min_width(Length::Number(0.0))
+                        .set_flex_shrink(0.0);
                 }
                 col_box_style = col_box_style.with_overrides(col_ov);
                 let col_header_style: Style = style! {
                     Flex::Direction(FlexDirection::Row)
+                    Flex::Shrink(FlexFactor::None)
                     Width::Size(Length::Percent(100.0))
                     Flex::JustifyContent(JustifyContent::SpaceBetween)
                     Flex::AlignItems(AlignItems::Center)
                     Space::Gap(Length::Number(SPACE_SM))
                 }
                 .with_overrides(header_ov);
+                let lane_cards_style: Style = style! {
+                    Flex::Direction(FlexDirection::Column)
+                    Width::Size(Length::Percent(100.0))
+                    Height::Max(Length::Number(KANBAN_LANE_MAX_HEIGHT))
+                    Space::Gap(Length::Number(SPACE_SM))
+                    Layout::Overflow(Overflow::Scroll)
+                };
                 let col_lead_style: Style = style! {
                     Flex::Direction(FlexDirection::Row)
                     Flex::AlignItems(AlignItems::Center)
@@ -693,7 +709,10 @@ impl EuvKanbanBoard {
                                 tokens: live
                             }
                         }
-                        ..card_nodes
+                        scroll {
+                            style: lane_cards_style
+                            ..card_nodes
+                        }
                     }
                 };
                 col_nodes.push(col_node);
@@ -701,7 +720,7 @@ impl EuvKanbanBoard {
             col_nodes
         };
         view! {
-            column {
+            scroll {
                 bind_style: scroll_style
                 role: A11yRole::Region
                 a11y_label: KANBAN_BOARD_A11Y_LABEL.to_string()

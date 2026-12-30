@@ -51,7 +51,8 @@ fn markdown_html_preserves_inline_rich_syntax_unicode_slugs_and_blocks_xss() {
     assert!(home_html.contains("<code>inline_code()</code>"));
     assert!(home_html.contains("href=\"/docs/guide/features/\""));
     assert!(home_html.contains("target=\"_blank\" rel=\"noopener noreferrer\""));
-    assert!(home_html.contains("https://devhub.vip/pages/docs/img/euv.png"));
+    assert!(home_html.contains(EUV_BRAND_LOGO_DATA_URI));
+    assert!(!home_html.contains("devhub.vip"));
     assert!(home_html.contains("<span class=\"brand-mark\">H</span>"));
     assert!(!home_html.contains("<p class=\"lead\">"));
     let feat_html: String = fs::read_to_string(out.join("guide/features/index.html")).unwrap();
@@ -80,11 +81,8 @@ fn markdown_html_preserves_inline_rich_syntax_unicode_slugs_and_blocks_xss() {
     assert!(!readme_html.contains("<h2 id=\"euv\">"));
     assert!(!readme_html.contains("<p class=\"lead\">"));
     assert!(readme_html.contains("<h2 id=\"highlights\">"));
-    assert!(
-        readme_html.contains(
-            "<img class=\"brand-logo\" src=\"https://devhub.vip/pages/docs/img/euv.png\""
-        )
-    );
+    assert!(readme_html.contains("<img class=\"brand-logo\" src=\"data:image/png;base64,"));
+    assert!(!readme_html.contains("devhub.vip"));
     assert!(!feat_html.contains("href=\"javascript:"));
     assert!(!feat_html.contains("<script>alert('xss')</script>"));
     assert!(feat_html.contains("&lt;script&gt;alert('xss')&lt;/script&gt;"));
@@ -279,7 +277,8 @@ fn docs_static_generator_renders_all_eleven_mermaid_svgs_echart_and_code_highlig
         build_docs_bundle(&src, &out, &DocsBuildOptions::default()).unwrap();
     assert_eq!(report.get_page_count(), 1);
     let html: String = fs::read_to_string(out.join("index.html")).unwrap();
-    assert!(html.contains("devhub.vip/pages/docs/img/euv.png"));
+    assert!(html.contains(EUV_BRAND_LOGO_DATA_URI));
+    assert!(!html.contains("devhub.vip"));
     assert!(html.contains("brand-logo"));
     assert!(html.contains("main.rs"));
     assert!(html.contains("code-line hl"));
@@ -694,4 +693,753 @@ fn docs_search_ranks_exact_and_prefix_titles_above_route_summary_and_body() {
             .expect("matched snippet")
             .contains("latency_p95")
     );
+}
+
+#[test]
+fn docs_strip_doc_ext_and_resolve_link_handle_cjk_schemes_and_relative_links() {
+    let mut home: DocPage = DocPage::parse_markdown("/", "General", "# Home\n\nRoot.\n");
+    home.set_source_meta("README.md".to_string(), true);
+    let mut zh_page: DocPage = DocPage::parse_markdown("/中文", "General", "# 中文\n\nBody.\n");
+    zh_page.set_source_meta("中文.md".to_string(), false);
+    let mut quick_page: DocPage =
+        DocPage::parse_markdown("/快速开始", "General", "# 快速开始\n\nBody.\n");
+    quick_page.set_source_meta("快速开始.md".to_string(), false);
+    let mut zh_a_page: DocPage = DocPage::parse_markdown("/中文a", "General", "# 中文a\n\nBody.\n");
+    zh_a_page.set_source_meta("中文a.md".to_string(), false);
+    let mut guide_intro: DocPage =
+        DocPage::parse_markdown("/guide/intro", "Guide", "# Intro\n\nGuide.\n");
+    guide_intro.set_source_meta("guide/intro.md".to_string(), false);
+    let mut root_only: DocPage =
+        DocPage::parse_markdown("/root-only", "General", "# Root Only\n\nRoot page.\n");
+    root_only.set_source_meta("root-only.md".to_string(), false);
+    let route_only_zh: DocPage =
+        DocPage::parse_markdown("/纯路径中文", "General", "# 纯路径中文\n");
+    let site: DocSite = DocSite::new(
+        "Docs".to_string(),
+        "Test".to_string(),
+        vec![
+            home,
+            zh_page,
+            quick_page,
+            zh_a_page,
+            guide_intro,
+            root_only,
+            route_only_zh,
+        ],
+    );
+    assert_eq!(site.resolve_doc_link("/", "./未命中中文"), None);
+    assert_eq!(site.resolve_doc_link("/", "./未a"), None);
+    assert_eq!(
+        site.resolve_doc_link("/", "./纯路径中文")
+            .map(|p: &DocPage| p.get_route().as_str()),
+        Some("/纯路径中文")
+    );
+    assert_eq!(
+        site.resolve_doc_link("/", "./中文")
+            .map(|p: &DocPage| p.get_route().as_str()),
+        Some("/中文")
+    );
+    assert_eq!(
+        site.resolve_doc_link("/", "./快速开始")
+            .map(|p: &DocPage| p.get_route().as_str()),
+        Some("/快速开始")
+    );
+    assert_eq!(
+        site.resolve_doc_link("/", "./中文a")
+            .map(|p: &DocPage| p.get_route().as_str()),
+        Some("/中文a")
+    );
+    assert_eq!(
+        site.resolve_doc_link("/", "/快速开始.html")
+            .map(|p: &DocPage| p.get_route().as_str()),
+        Some("/快速开始")
+    );
+    assert_eq!(
+        site.resolve_doc_link("/", "./中文a.HTML")
+            .map(|p: &DocPage| p.get_route().as_str()),
+        Some("/中文a")
+    );
+    for external in [
+        "//cdn.example.com/guide",
+        "https://example.com/root-only",
+        "http://example.com/guide",
+        "mailto:team@example.com",
+        "tel:+123456789",
+        "data:text/plain,hello",
+        "javascript:alert(1)",
+    ] {
+        assert_eq!(
+            site.resolve_doc_link("/guide/intro", external),
+            None,
+            "external or scheme link must not resolve internally: {external}"
+        );
+    }
+    assert_eq!(
+        site.resolve_doc_link("/guide/intro", "./root-only.md"),
+        None
+    );
+    assert_eq!(site.resolve_doc_link("/guide/intro", "./root-only"), None);
+    assert_eq!(
+        site.resolve_doc_link("/guide/intro", "../root-only.md")
+            .map(|p: &DocPage| p.get_route().as_str()),
+        Some("/root-only")
+    );
+    assert_eq!(site.resolve_doc_link("/guide/intro", "../missing.md"), None);
+}
+
+#[test]
+fn docs_search_and_command_palette_exclude_password_protected_pages() {
+    let public_page: DocPage = DocPage::parse_markdown(
+        "/public",
+        "Guide",
+        "---\ntitle: Public Guide\ntagline: Visible overview\n---\n\n## Public Section\n\nPublic searchable content.\n",
+    );
+    let locked_page: DocPage = DocPage::parse_markdown(
+        "/secret",
+        "Private",
+        "---\ntitle: Secret Vault\ntagline: Confidential summary\npassword: vault-key\n---\n\n## Hidden Heading\n\nUltraConfidentialToken123 inside body.\n",
+    );
+    let site: DocSite = DocSite::new(
+        "Docs".to_string(),
+        "Test".to_string(),
+        vec![public_page, locked_page],
+    );
+    assert_eq!(site.search("").len(), 1);
+    assert_eq!(site.search("")[0].get_route(), "/public");
+    assert!(site.search("UltraConfidentialToken123").is_empty());
+    assert!(site.search("Secret Vault").is_empty());
+    assert_eq!(site.search_hits("", 60).len(), 1);
+    assert!(site.search_hits("UltraConfidentialToken123", 60).is_empty());
+    assert!(site.search_hits("Confidential", 60).is_empty());
+    let entries: Vec<SearchIndexEntry> = site.search_entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].get_route(), "/public");
+    let serialized: String = to_string(&entries).unwrap();
+    assert!(!serialized.contains("UltraConfidentialToken123"));
+    assert!(!serialized.contains("Secret Vault"));
+    assert!(!serialized.contains("Hidden Heading"));
+    let (items, routes, _, _): (Vec<String>, Vec<String>, usize, usize) =
+        build_docs_command_entries(site.get_pages().as_slice());
+    assert_eq!(routes, vec!["/public".to_string()]);
+    assert!(
+        !items
+            .iter()
+            .any(|item: &String| item.contains("Secret Vault"))
+    );
+}
+
+#[test]
+fn docs_frontmatter_splitting_fallback_flexible_serde_and_dir_link() {
+    let four_dash: DocPage = DocPage::parse_markdown(
+        "/four-dash",
+        "Guide",
+        "----\ntitle: Fake\n---\nActual body line.\n",
+    );
+    assert_ne!(four_dash.get_title(), "Fake");
+    assert!(four_dash.markdown_source().starts_with("----\n"));
+    let text_after_dash: DocPage = DocPage::parse_markdown(
+        "/text-dash",
+        "Guide",
+        "---notfm\ntitle: Fake\n---\nActual body.\n",
+    );
+    assert_ne!(text_after_dash.get_title(), "Fake");
+    assert!(text_after_dash.markdown_source().starts_with("---notfm\n"));
+    let block_scalar: DocPage = DocPage::parse_markdown(
+        "/scalar",
+        "Guide",
+        "---\ntitle: Scalar Page\ndescription: |\n  line one\n  ---\n  line two\nupdated: 2026\n...\n\nBody after ellipsis.\n",
+    );
+    assert_eq!(block_scalar.get_title(), "Scalar Page");
+    assert!(block_scalar.get_summary().contains("line two"));
+    assert_eq!(block_scalar.try_get_updated().as_deref(), Some("2026"));
+    assert!(
+        block_scalar
+            .markdown_source()
+            .contains("Body after ellipsis.")
+    );
+    let hr_doc: DocPage = DocPage::parse_markdown(
+        "/hr",
+        "Guide",
+        "---\n\nThis paragraph sits between two horizontal rules.\n\n---\n\nTail paragraph.\n",
+    );
+    assert!(
+        hr_doc
+            .markdown_source()
+            .contains("This paragraph sits between two horizontal rules.")
+    );
+    let hr_heading_doc: DocPage = DocPage::parse_markdown(
+        "/hr-h",
+        "Guide",
+        "---\n\n# Real Heading\n\n---\n\nAfter rule.\n",
+    );
+    assert_eq!(hr_heading_doc.get_title(), "Real Heading");
+    assert!(hr_heading_doc.markdown_source().contains("# Real Heading"));
+    let flexible_md: &str = "---\nhome: true\ntitle: Flex Home\nhero_text: Alias Hero\ncategory: rust\npassword: 98765\ndate: 20260101\nupdated: 2026.5\nstats:\n  - icon: \"*\"\n    value: 42\n    label: Count\n  - icon: \"!\"\n    value: true\n    label: Ready\n---\n\nFlex body.\n";
+    let flex_page: DocPage = DocPage::parse_markdown("/", "Home", flexible_md);
+    assert_eq!(flex_page.try_get_hero_text().as_deref(), Some("Alias Hero"));
+    assert_eq!(flex_page.get_categories(), &vec!["rust".to_string()]);
+    assert_eq!(flex_page.try_get_password().as_deref(), Some("98765"));
+    assert_eq!(flex_page.try_get_date().as_deref(), Some("20260101"));
+    assert_eq!(flex_page.try_get_updated().as_deref(), Some("2026.5"));
+    assert_eq!(flex_page.get_stats().len(), 2);
+    assert_eq!(flex_page.get_stats()[0].get_value(), "42");
+    assert_eq!(flex_page.get_stats()[1].get_value(), "true");
+    let partial_bad_md: &str = "---\nhome: true\ntitle: Partial Recovery\norder: not-an-integer\nhero_text: Recovered Hero\ntagline: Recovered Tagline\ndescription: Recovered Desc\nsection: CustomSec\nupdated: 2026-12-01\ndate: 2026-11-01\ncategory: single-cat\nindex: false\nexpanded: false\npassword: 1234\nsidebar: false\nsidebar_order:\n  - alpha\n  - beta\nactions:\n  - text: Start\n    link: /start\n    type: primary\nstats:\n  - value: 99\n    label: Score\nfeatures:\n  - title: Fast\n    details: Very fast\n    link: /fast\ndir:\n  order: 5\n  text: Folder Name\n  link: false\n  collapsible: false\nsite:\n  title: Recovered Site\nlocales:\n  - prefix: /\n    dir: en\n    lang: en-US\n    label: English\nhead:\n  - - meta\n    - name: test\n---\n\nRecovered body.\n";
+    let recovered: DocPage = DocPage::parse_markdown("/recovered", "General", partial_bad_md);
+    assert_eq!(recovered.get_title(), "Partial Recovery");
+    assert_eq!(
+        recovered.try_get_hero_text().as_deref(),
+        Some("Recovered Hero")
+    );
+    assert_eq!(recovered.get_actions().len(), 1);
+    assert_eq!(recovered.get_stats().len(), 1);
+    assert_eq!(recovered.get_stats()[0].get_value(), "99");
+    assert_eq!(recovered.get_features().len(), 1);
+    assert_eq!(recovered.get_categories(), &vec!["single-cat".to_string()]);
+    assert_eq!(recovered.try_get_password().as_deref(), Some("1234"));
+    assert!(recovered.get_hide_sidebar());
+    assert!(recovered.get_index_disabled());
+    assert_eq!(recovered.get_dir_expanded(), Some(false));
+    assert_eq!(recovered.get_dir_order(), Some(5));
+    assert_eq!(recovered.try_get_dir_text().as_deref(), Some("Folder Name"));
+    assert_eq!(recovered.get_dir_collapsible(), Some(false));
+    let dir_link_false: DocPage = DocPage::parse_markdown(
+        "/folder",
+        "Folder",
+        "---\ntitle: Folder\ndir:\n  link: false\n---\n\nFolder prose.\n",
+    );
+    assert!(dir_link_false.get_index_disabled());
+}
+
+#[test]
+fn docs_locale_loader_strictness_dot_exclusion_and_parent_config_guard() {
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d: Duration| d.as_nanos())
+        .unwrap_or(0);
+    let base: PathBuf = env::temp_dir().join(format!("euv_docs_locale_strict_{stamp}"));
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+    let docs_dir: PathBuf = base.join("docs");
+    let unrelated_dir: PathBuf = base.join("unrelated");
+    fs::create_dir_all(docs_dir.join("guide")).unwrap();
+    fs::create_dir_all(docs_dir.join("zh/guide")).unwrap();
+    fs::create_dir_all(&unrelated_dir).unwrap();
+    fs::write(
+        base.join("README.md"),
+        "---\nsite:\n  title: Parent Title\n  footer: Parent Footer\nlocales:\n  - prefix: /\n    dir: .\n    lang: en-US\n    label: English\n  - prefix: /zh/\n    dir: zh\n    lang: zh-CN\n    label: 中文\n---\n",
+    )
+    .unwrap();
+    fs::write(
+        docs_dir.join("README.md"),
+        "---\nhome: true\ntitle: Root EN\nsite:\n  title: Local Docs Title\n---\n# Root EN\n",
+    )
+    .unwrap();
+    fs::write(
+        docs_dir.join("guide/intro.md"),
+        "# EN Intro\n\nEnglish guide.\n",
+    )
+    .unwrap();
+    fs::write(
+        docs_dir.join("zh/README.md"),
+        "---\nhome: true\ntitle: 中文首页\n---\n# 中文首页\n",
+    )
+    .unwrap();
+    fs::write(
+        docs_dir.join("zh/guide/intro.md"),
+        "# 中文指南\n\nChinese guide.\n",
+    )
+    .unwrap();
+    fs::write(
+        unrelated_dir.join("README.md"),
+        "---\nsite:\n  title: Unrelated Site\n---\n# Unrelated\n",
+    )
+    .unwrap();
+    let unrelated_cfg: DocSiteConfig = load_site_config(&unrelated_dir).unwrap();
+    assert!(unrelated_cfg.get_locales().is_empty());
+    assert_eq!(
+        unrelated_cfg.get_site().try_get_title().as_deref(),
+        Some("Unrelated Site")
+    );
+    let docs_cfg: DocSiteConfig = load_site_config(&docs_dir).unwrap();
+    assert_eq!(docs_cfg.get_locales().len(), 2);
+    assert_eq!(
+        docs_cfg.get_site().try_get_title().as_deref(),
+        Some("Local Docs Title")
+    );
+    let en_site: DocSite =
+        load_locale_site(&docs_dir, &docs_cfg, &docs_cfg.get_locales()[0], None).unwrap();
+    let en_routes: Vec<&str> = en_site
+        .get_pages()
+        .iter()
+        .map(|p: &DocPage| p.get_route().as_str())
+        .collect();
+    assert!(en_routes.contains(&"/guide/intro"));
+    assert!(
+        !en_routes.iter().any(|r: &&str| r.starts_with("/zh")),
+        "dir='.' root locale must exclude sibling locale dirs: {en_routes:?}"
+    );
+    let zh_site: DocSite =
+        load_locale_site(&docs_dir, &docs_cfg, &docs_cfg.get_locales()[1], None).unwrap();
+    assert_eq!(zh_site.get_lang(), "zh-CN");
+    assert!(zh_site.find_by_route("/guide/intro").is_some());
+    for bad_dir in ["", "   ", "/tmp", "../unrelated", "zh/../../unrelated"] {
+        let bad_loc: DocLocaleConfig = DocLocaleConfig {
+            prefix: "/bad/".to_string(),
+            dir: bad_dir.to_string(),
+            lang: "en-US".to_string(),
+            label: "Bad".to_string(),
+            ..DocLocaleConfig::default()
+        };
+        let err: Error = load_locale_site(&docs_dir, &docs_cfg, &bad_loc, None).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidInput);
+    }
+    let missing_loc: DocLocaleConfig = DocLocaleConfig {
+        prefix: "/ja/".to_string(),
+        dir: "ja".to_string(),
+        lang: "ja-JP".to_string(),
+        label: "日本語".to_string(),
+        ..DocLocaleConfig::default()
+    };
+    let missing_err: Error =
+        load_locale_site(&docs_dir, &docs_cfg, &missing_loc, None).unwrap_err();
+    assert_eq!(missing_err.kind(), ErrorKind::NotFound);
+    let mut meta_site: DocSite = DocSite::new("T".to_string(), "D".to_string(), Vec::new());
+    let unnorm_loc: DocLocaleConfig = DocLocaleConfig {
+        prefix: "en".to_string(),
+        dir: "en".to_string(),
+        lang: "en-US".to_string(),
+        label: "EN".to_string(),
+        ..DocLocaleConfig::default()
+    };
+    meta_site.apply_locale_metadata(&docs_cfg, Some(&unnorm_loc));
+    assert_eq!(meta_site.get_locale_prefix(), "/en/");
+    let root_meta_cfg: DocSiteConfig = DocSiteConfig {
+        site: DocSiteFrontmatter::default(),
+        locales: vec![DocLocaleConfig {
+            prefix: "/".to_string(),
+            dir: ".".to_string(),
+            lang: "zh-CN".to_string(),
+            label: "中文".to_string(),
+            toc_label: Some("本页目录".to_string()),
+            ..DocLocaleConfig::default()
+        }],
+    };
+    let mut fallback_site: DocSite = DocSite::new("T".to_string(), "D".to_string(), Vec::new());
+    fallback_site.apply_locale_metadata(&root_meta_cfg, None);
+    assert_eq!(fallback_site.get_lang(), "zh-CN");
+    assert_eq!(fallback_site.resolved_toc_label(), "本页目录");
+    assert_eq!(fallback_site.get_locale_prefix(), "/");
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn docs_slug_deduplication_and_h2_title_preservation() {
+    let mut seen_a: BTreeMap<String, usize> = BTreeMap::new();
+    let s1: String = deduplicate_slug("foo".to_string(), &mut seen_a);
+    let s2: String = deduplicate_slug("foo-2".to_string(), &mut seen_a);
+    let s3: String = deduplicate_slug("foo".to_string(), &mut seen_a);
+    assert_eq!(vec![s1, s2, s3], vec!["foo", "foo-2", "foo-3"]);
+    let mut seen_b: BTreeMap<String, usize> = BTreeMap::new();
+    let t1: String = deduplicate_slug("foo".to_string(), &mut seen_b);
+    let t2: String = deduplicate_slug("foo".to_string(), &mut seen_b);
+    let t3: String = deduplicate_slug("foo-2".to_string(), &mut seen_b);
+    assert_eq!(t1, "foo");
+    assert_eq!(t2, "foo-2");
+    assert_ne!(t3, "foo-2");
+    let h2_same_as_fm: DocPage = DocPage::parse_markdown(
+        "/overview",
+        "Guide",
+        "---\ntitle: Overview\n---\n\n## Overview\n\nIntro paragraph.\n\n## Details\n\nMore.\n",
+    );
+    let toc_titles: Vec<&str> = h2_same_as_fm
+        .get_toc()
+        .iter()
+        .map(|item: &DocTocItem| item.get_title().as_str())
+        .collect();
+    assert_eq!(toc_titles, vec!["Overview", "Details"]);
+    let h1_only_dup: DocPage = DocPage::parse_markdown(
+        "/h1-only",
+        "Guide",
+        "---\ntitle: Intro\n---\n\n# Intro\n\n# Next Section\n",
+    );
+    let h1_toc_titles: Vec<&str> = h1_only_dup
+        .get_toc()
+        .iter()
+        .map(|item: &DocTocItem| item.get_title().as_str())
+        .collect();
+    assert_eq!(h1_toc_titles, vec!["Next Section"]);
+}
+
+#[test]
+fn docs_route_lookup_catalog_keys_click_target_and_section_routes() {
+    let mut home: DocPage = DocPage::parse_markdown(
+        "/",
+        "General",
+        "---\nhome: true\ntitle: Home\n---\nWelcome.\n",
+    );
+    home.set_source_meta("README.md".to_string(), true);
+    let mut api_readme: DocPage = DocPage::parse_markdown(
+        "/api-guide",
+        "API Guide",
+        "---\ntitle: API Guide\nindex: false\n---\nOverview body that is disabled as index.\n",
+    );
+    api_readme.set_source_meta("API_Guide/README.md".to_string(), true);
+    let mut api_intro: DocPage = DocPage::parse_markdown(
+        "/api-guide/intro",
+        "API Guide",
+        "---\ntitle: API Intro\norder: 1\n---\nIntro body.\n",
+    );
+    api_intro.set_source_meta("API_Guide/intro.md".to_string(), false);
+    let mut api_auth: DocPage = DocPage::parse_markdown(
+        "/api-guide/auth",
+        "API Guide",
+        "---\ntitle: API Auth\norder: 2\n---\nAuth body.\n",
+    );
+    api_auth.set_source_meta("API_Guide/auth.md".to_string(), false);
+    let mut empty_disabled: DocPage = DocPage::parse_markdown(
+        "/empty-dir",
+        "Empty Dir",
+        "---\ntitle: Empty Dir\nindex: false\n---\n",
+    );
+    empty_disabled.set_source_meta("empty-dir/README.md".to_string(), true);
+    let mut empty_child: DocPage = DocPage::parse_markdown(
+        "/empty-dir/first",
+        "Empty Dir",
+        "---\ntitle: First Child\n---\nChild body.\n",
+    );
+    empty_child.set_source_meta("empty-dir/first.md".to_string(), false);
+    let mut solo_a: DocPage = DocPage::parse_markdown("/solo-a", "General", "# Solo A\n\nBody.\n");
+    solo_a.set_source_meta("solo-a.md".to_string(), false);
+    let mut solo_b: DocPage = DocPage::parse_markdown("/solo-b", "General", "# Solo B\n\nBody.\n");
+    solo_b.set_source_meta("solo-b.md".to_string(), false);
+    let site: DocSite = DocSite::new(
+        "Docs".to_string(),
+        "Test".to_string(),
+        vec![
+            home,
+            api_readme,
+            api_intro,
+            api_auth,
+            empty_disabled,
+            empty_child,
+            solo_a,
+            solo_b,
+        ],
+    );
+    assert_eq!(
+        site.find_by_route("/index.html")
+            .map(|p: &DocPage| p.get_route().as_str()),
+        Some("/")
+    );
+    assert_eq!(
+        site.find_by_route("/INDEX.HTML")
+            .map(|p: &DocPage| p.get_route().as_str()),
+        Some("/")
+    );
+    assert_eq!(
+        site.find_by_route("/index")
+            .map(|p: &DocPage| p.get_route().as_str()),
+        Some("/")
+    );
+    assert_eq!(
+        site.find_by_route("/api-guide/index.html")
+            .map(|p: &DocPage| p.get_route().as_str()),
+        Some("/api-guide")
+    );
+    assert_eq!(
+        site.find_by_route("/API-Guide/Intro.HTML")
+            .map(|p: &DocPage| p.get_route().as_str()),
+        Some("/api-guide/intro")
+    );
+    assert_eq!(
+        site.resolve_readable_route("/api-guide/index.html?lang=en#top")
+            .as_deref(),
+        Some("/api-guide/intro")
+    );
+    assert_eq!(
+        site.resolve_readable_route("/api-guide.html#sec")
+            .as_deref(),
+        Some("/api-guide/intro")
+    );
+    assert_eq!(
+        site.resolve_readable_route("/empty-dir").as_deref(),
+        Some("/empty-dir/first")
+    );
+    let tree: Vec<DocCatalogNode> = site.catalog_tree();
+    let api_node: &DocCatalogNode = tree
+        .iter()
+        .find_map(|n: &DocCatalogNode| n.find_by_route_or_key("/api-guide"))
+        .expect("API_Guide node must match slugified /api-guide");
+    assert_eq!(api_node.click_target_route(), Some("/api-guide/intro"));
+    let empty_node: &DocCatalogNode = tree
+        .iter()
+        .find_map(|n: &DocCatalogNode| n.find_by_route_or_key("/empty-dir"))
+        .expect("empty-dir node");
+    assert_eq!(empty_node.click_target_route(), Some("/empty-dir/first"));
+    let ordered: Vec<String> = site.catalog_ordered_routes();
+    assert!(
+        !ordered.contains(&"/api-guide".to_string()),
+        "index: false folder with body must not appear in pagination: {ordered:?}"
+    );
+    assert_eq!(
+        site.section_ordered_routes_from_tree(&tree, "/api-guide/intro"),
+        vec![
+            "/api-guide/intro".to_string(),
+            "/api-guide/auth".to_string()
+        ]
+    );
+    assert_eq!(
+        site.section_ordered_routes_from_tree(&tree, "/does-not-exist"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        site.section_ordered_routes_from_tree(&tree, "/solo-a"),
+        vec!["/solo-a".to_string(), "/solo-b".to_string()]
+    );
+}
+
+#[test]
+fn docs_markdown_ast_options_math_deflist_ordering_breaks_ids_and_blockquotes() {
+    let md: &str = "---\ntitle: AST Fidelity\ntagline: \"\"\ndescription: \"   \"\n---\n\nFirst \"straight\" 'quotes' with --flag and [[array]].\n\nInline $a + b$ math.\n\n$$\nE = mc^2\n$$\n\nTerm One\n: Definition One\n\n- List intro text\n\n  ```rust,no_run\n  let x = 1;\n  ```\n\n```ts{1,3}\nconst y = 2;\n```\n\nLine1<br/>Line2\n\nHard1  \nHard2\n\n## Custom Anchor {#api_v1.2-beta}\n\n> ## Quoted Heading\n>\n> Quoted body.\n";
+    let page: DocPage = DocPage::parse_markdown("/ast", "Guide", md);
+    assert!(
+        page.get_summary().contains("\"straight\""),
+        "empty tagline/description must fall back and smart punctuation must be disabled: {}",
+        page.get_summary()
+    );
+    assert!(page.get_summary().contains("--flag"));
+    assert!(page.get_summary().contains("[[array]]"));
+    assert!(
+        page.get_blocks()
+            .iter()
+            .any(|b: &DocBlock| { matches!(b, DocBlock::Paragraph(t) if t.contains("a + b")) })
+    );
+    assert!(
+        page.get_blocks()
+            .iter()
+            .any(|b: &DocBlock| { matches!(b, DocBlock::Paragraph(t) if t.contains("E = mc^2")) })
+    );
+    assert!(
+        page.get_blocks()
+            .iter()
+            .any(|b: &DocBlock| { matches!(b, DocBlock::Paragraph(t) if t == "Term One") })
+    );
+    assert!(page.get_blocks().iter().any(|b: &DocBlock| {
+        matches!(b, DocBlock::Paragraph(t) | DocBlock::ListItem(t) if t == "Definition One")
+    }));
+    let list_pos: usize = page
+        .get_blocks()
+        .iter()
+        .position(
+            |b: &DocBlock| matches!(b, DocBlock::ListItem(t) if t.contains("List intro text")),
+        )
+        .expect("list item block");
+    let rust_code_pos: usize = page
+        .get_blocks()
+        .iter()
+        .position(|b: &DocBlock| matches!(b, DocBlock::Code { language, .. } if language == "rust"))
+        .expect("rust code block with stripped info string");
+    assert!(
+        list_pos < rust_code_pos,
+        "list item intro must precede nested code block"
+    );
+    assert!(
+        page.get_blocks().iter().any(|b: &DocBlock| {
+            matches!(b, DocBlock::Code { language, .. } if language == "ts")
+        })
+    );
+    assert!(page.get_blocks().iter().any(|b: &DocBlock| {
+        matches!(b, DocBlock::Paragraph(t) if t.contains("Line1") && t.contains("Line2") && !t.contains("Line1Line2"))
+    }));
+    assert!(
+        page.get_blocks()
+            .iter()
+            .any(|b: &DocBlock| { matches!(b, DocBlock::Paragraph(t) if t == "Hard1\nHard2") })
+    );
+    assert!(
+        page.get_toc()
+            .iter()
+            .any(|item: &DocTocItem| item.get_slug() == "api_v1.2-beta")
+    );
+    assert!(
+        !page
+            .get_toc()
+            .iter()
+            .any(|item: &DocTocItem| item.get_title().contains("Quoted Heading")),
+        "headings inside blockquotes must not pollute top-level TOC: {:?}",
+        page.get_toc()
+    );
+}
+
+#[test]
+fn docs_search_unicode_multiword_plaintext_cjk_wordcount_and_loader_edge_cases() {
+    let unicode_page: DocPage = DocPage::parse_markdown(
+        "/unicode",
+        "Guide",
+        "---\ntitle: Café Übersicht\ntagline: Reactive architecture\n---\n\nIstanbul İ and über performance with 480Hz pacing.\n",
+    );
+    let cjk_long: String = "中文文档内容测试".repeat(40);
+    let mut unpacked_page: DocPage = DocPage::parse_markdown(
+        "/unpacked",
+        "Guide",
+        &format!(
+            "---\ntitle: Unpacked WASM\n---\n\n## Intro Heading\n\nRead **bold guide** at [Docs Link](https://example.com/secret-url) and {cjk_long}.\n"
+        ),
+    );
+    unpacked_page.set_blocks(Vec::new());
+    let cjk_blocks_only: DocPage = DocPage::new(
+        "/cjk-blocks".to_string(),
+        "中文".to_string(),
+        1,
+        "Guide".to_string(),
+        String::new(),
+        vec![DocBlock::Paragraph(
+            "这是一个包含很多中文汉字的测试段落用于统计词数".to_string(),
+        )],
+        Vec::new(),
+    );
+    let site: DocSite = DocSite::new(
+        "Docs".to_string(),
+        "Test".to_string(),
+        vec![unicode_page, unpacked_page, cjk_blocks_only],
+    );
+    assert_eq!(site.search("CAFÉ").len(), 1);
+    assert_eq!(site.search("ÜBERSICHT").len(), 1);
+    assert_eq!(site.search("reactive   pacing").len(), 1);
+    let snippet_tr: Option<String> = site.get_pages()[0].search_snippet("über", 24);
+    assert!(snippet_tr.is_some());
+    let snippet_multi: Option<String> = site.get_pages()[0].search_snippet("reactive pacing", 32);
+    assert!(snippet_multi.is_some());
+    let unpacked_snippet: String = site.get_pages()[1]
+        .search_snippet("bold guide", 80)
+        .expect("plain text snippet from markdown_body");
+    assert!(!unpacked_snippet.contains("**"));
+    assert!(!unpacked_snippet.contains("https://example.com"));
+    let entries: Vec<SearchIndexEntry> = site.search_entries();
+    let unpacked_entry: &SearchIndexEntry = entries
+        .iter()
+        .find(|e: &&SearchIndexEntry| e.get_route() == "/unpacked")
+        .expect("unpacked search entry");
+    assert!(!unpacked_entry.get_excerpt().contains("##"));
+    assert!(!unpacked_entry.get_excerpt().contains("**"));
+    assert!(!unpacked_entry.get_excerpt().contains("https://example.com"));
+    assert!(
+        unpacked_entry.get_excerpt().chars().count() > 200,
+        "CJK excerpt must count chars not bytes: {}",
+        unpacked_entry.get_excerpt().chars().count()
+    );
+    assert!(site.get_pages()[2].word_count() >= 10);
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d: Duration| d.as_nanos())
+        .unwrap_or(0);
+    let base: PathBuf = env::temp_dir().join(format!("euv_docs_edge_loader_{stamp}"));
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+    let root: PathBuf = base.join("中文");
+    fs::create_dir_all(root.join("build")).unwrap();
+    fs::create_dir_all(root.join("guide/build")).unwrap();
+    fs::create_dir_all(root.join("private")).unwrap();
+    fs::write(
+        root.join("README.md"),
+        "---\nsite:\n  description: Root Desc\npassword: root-pw\n---\n# Root\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("index.md"),
+        "---\nsite:\n  title: Clobber Title\n---\n# Duplicate Index\n",
+    )
+    .unwrap();
+    fs::write(root.join("about.md"), "# About\n\nRoot sibling.\n").unwrap();
+    fs::write(root.join(".hidden.md"), "# Hidden\n").unwrap();
+    fs::write(root.join("build/skip.md"), "# Skip Build Root\n").unwrap();
+    fs::write(root.join("guide/build/keep.md"), "# Keep Nested Build\n").unwrap();
+    fs::write(
+        root.join("guide/README.md"),
+        "---\ntitle: Guide\nsidebar_order:\n  - second.md\n  - explicit-hundred.md\n  - first.md\n---\n# Guide\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("guide/first.md"),
+        "---\ntitle: First\nsidebar_order:\n  - first\n  - second\n---\n# First\n",
+    )
+    .unwrap();
+    fs::write(root.join("guide/second.md"), "# Second\n").unwrap();
+    fs::write(
+        root.join("guide/explicit-hundred.md"),
+        "---\ntitle: Explicit Hundred\norder: 100\n---\n# Explicit Hundred\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("private/README.md"),
+        "---\ntitle: Private\npassword: sub-pw\n---\n# Private\n",
+    )
+    .unwrap();
+    fs::write(root.join("private/note.md"), "# Note\n").unwrap();
+    fs::write(root.join("foo_bar.md"), "# Foo Underscore\n").unwrap();
+    fs::write(root.join("foo-bar.md"), "# Foo Dash\n").unwrap();
+    #[cfg(unix)]
+    {
+        let _: io::Result<ExitStatus> = Command::new("ln")
+            .args([
+                "-s",
+                root.to_str().unwrap(),
+                root.join("guide/loop").to_str().unwrap(),
+            ])
+            .status();
+        let _: io::Result<ExitStatus> = Command::new("ln")
+            .args([
+                "-s",
+                root.join("does-not-exist.md").to_str().unwrap(),
+                root.join("broken.md").to_str().unwrap(),
+            ])
+            .status();
+    }
+    let loaded: DocSite = DocSite::load(&root).unwrap();
+    assert_eq!(loaded.get_title(), DOCS_SITE_TITLE);
+    assert!(loaded.find_by_route("/build/skip").is_none());
+    assert!(loaded.find_by_route("/guide/build/keep").is_some());
+    assert!(loaded.find_by_route("/.hidden").is_none());
+    assert!(loaded.find_by_route("/hidden").is_none());
+    assert_eq!(
+        loaded
+            .find_by_route("/about")
+            .and_then(|p: &DocPage| p.try_get_password().as_deref()),
+        Some("root-pw")
+    );
+    assert_eq!(
+        loaded
+            .find_by_route("/guide/first")
+            .and_then(|p: &DocPage| p.try_get_password().as_deref()),
+        Some("root-pw")
+    );
+    assert_eq!(
+        loaded
+            .find_by_route("/private/note")
+            .and_then(|p: &DocPage| p.try_get_password().as_deref()),
+        Some("sub-pw")
+    );
+    assert!(loaded.find_by_route("/foo-bar").is_some());
+    assert!(loaded.find_by_route("/foo-bar-2").is_some());
+    assert!(loaded.find_by_route("/foo-bar-foo-bar").is_none());
+    assert_eq!(
+        loaded
+            .find_by_route("/guide/explicit-hundred")
+            .map(DocPage::get_order),
+        Some(100)
+    );
+    let guide_routes: Vec<&str> = loaded
+        .get_pages()
+        .iter()
+        .map(|p: &DocPage| p.get_route().as_str())
+        .collect();
+    let pos_second: usize = guide_routes
+        .iter()
+        .position(|r: &&str| *r == "/guide/second")
+        .unwrap();
+    let pos_first: usize = guide_routes
+        .iter()
+        .position(|r: &&str| *r == "/guide/first")
+        .unwrap();
+    assert!(pos_second < pos_first);
+    let _: io::Result<()> = fs::remove_dir_all(&base);
 }

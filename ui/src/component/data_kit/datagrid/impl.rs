@@ -113,6 +113,26 @@ impl EuvDataGrid {
         self
     }
 
+    /// Caps the maximum logical scroll viewport height in pixels for vertical scrolling.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Maximum logical viewport height in pixels (clamped to `>= 48.0`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated data grid.
+    #[must_use]
+    pub fn max_height(mut self, height_px: f32) -> Self {
+        let sanitized: Option<f32> = if height_px.is_finite() && height_px > 0.0 {
+            Some(height_px.max(48.0))
+        } else {
+            None
+        };
+        let _: &mut Self = self.set_max_height(sanitized);
+        self
+    }
+
     /// Enables or disables row selection checkboxes and the select-all header.
     ///
     /// # Arguments
@@ -462,12 +482,17 @@ impl EuvDataGrid {
         let active_row_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
         let hover_row_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
         let cell_ov: Option<Style> = parts.get(EuvUiPart::Cell);
+        let body_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Body),
+            parts.get(EuvUiPart::Content),
+        );
         let footer_ov: Option<Style> = parts.get(EuvUiPart::Footer);
         let empty_ov: Option<Style> = parts.get(EuvUiPart::Empty);
         let Self {
             columns,
             rows,
             page_size,
+            max_height,
             selectable,
             searchable,
             filter: filter_opt,
@@ -478,6 +503,7 @@ impl EuvDataGrid {
             ..
         } = self;
         let per_page: usize = page_size.unwrap_or(DATAGRID_DEFAULT_PAGE_SIZE).max(1);
+        let resolved_max_height: f32 = max_height.unwrap_or(DATAGRID_DEFAULT_MAX_HEIGHT).max(48.0);
         let selectable: bool = selectable.unwrap_or(true);
         let searchable: bool = searchable.unwrap_or(true);
         let columns_rc: Rc<[EuvDataGridColumn]> = Rc::from(columns.as_slice());
@@ -1074,11 +1100,14 @@ impl EuvDataGrid {
             let geo: ThemeGeometry = live.get_geometry();
             style! {
                 Flex::Direction(FlexDirection::Column)
+                Flex::AlignItems(AlignItems::Start)
                 Width::Size(Length::Percent(100.0))
+                Height::Max(Length::Number(resolved_max_height))
                 Layout::Overflow(Overflow::Scroll)
                 Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
                 Paint::Radius(Length::Number(geo.get_radius_md()))
             }
+            .with_overrides(body_ov)
         };
         let table_col_style = move || -> Style {
             let hidden_now: Vec<String> = hidden_sig.get();
@@ -1095,6 +1124,7 @@ impl EuvDataGrid {
                 };
             style! {
                 Flex::Direction(FlexDirection::Column)
+                Flex::Shrink(FlexFactor::None)
                 Width::Size(Length::Percent(100.0))
                 Width::Min(Length::Number(total_w.max(240.0)))
             }

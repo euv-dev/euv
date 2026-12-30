@@ -1,6 +1,15 @@
 /// Avatar badge diameter for card assignees in logical pixels.
 pub(crate) const KANBAN_ASSIGNEE_AVATAR_SIZE: f32 = 24.0;
 
+/// Minimum logical width in pixels for each Kanban lane on expanded horizontal layouts before horizontal scrolling activates.
+pub(crate) const KANBAN_LANE_MIN_WIDTH: f32 = 280.0;
+
+/// Maximum logical height in pixels for each Kanban lane's scrollable card list.
+pub(crate) const KANBAN_LANE_MAX_HEIGHT: f32 = 420.0;
+
+/// Maximum logical height in pixels bounding the outer Kanban board scroll viewport.
+pub(crate) const KANBAN_BOARD_MAX_HEIGHT: f32 = 560.0;
+
 /// Priority badge label for `EuvKanbanPriority::Low`.
 pub(crate) const KANBAN_PRIO_LOW: &str = "Low";
 

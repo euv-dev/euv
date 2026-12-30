@@ -67,6 +67,9 @@ pub(crate) const LABEL_ZOOM_OUT: &str = "Zoom -";
 /// Button label increasing PDF viewer zoom.
 pub(crate) const LABEL_ZOOM_IN: &str = "Zoom +";
 
+/// Maximum logical height in pixels bounding the scrollable `EuvPdfViewer` page viewport.
+pub(crate) const PDF_PAGE_MAX_HEIGHT: f32 = 420.0;
+
 /// SVG element prefix for rectangle vector primitives.
 pub(crate) const SVG_TAG_RECT: &str = "rect";
 

@@ -1828,7 +1828,9 @@ fn dense_chart_overflows_inner_scroll_dataview_is_inset_and_fullscreen_scrolls_w
             "SeriesAlpha",
             EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vals.clone())),
         ));
-    assert!(EuvChartState::compute_min_content_size(&slider_probe_opt).get_width() <= 260.0);
+    let slider_probe_w: f32 =
+        EuvChartState::compute_min_content_size(&slider_probe_opt).get_width();
+    assert!(slider_probe_w > 260.0 && slider_probe_w < 500.0);
     let opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Dense Categories"))
         .toolbox(EuvChartToolbox::default())
@@ -4033,4 +4035,570 @@ fn echart_viewport_clip_and_narrow_card_containment_never_overflow() {
     assert!(chart_b.get_width() <= card_b.get_width() + 0.5);
     assert!(chart_b.right() <= card_b.right() + 0.5);
     assert!(chart_b.get_height() <= 245.0);
+}
+
+#[test]
+fn echart_non_fullscreen_2d_scroll_lazy_slider_all_series_and_inline_zoom() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let dense_cats: Vec<String> = (1..=24_usize)
+        .map(|idx: usize| format!("Month_{idx:02}"))
+        .collect();
+    let dense_vals: Vec<f32> = (1..=24_usize)
+        .map(|idx: usize| (idx as f32) * 15.0)
+        .collect();
+    let slider_dense_opt: EuvChartOption = EuvChartOption::default()
+        .data_zoom(EuvChartDataZoom::default().range(0.0, 100.0))
+        .x_axis(EuvChartAxis::category(dense_cats.clone()))
+        .y_axis(EuvChartAxis::default())
+        .add_series(EuvChartSeries::new(
+            "Revenue",
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(dense_vals.clone())),
+        ));
+    let slider_min_sz: Size = EuvChartState::compute_min_content_size(&slider_dense_opt);
+    assert!(
+        slider_min_sz.get_width() > 600.0,
+        "DataZoomKind::Slider must not blindly collapse dense chart min_w to 260.0, got {}",
+        slider_min_sz.get_width()
+    );
+    let deep_tree: EuvChartHierarchyNode = EuvChartHierarchyNode::branch(
+        "Root",
+        (0..4_usize)
+            .map(|b: usize| {
+                EuvChartHierarchyNode::branch(
+                    format!("Branch_{b}"),
+                    (0..4_usize)
+                        .map(|leaf: usize| {
+                            EuvChartHierarchyNode::leaf(format!("Leaf_{b}_{leaf}"), 10.0)
+                        })
+                        .collect(),
+                )
+            })
+            .collect(),
+    );
+    let tree_opt: EuvChartOption = EuvChartOption::default().add_series(EuvChartSeries::new(
+        "OrgTree",
+        EuvChartSeriesData::Tree(EuvChartTreeSeries::new(deep_tree)),
+    ));
+    let tree_min_sz: Size = EuvChartState::compute_min_content_size(&tree_opt);
+    assert!(
+        tree_min_sz.get_width() > 450.0 && tree_min_sz.get_height() > 420.0,
+        "dense Tree min_content_size must reflect depth and leaf count: {tree_min_sz:?}"
+    );
+    let funnel_opt: EuvChartOption = EuvChartOption::default().add_series(EuvChartSeries::new(
+        "Conversion",
+        EuvChartSeriesData::Funnel(EuvChartFunnelSeries::new(
+            (0..12_usize)
+                .map(|s: usize| EuvChartFunnelStage::new(format!("Stage_{s}"), 100.0 - s as f32))
+                .collect(),
+        )),
+    ));
+    let funnel_min_sz: Size = EuvChartState::compute_min_content_size(&funnel_opt);
+    assert!(
+        funnel_min_sz.get_height() > 400.0,
+        "dense Funnel min_content_size must scale with stage count: {funnel_min_sz:?}"
+    );
+    let radar_opt: EuvChartOption = EuvChartOption::default()
+        .radar(EuvChartRadar::new(
+            (0..10_usize)
+                .map(|i: usize| EuvChartRadarIndicator::new(format!("Metric_{i}"), 0.0, 100.0))
+                .collect(),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Scores",
+            EuvChartSeriesData::Radar(EuvChartRadarSeries::new(vec![EuvChartRadarItem::new(
+                "System A",
+                vec![80.0; 10],
+            )])),
+        ));
+    let radar_min_sz: Size = EuvChartState::compute_min_content_size(&radar_opt);
+    assert!(
+        radar_min_sz.get_width() > 400.0 && radar_min_sz.get_height() > 340.0,
+        "dense Radar min_content_size must scale with indicator count: {radar_min_sz:?}"
+    );
+    let mut heat_cells: Vec<EuvChartHeatmapCell> = Vec::new();
+    for x in 0..14_usize {
+        for y in 0..12_usize {
+            heat_cells.push(EuvChartHeatmapCell::new(x, y, ((x + y) * 7) as f32));
+        }
+    }
+    let lazy_shell: EuvChartOption = EuvChartOption::default()
+        .title(EuvChartTitle::new("Lazy Heatmap"))
+        .toolbox(EuvChartToolbox::default());
+    let lazy_loader: EuvChartOptionLoader = Rc::new(move || {
+        EuvChartOption::default()
+            .title(EuvChartTitle::new("Lazy Heatmap"))
+            .toolbox(EuvChartToolbox::default())
+            .x_axis(EuvChartAxis::category(
+                (0..14_usize).map(|x: usize| format!("X{x}")).collect(),
+            ))
+            .y_axis(EuvChartAxis::category(
+                (0..12_usize).map(|y: usize| format!("Y{y}")).collect(),
+            ))
+            .visual_map(EuvChartVisualMap::continuous(0.0, 180.0))
+            .add_series(EuvChartSeries::new(
+                "Density",
+                EuvChartSeriesData::Heatmap(EuvChartHeatmapSeries::new(heat_cells.clone())),
+            ))
+    });
+    let compact_pie_opt: EuvChartOption = EuvChartOption::default()
+        .title(EuvChartTitle::new("Zoomable Pie"))
+        .toolbox(EuvChartToolbox::default())
+        .add_series(EuvChartSeries::new(
+            "Share",
+            EuvChartSeriesData::Pie(EuvChartPieSeries::new(vec![
+                EuvChartPieSlice::new("Alpha", 40.0),
+                EuvChartPieSlice::new("Beta", 35.0),
+                EuvChartPieSlice::new("Gamma", 25.0),
+            ])),
+        ));
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 760).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("headless app");
+    let lazy_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let pie_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let lazy_c: Rc<Cell<NodeId>> = Rc::clone(&lazy_slot);
+    let pie_c: Rc<Cell<NodeId>> = Rc::clone(&pie_slot);
+    let _: NodeId = app.mount(move || {
+        let lazy_node: NodeId = EuvEChart::new(lazy_shell, tokens)
+            .option_loader(lazy_loader)
+            .style(style! {
+                Width::Size(Length::Number(360.0))
+                Height::Size(Length::Number(240.0))
+            })
+            .mount();
+        let pie_node: NodeId = EuvEChart::new(compact_pie_opt, tokens)
+            .style(style! {
+                Width::Size(Length::Number(360.0))
+                Height::Size(Length::Number(240.0))
+            })
+            .mount();
+        lazy_c.set(lazy_node);
+        pie_c.set(pie_node);
+        let root_st: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(380.0))
+            Height::Size(Length::Number(740.0))
+            Space::Gap(Length::Number(12.0))
+            Space::Padding(Edges::all(8.0))
+        };
+        view! {
+            scroll {
+                style: root_st
+                { lazy_node }
+                { pie_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("frame 1");
+    let _: FrameStats = app.step_frame().expect("frame 2 after lazy resize");
+    let find_first_scroll: fn(&App, NodeId) -> (NodeId, f32, f32, Point) =
+        |host: &App, root_id: NodeId| -> (NodeId, f32, f32, Point) {
+            host.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let mut stack: Vec<NodeId> = vec![root_id];
+                    while let Some(nid) = stack.pop() {
+                        if let Some(node) = tree.get_node(nid) {
+                            if !node.get_alive() || matches!(node.get_kind(), NodeKind::Portal) {
+                                continue;
+                            }
+                            if matches!(node.get_kind(), NodeKind::ScrollView) {
+                                let lb: LayoutBox = node.get_layout_box();
+                                let mx: f32 = (lb.get_content_size().get_width()
+                                    - lb.get_content_bounds().get_width())
+                                .max(0.0);
+                                let my: f32 = (lb.get_content_size().get_height()
+                                    - lb.get_content_bounds().get_height())
+                                .max(0.0);
+                                let sb: Rect = tree.node_screen_bounds(nid).unwrap_or_default();
+                                return (
+                                    nid,
+                                    mx,
+                                    my,
+                                    Point::new(
+                                        sb.get_x() + sb.get_width() * 0.5,
+                                        sb.get_y() + sb.get_height() * 0.5,
+                                    ),
+                                );
+                            }
+                            for ch in tree.children_iter(nid).rev() {
+                                stack.push(ch);
+                            }
+                        }
+                    }
+                    (NodeId::default(), 0.0, 0.0, Point::default())
+                },
+                (NodeId::default(), 0.0, 0.0, Point::default()),
+            )
+        };
+    let (lazy_sv, lazy_mx, lazy_my, lazy_pt): (NodeId, f32, f32, Point) =
+        find_first_scroll(&app, lazy_slot.get());
+    assert!(
+        lazy_mx > 100.0 && lazy_my > 100.0,
+        "lazy option_loader must update chart_canvas min_width/min_height for 2D scroll: mx={lazy_mx}, my={lazy_my}"
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(lazy_pt.get_x(), lazy_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(70.0, 70.0)));
+    let _: FrameStats = app.step_frame().expect("lazy scroll");
+    let lazy_off: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(lazy_sv)
+                .expect("sv")
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(
+        lazy_off.get_x() > 25.0 && lazy_off.get_y() > 25.0,
+        "lazy EuvEChart wheel scroll must move both X and Y: {lazy_off:?}"
+    );
+    let pie_zoom_in: Point = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                let mut stack: Vec<NodeId> = vec![pie_slot.get()];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if !node.get_alive() || matches!(node.get_kind(), NodeKind::Portal) {
+                            continue;
+                        }
+                        if node
+                            .a11y_props_ref()
+                            .is_some_and(|p: &A11yProps| p.get_label() == "Zoom In")
+                            && let Some(b) = tree.node_screen_bounds(nid)
+                        {
+                            return Some(Point::new(
+                                b.get_x() + b.get_width() * 0.5,
+                                b.get_y() + b.get_height() * 0.5,
+                            ));
+                        }
+                        for ch in tree.children_iter(nid) {
+                            stack.push(ch);
+                        }
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("inline EuvEChart must expose Zoom In button");
+    click_chart_point(&mut app, pie_zoom_in);
+    click_chart_point(&mut app, pie_zoom_in);
+    let (pie_sv, pie_mx, pie_my, pie_pt): (NodeId, f32, f32, Point) =
+        find_first_scroll(&app, pie_slot.get());
+    assert!(
+        pie_mx > 80.0 && pie_my > 60.0,
+        "inline zoomed EuvEChart must scroll in 2D: mx={pie_mx}, my={pie_my}"
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(pie_pt.get_x(), pie_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(50.0, 50.0)));
+    let _: FrameStats = app.step_frame().expect("pie zoomed scroll");
+    let pie_off: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(pie_sv)
+                .expect("sv")
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(
+        pie_off.get_x() > 20.0 && pie_off.get_y() > 20.0,
+        "inline zoomed EuvEChart must move both X and Y on wheel scroll: {pie_off:?}"
+    );
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn shadcn_chart_and_data_table_non_fullscreen_2d_scroll() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let points: Vec<EuvChartPoint> = (1..=24_usize)
+        .map(|idx: usize| EuvChartPoint::new(format!("Item_{idx:02}"), (idx as f32) * 12.0))
+        .collect();
+    let dt_headers: Vec<String> = (1..=8_usize)
+        .map(|col: usize| format!("Column_{col:02}"))
+        .collect();
+    let dt_rows: Vec<Vec<String>> = (1..=24_usize)
+        .map(|row: usize| {
+            (1..=8_usize)
+                .map(|col: usize| format!("DataRow_{row:02}_Col_{col:02}"))
+                .collect()
+        })
+        .collect();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 820).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("headless app");
+    let chart_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let dt_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let chart_c: Rc<Cell<NodeId>> = Rc::clone(&chart_slot);
+    let dt_c: Rc<Cell<NodeId>> = Rc::clone(&dt_slot);
+    let _: NodeId = app.mount(move || {
+        let ch: NodeId = EuvChart::new(
+            "Dense Bar Metrics".to_string(),
+            EuvChartKind::Bar,
+            points,
+            tokens,
+        )
+        .mount();
+        let dt: NodeId = EuvDataTable::new(dt_headers, dt_rows, tokens).mount();
+        chart_c.set(ch);
+        dt_c.set(dt);
+        let root_st: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(380.0))
+            Height::Size(Length::Number(800.0))
+            Space::Gap(Length::Number(12.0))
+            Space::Padding(Edges::all(8.0))
+        };
+        view! {
+            scroll {
+                style: root_st
+                { ch }
+                { dt }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("frame");
+    let wid: WindowId = app.get_window_state().get_id();
+    for (name, root_id) in [
+        ("EuvChart", chart_slot.get()),
+        ("EuvDataTable", dt_slot.get()),
+    ] {
+        let (sv_id, max_x, max_y, hit_pt): (NodeId, f32, f32, Point) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut stack: Vec<NodeId> = vec![root_id];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if !node.get_alive() {
+                            continue;
+                        }
+                        if matches!(node.get_kind(), NodeKind::ScrollView) {
+                            let lb: LayoutBox = node.get_layout_box();
+                            let mx: f32 = (lb.get_content_size().get_width()
+                                - lb.get_content_bounds().get_width())
+                            .max(0.0);
+                            let my: f32 = (lb.get_content_size().get_height()
+                                - lb.get_content_bounds().get_height())
+                            .max(0.0);
+                            let sb: Rect = tree.node_screen_bounds(nid).unwrap_or_default();
+                            return (
+                                nid,
+                                mx,
+                                my,
+                                Point::new(
+                                    sb.get_x() + sb.get_width() * 0.5,
+                                    sb.get_y() + sb.get_height() * 0.5,
+                                ),
+                            );
+                        }
+                        for ch in tree.children_iter(nid).rev() {
+                            stack.push(ch);
+                        }
+                    }
+                }
+                (NodeId::default(), 0.0, 0.0, Point::default())
+            },
+            (NodeId::default(), 0.0, 0.0, Point::default()),
+        );
+        assert_ne!(sv_id, NodeId::default(), "{name} must mount a ScrollView");
+        assert!(
+            max_x > 40.0 && max_y > 30.0,
+            "{name} must support non-fullscreen 2D scroll: mx={max_x}, my={max_y}"
+        );
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(hit_pt.get_x(), hit_pt.get_y()),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(50.0, 50.0)));
+        let _: FrameStats = app.step_frame().expect("scroll");
+        let off: Point = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(sv_id)
+                    .expect("sv")
+                    .get_layout_box()
+                    .get_scroll_offset()
+            },
+            Point::default(),
+        );
+        assert!(
+            off.get_x() > 15.0 && off.get_y() > 15.0,
+            "{name} wheel scroll must move both X and Y: {off:?}"
+        );
+    }
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn compute_chart_min_content_size_covers_all_series_layouts_and_overlays() {
+    let empty_sankey_opt: EuvChartOption =
+        EuvChartOption::default().add_series(EuvChartSeries::new(
+            "EmptySankey",
+            EuvChartSeriesData::Sankey(EuvChartSankeySeries::new(Vec::new(), Vec::new())),
+        ));
+    let empty_sankey_sz: Size = EuvChartState::compute_min_content_size(&empty_sankey_opt);
+    assert!(empty_sankey_sz.get_width() >= 380.0);
+    let mut sk_n0: EuvChartSankeyNode = EuvChartSankeyNode::new("SrcA");
+    sk_n0.set_depth(Some(0));
+    let mut sk_n1: EuvChartSankeyNode = EuvChartSankeyNode::new("MidA");
+    sk_n1.set_depth(Some(2));
+    let mut sk_n2: EuvChartSankeyNode = EuvChartSankeyNode::new("MidB");
+    sk_n2.set_depth(Some(2));
+    let mut sk_n3: EuvChartSankeyNode = EuvChartSankeyNode::new("MidC");
+    sk_n3.set_depth(Some(2));
+    let depth_sankey_opt: EuvChartOption =
+        EuvChartOption::default().add_series(EuvChartSeries::new(
+            "DepthSankey",
+            EuvChartSeriesData::Sankey(EuvChartSankeySeries::new(
+                vec![sk_n0, sk_n1, sk_n2, sk_n3],
+                Vec::new(),
+            )),
+        ));
+    let depth_sankey_sz: Size = EuvChartState::compute_min_content_size(&depth_sankey_opt);
+    assert!(depth_sankey_sz.get_height() >= 220.0);
+    let scatter_pts: Vec<EuvChartScatterPoint> = (0..30_usize)
+        .map(|i: usize| EuvChartScatterPoint::new(i as f32, (i * 2) as f32))
+        .collect();
+    let multi_cartesian_opt: EuvChartOption = EuvChartOption::default()
+        .x_axis(EuvChartAxis::category(
+            (0..10_usize).map(|i: usize| format!("C{i}")).collect(),
+        ))
+        .y_axis(EuvChartAxis::default())
+        .add_series(EuvChartSeries::new(
+            "B1",
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![1.0; 10])),
+        ))
+        .add_series(EuvChartSeries::new(
+            "B2",
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![2.0; 10])),
+        ))
+        .add_series(EuvChartSeries::new(
+            "B3",
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![3.0; 10])),
+        ))
+        .add_series(EuvChartSeries::new(
+            "B4",
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![4.0; 10])),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Pic",
+            EuvChartSeriesData::PictorialBar(EuvChartPictorialBarSeries::new(
+                vec![5.0; 12],
+                EuvChartSymbol::Diamond,
+            )),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Cust",
+            EuvChartSeriesData::Custom(EuvChartCustomSeries::new(
+                vec![6.0; 14],
+                |_: Rect, _: &EuvChartCustomDrawContext, _: &mut DisplayList| {},
+            )),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Sc",
+            EuvChartSeriesData::Scatter(EuvChartScatterSeries::new(scatter_pts)),
+        ));
+    let multi_cart_sz: Size = EuvChartState::compute_min_content_size(&multi_cartesian_opt);
+    assert!(multi_cart_sz.get_width() > 900.0);
+    assert!(multi_cart_sz.get_height() >= 340.0);
+    let mut vert_cal: EuvChartCalendar = EuvChartCalendar::new(2026, 30);
+    vert_cal.set_orient(EuvChartOrient::Vertical);
+    let polar_cfg: EuvChartPolar = EuvChartPolar::new(
+        EuvChartAxis::category((0..12_usize).map(|i: usize| format!("A{i}")).collect()),
+        EuvChartAxis::default(),
+    );
+    let tree_root: EuvChartHierarchyNode = EuvChartHierarchyNode::branch(
+        "Root",
+        vec![
+            EuvChartHierarchyNode::leaf("L1", 10.0),
+            EuvChartHierarchyNode::leaf("L2", 20.0),
+            EuvChartHierarchyNode::leaf("L3", 30.0),
+            EuvChartHierarchyNode::leaf("L4", 40.0),
+        ],
+    );
+    let mut pie_series: EuvChartPieSeries = EuvChartPieSeries::new(
+        (0..7_usize)
+            .map(|i: usize| EuvChartPieSlice::new(format!("P{i}"), (i + 1) as f32))
+            .collect(),
+    );
+    pie_series.set_show_labels(true);
+    let mut gauge_series: EuvChartGaugeSeries = EuvChartGaugeSeries::new(72.0, 0.0, 100.0);
+    gauge_series.set_split_number(12);
+    let river_pts: Vec<EuvChartThemeRiverPoint> = vec![
+        EuvChartThemeRiverPoint::new(1.0, 10.0, "Alpha".to_string()),
+        EuvChartThemeRiverPoint::new(1.0, 12.0, "Beta".to_string()),
+        EuvChartThemeRiverPoint::new(2.0, 15.0, "Alpha".to_string()),
+        EuvChartThemeRiverPoint::new(3.0, 18.0, "Gamma".to_string()),
+        EuvChartThemeRiverPoint::new(4.0, 20.0, "Delta".to_string()),
+        EuvChartThemeRiverPoint::new(5.0, 22.0, "Alpha".to_string()),
+    ];
+    let arcs: Vec<EuvChartFlowArc> = (0..10_usize)
+        .map(|i: usize| {
+            EuvChartFlowArc::new(
+                format!("F{i}"),
+                format!("T{i}"),
+                (i as f32, 0.0),
+                ((i + 1) as f32, 10.0),
+                5.0,
+            )
+        })
+        .collect();
+    let mut vm_vert: EuvChartVisualMap = EuvChartVisualMap::piecewise(vec![
+        EuvChartVisualPiece::new(Some(0.0), Some(50.0), "Low", Color::hex(0x22C55E)),
+        EuvChartVisualPiece::new(Some(50.0), Some(100.0), "High", Color::hex(0xEF4444)),
+    ]);
+    vm_vert.set_orient(EuvChartOrient::Vertical);
+    let rich_opt: EuvChartOption = EuvChartOption::default()
+        .calendar(vert_cal)
+        .polar(polar_cfg)
+        .legend(EuvChartLegend::at(EuvChartPosition::Right).items(vec![
+            "One".to_string(),
+            "Two".to_string(),
+            "Three".to_string(),
+        ]))
+        .visual_map(vm_vert)
+        .add_series(EuvChartSeries::new(
+            "TreeTB",
+            EuvChartSeriesData::Tree(
+                EuvChartTreeSeries::new(tree_root).layout(EuvChartTreeLayout::OrthogonalTopBottom),
+            ),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Pie",
+            EuvChartSeriesData::Pie(pie_series),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Gauge",
+            EuvChartSeriesData::Gauge(gauge_series),
+        ))
+        .add_series(EuvChartSeries::new(
+            "River",
+            EuvChartSeriesData::ThemeRiver(EuvChartThemeRiverSeries::new(river_pts)),
+        ))
+        .add_series(EuvChartSeries::new(
+            "Arcs",
+            EuvChartSeriesData::Lines(
+                EuvChartLinesSeries::new(arcs)
+                    .coordinate_system(EuvChartCoordinateSystem::Cartesian2d),
+            ),
+        ));
+    let rich_sz: Size = EuvChartState::compute_min_content_size(&rich_opt);
+    assert!(rich_sz.get_width() > 500.0);
+    assert!(rich_sz.get_height() > 500.0);
 }

@@ -227,7 +227,7 @@ pub enum CodeLang {
 /// Sizing policy controlling how `EuvCodeBlock` expands or constrains its inline width and height.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum EuvCodeBlockSizeMode {
-    /// Automatically expands width and height to display the full code block without cramped fixed-height clipping while staying bounded inside constrained parent cards or viewports with smooth horizontal scrolling.
+    /// Shrink-wraps short code blocks to exact content height while capping tall blocks at `max_height` (`360px` default) with simultaneous vertical and horizontal scrolling and >64-line virtualization.
     #[default]
     AutoExpand,
     /// Expands height automatically to show all lines without vertical clipping while constraining width to the parent container with full-area horizontal scrolling.

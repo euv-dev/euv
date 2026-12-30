@@ -35,9 +35,9 @@ pub(crate) struct SidebarNavEntry<'a> {
     /// Canonical page route used to mark the active link.
     #[get(pub(crate), type(copy))]
     pub(crate) route: &'a str,
-    /// Optional pre-rendered section header HTML emitted before this entry when a section starts.
-    #[get(pub(crate))]
-    pub(crate) section_header_html: Option<String>,
+    /// Section category label used to compute headers dynamically on filtered slices.
+    #[get(pub(crate), type(copy))]
+    pub(crate) section: &'a str,
     /// Pre-escaped link suffix (`"<href>\"><title></a>"`) appended after the open anchor prefix.
     #[get(pub(crate))]
     pub(crate) link_tail_html: String,
@@ -55,6 +55,9 @@ pub(crate) struct PageRenderContext<'a> {
     /// Precomputed recursive directory catalog tree shared across all pages.
     #[get(pub(crate), type(copy))]
     pub(crate) catalog_tree: &'a [DocCatalogNode],
+    /// Effective normalized or depth-aware base URL prefix for the active page.
+    #[get(pub(crate), type(copy))]
+    pub(crate) effective_base: &'a str,
     /// Pre-escaped site title string.
     #[get(pub(crate), type(copy))]
     pub(crate) site_title_escaped: &'a str,
@@ -96,6 +99,8 @@ pub(crate) struct MarkdownRenderState<'a> {
     pub(crate) seen_slugs: BTreeMap<String, usize>,
     /// Whether the leading H1 matching `page.title` has already been skipped.
     pub(crate) skipped_title_h1: bool,
+    /// Per-page counter suffixing inline SVG marker definitions to prevent DOM ID collisions.
+    pub(crate) diagram_counter: usize,
     /// Destination HTML buffer.
     pub(crate) out: &'a mut String,
 }

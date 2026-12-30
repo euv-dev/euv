@@ -1,10 +1,21 @@
 use super::*;
 
+/// Classification of a `/api/page-artifacts` HTTP probe distinguishing DevHub responses from absent static hosts.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum DocsCatalogProbeOutcome {
+    /// Origin returned a valid DevHub JSON catalog payload.
+    Available(Vec<DocsCatalogArtifact>),
+    /// Origin does not host DevHub (`/api/page-artifacts` absent, 404/405/501, or HTML SPA fallback).
+    NotHosted,
+    /// Origin is a DevHub endpoint that returned an explicit JSON error or malformed payload.
+    Error(String),
+}
+
 /// Non-reentrant browser DOM event buffered while `WEB_DOCS_RUNTIME` is borrowed mid-frame or mid-callback.
 #[cfg(target_arch = "wasm32")]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum WebDocsDeferredEvent {
-    /// Deferred pointer press/release/cancel with touch/pressure metadata.
+    /// Deferred pointer press/release/cancel with touch/pressure/button metadata.
     Pointer {
         /// Event kind (`1` down, `2` up, `3` cancel).
         kind: u8,
@@ -18,6 +29,8 @@ pub(crate) enum WebDocsDeferredEvent {
         pos_y: f32,
         /// Normalized pressure (`0.0..=1.0`).
         pressure: f32,
+        /// DOM `MouseEvent.button` (`0` primary, `1` auxiliary, `2` secondary).
+        button: u8,
     },
     /// Deferred keyboard event with modifier flags.
     KeyDown {
@@ -52,7 +65,7 @@ pub(crate) enum WebDocsListener {
         /// Registered DOM event names removed on drop.
         events: &'static [&'static str],
         /// Owned JavaScript-callable closure kept alive until drop.
-        closure: Closure<dyn FnMut(web_sys::Event)>,
+        closure: Closure<dyn FnMut(JsValue)>,
     },
     /// Listener attached to the active browser `Document` for one or more DOM event names.
     Document {
@@ -61,7 +74,7 @@ pub(crate) enum WebDocsListener {
         /// Registered DOM event names removed on drop.
         events: &'static [&'static str],
         /// Owned JavaScript-callable closure kept alive until drop.
-        closure: Closure<dyn FnMut(web_sys::Event)>,
+        closure: Closure<dyn FnMut(JsValue)>,
     },
     /// Listener attached to a browser `MediaQueryList` for one or more DOM event names.
     MediaQuery {
@@ -70,6 +83,6 @@ pub(crate) enum WebDocsListener {
         /// Registered DOM event names removed on drop.
         events: &'static [&'static str],
         /// Owned JavaScript-callable closure kept alive until drop.
-        closure: Closure<dyn FnMut(web_sys::Event)>,
+        closure: Closure<dyn FnMut(JsValue)>,
     },
 }

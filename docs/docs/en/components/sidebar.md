@@ -3,58 +3,47 @@ title: Sidebar
 order: 52
 ---
 
-The column that carries the navigation of an application.
+A vertical sidebar navigation list (`EuvSidebarNav`) built from `EuvNavItem` descriptors with optional section headings and reactive route highlighting.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
+```
+
+## Declarative Macro Usage
+
+```rust
+let active_route: Signal<String> = Signal::new("/overview".to_string());
+let items: Vec<EuvNavItem> = vec![
+    EuvNavItem::new("/overview".to_string(), "Overview".to_string()).section("WORKSPACE"),
+    EuvNavItem::new("/settings".to_string(), "Settings".to_string()).section("WORKSPACE"),
+];
+view! {
+    EuvSidebarNav {
+        items: items
+        active_route: active_route
+        tokens: tokens
+    }
+}
 ```
 
 ## Composition
 
 ```text
-SidebarProvider
-├── Sidebar
-├── SidebarHeader
-├── SidebarContent
-├── SidebarGroup
-├── SidebarGroupLabel
-├── SidebarGroupAction
-├── SidebarGroupContent
-├── SidebarMenu
-├── SidebarMenuItem
-├── SidebarMenuButton
-├── SidebarMenuAction
-├── SidebarMenuBadge
-├── SidebarMenuSub
-├── SidebarMenuSubItem
-├── SidebarFooter
-├── SidebarRail
-├── SidebarInset
-├── SidebarTrigger
+EuvSidebarNav
+├── Sidebar Column (EuvUiPart::Root, EuvUiPart::Sidebar)
+├── Category Section Header (EuvUiPart::Header)
+├── Navigation Item Row (EuvUiPart::Item, EuvUiPart::ActiveItem, EuvUiPart::ItemHover)
+└── Active Indicator & Label (EuvUiPart::Indicator, EuvUiPart::Label, EuvUiPart::Text)
 ```
 
 ## Parts
 
-| Part                | Component                   | Slot                    |
-| ------------------- | --------------------------- | ----------------------- |
-| Sidebar             | `euv_sidebar`               | `sidebar`               |
-| SidebarContent      | `euv_sidebar_content`       | `sidebar-content`       |
-| SidebarFooter       | `euv_sidebar_footer`        | `sidebar-footer`        |
-| SidebarGroup        | `euv_sidebar_item`          | `sidebar-group`         |
-| SidebarGroupAction  | `euv_sidebar_group_action`  | `sidebar-group-action`  |
-| SidebarGroupContent | `euv_sidebar_group_content` | `sidebar-group-content` |
-| SidebarGroupLabel   | `euv_sidebar_group_label`   | `sidebar-group-label`   |
-| SidebarHeader       | `euv_sidebar_header`        | `sidebar-header`        |
-| SidebarInset        | `euv_sidebar_inset`         | `sidebar-inset`         |
-| SidebarMenu         | `euv_sidebar_menu`          | `sidebar-menu`          |
-| SidebarMenuAction   | `euv_sidebar_menu_action`   | `sidebar-menu-action`   |
-| SidebarMenuBadge    | `euv_sidebar_menu_badge`    | `sidebar-menu-badge`    |
-| SidebarMenuButton   | `euv_sidebar_item`          | `sidebar-menu-button`   |
-| SidebarMenuItem     | `euv_sidebar_menu_item`     | `sidebar-menu-item`     |
-| SidebarMenuSub      | `euv_sidebar_menu_sub`      | `sidebar-menu-sub`      |
-| SidebarMenuSubItem  | `euv_sidebar_menu_sub_item` | `sidebar-menu-sub-item` |
-| SidebarProvider     | `euv_sidebar_provider`      | `sidebar-provider`      |
-| SidebarRail         | `euv_sidebar_rail`          | `sidebar-rail`          |
-| SidebarTrigger      | `euv_sidebar_trigger`       | `sidebar-trigger`       |
+| Part                     | Export / Slot                                                      | Purpose                                                                                                |
+| ------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| Sidebar Nav              | `EuvSidebarNav`                                                    | Vertical route navigation sidebar (`items: Vec<EuvNavItem>`, `active_route: Signal<String>`, `tokens`) |
+| Nav Item                 | `EuvNavItem`                                                       | Navigation destination descriptor (`path`, `label`, optional `.section(...)` group heading)            |
+| Root / Sidebar / Header  | `EuvUiPart::Root`, `EuvUiPart::Sidebar`, `EuvUiPart::Header`       | Outer sidebar container and section heading slots                                                      |
+| Item / Active / Hover    | `EuvUiPart::Item`, `EuvUiPart::ActiveItem`, `EuvUiPart::ItemHover` | Navigation row surface and state override slots                                                        |
+| Indicator / Label / Text | `EuvUiPart::Indicator`, `EuvUiPart::Label`, `EuvUiPart::Text`      | Active route marker and item label typography slots                                                    |

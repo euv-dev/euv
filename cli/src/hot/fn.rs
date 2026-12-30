@@ -274,12 +274,18 @@ pub(crate) fn start_dev_server_with_hook(
     if !is_process_target {
         fs::create_dir_all(config.get_out_dir())?;
     }
+    let docs_uses_wasm: bool =
+        config.get_target() == DevTargetArg::Docs && should_build_docs_wasm(&config);
+    let effective_spa_fallback: bool = if config.get_target() == DevTargetArg::Docs {
+        docs_uses_wasm && config.get_spa_fallback()
+    } else {
+        config.get_spa_fallback()
+    };
+    let hmr_endpoint: String = hmr_endpoint_for_base(config.get_base_url());
     let mut initial_pages: usize = 0;
     let mode_label: String = match config.get_target() {
         DevTargetArg::Docs => {
-            let docs_opts: DocsBuildOptions = docs_options_for_dev(&config);
-            let report: GeneratedSiteReport =
-                build_docs_site(config.get_src_dir(), config.get_out_dir(), &docs_opts)?;
+            let report: GeneratedSiteReport = build_docs_for_dev(&config)?;
             initial_pages = report.get_page_count();
             MODE_LABEL_DOCS.to_string()
         }
@@ -337,7 +343,7 @@ pub(crate) fn start_dev_server_with_hook(
         base_url: config.get_base_url().clone(),
         enable_ota: config.get_enable_ota(),
         coop_coep: config.get_coop_coep(),
-        spa_fallback: config.get_spa_fallback(),
+        spa_fallback: effective_spa_fallback,
         ota_store: ota_store.clone(),
         server_url: server_url.clone(),
         advertised_urls,
@@ -358,6 +364,7 @@ pub(crate) fn start_dev_server_with_hook(
         address,
         out_dir: config.get_out_dir().clone(),
         mode: mode_label,
+        hmr_endpoint,
         page_count: initial_pages,
         ota_store,
         ota_project,
@@ -420,6 +427,355 @@ pub(crate) fn run_dev_blocking_with_hook(
     Ok(report)
 }
 
+/// Normalizes a configured base URL into a bare path segment without leading or trailing slashes.
+///
+/// # Arguments
+///
+/// - `&str` - Configured base URL prefix (for example `""`, `"/"`, `"./"`, or `"/euv/"`).
+///
+/// # Returns
+///
+/// - `&str` - Trimmed non-root prefix segment, or empty string for root hosting.
+#[must_use]
+fn normalize_base_segment(base_url: &str) -> &str {
+    let trimmed: &str = base_url.trim().trim_matches('/');
+    if trimmed == DOT_CURRENT_DIR {
+        ""
+    } else {
+        trimmed
+            .trim_start_matches(DOT_SLASH_PREFIX)
+            .trim_matches('/')
+    }
+}
+
+/// Computes the SSE HMR endpoint path prefixed with `base_url` when configured.
+///
+/// # Arguments
+///
+/// - `&str` - Configured base URL prefix.
+///
+/// # Returns
+///
+/// - `String` - Normalized HMR endpoint path (`"/__euv_hmr"` or `"/<base>/__euv_hmr"`).
+#[must_use]
+fn hmr_endpoint_for_base(base_url: &str) -> String {
+    let normalized: &str = normalize_base_segment(base_url);
+    if normalized.is_empty() {
+        HMR_ENDPOINT.to_string()
+    } else {
+        format!("/{normalized}{HMR_ENDPOINT}")
+    }
+}
+
+/// Determines whether docs dev/watch mode should build a multi-locale WASM site instead of static HTML.
+///
+/// # Arguments
+///
+/// - `&DevServerConfig` - Active dev server configuration.
+///
+/// # Returns
+///
+/// - `bool` - `true` when WASM site bundling should be invoked.
+#[must_use]
+fn should_build_docs_wasm(config: &DevServerConfig) -> bool {
+    if config.get_docs_static_html() {
+        return false;
+    }
+    if config.get_docs_wasm() {
+        return true;
+    }
+    let config_prefers_wasm: bool = load_euv_config(config.get_src_dir())
+        .ok()
+        .flatten()
+        .is_some_and(|loaded: LoadedEuvConfig| loaded.get_config().get_docs().get_wasm());
+    let has_multilocale_frontmatter: bool = DocSiteConfig::load(config.get_src_dir())
+        .is_some_and(|site_cfg: DocSiteConfig| !site_cfg.get_locales().is_empty());
+    config_prefers_wasm || has_multilocale_frontmatter
+}
+
+/// Rebuilds documentation for dev/watch mode, routing to multi-locale WASM or pruning static HTML as configured.
+///
+/// # Arguments
+///
+/// - `&DevServerConfig` - Active dev server configuration.
+///
+/// # Returns
+///
+/// - `io::Result<GeneratedSiteReport>` - Summary of generated pages or build error.
+fn build_docs_for_dev(config: &DevServerConfig) -> io::Result<GeneratedSiteReport> {
+    if should_build_docs_wasm(config) {
+        let report: GeneratedSiteReport = DocsBuildOptions::build_multilocale_wasm_site(
+            config.get_src_dir(),
+            config.get_out_dir(),
+            config.get_release(),
+            config.try_get_docs_locale().as_deref(),
+        )?;
+        let hmr_path: String = hmr_endpoint_for_base(config.get_base_url());
+        inject_hmr_into_wasm_docs_shells(config.get_out_dir(), &hmr_path)?;
+        return Ok(report);
+    }
+    let docs_opts: DocsBuildOptions = docs_options_for_dev(config);
+    build_docs_site_pruning(config.get_src_dir(), config.get_out_dir(), &docs_opts)
+}
+
+/// Injects the dev SSE HMR client snippet into generated root and locale WASM shell HTML files.
+///
+/// # Arguments
+///
+/// - `&Path` - Root WASM documentation output directory.
+/// - `&str` - Active SSE HMR endpoint URL path.
+///
+/// # Returns
+///
+/// - `io::Result<()>` - Injection result.
+pub(crate) fn inject_hmr_into_wasm_docs_shells(
+    out_dir: &Path,
+    hmr_endpoint: &str,
+) -> io::Result<()> {
+    let mut dirs: Vec<PathBuf> = vec![out_dir.to_path_buf()];
+    if let Ok(entries) = fs::read_dir(out_dir) {
+        for entry_res in entries {
+            let Ok(entry) = entry_res else {
+                continue;
+            };
+            let name: OsString = entry.file_name();
+            if name.to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let path: PathBuf = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            }
+        }
+    }
+    for dir in dirs.into_iter() {
+        for file_name in [INDEX_HTML_NAME, NOT_FOUND_HTML_NAME] {
+            let candidate: PathBuf = dir.join(file_name);
+            if candidate.is_file() {
+                let raw: String = fs::read_to_string(&candidate)?;
+                let injected: String = inject_dev_hmr_into_html(&raw, hmr_endpoint);
+                fs::write(&candidate, injected)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Builds static docs through a clean staging directory, replacing updated artifacts and pruning stale deleted `.html` pages and empty route directories.
+///
+/// # Arguments
+///
+/// - `&Path` - Documentation Markdown source directory.
+/// - `&Path` - Served static output directory.
+/// - `&DocsBuildOptions` - Documentation build options.
+///
+/// # Returns
+///
+/// - `io::Result<GeneratedSiteReport>` - Summary report pointing at `out_dir` or build error.
+fn build_docs_site_pruning(
+    src_dir: &Path,
+    out_dir: &Path,
+    options: &DocsBuildOptions,
+) -> io::Result<GeneratedSiteReport> {
+    fs::create_dir_all(out_dir)?;
+    let stage_dir: PathBuf = out_dir.join(DOCS_STAGE_DIR_NAME);
+    if stage_dir.exists() {
+        fs::remove_dir_all(&stage_dir)?;
+    }
+    fs::create_dir_all(&stage_dir)?;
+    let report: GeneratedSiteReport = match build_docs_site(src_dir, &stage_dir, options) {
+        Ok(rep) => rep,
+        Err(err) => {
+            drop(fs::remove_dir_all(&stage_dir));
+            return Err(err);
+        }
+    };
+    if let (Ok(canon_src), Ok(canon_out)) = (fs::canonicalize(src_dir), fs::canonicalize(out_dir))
+        && let Ok(rel_out) = canon_out.strip_prefix(&canon_src)
+        && !rel_out.as_os_str().is_empty()
+    {
+        let mirrored: PathBuf = stage_dir.join(rel_out);
+        if mirrored.is_dir() {
+            drop(fs::remove_dir_all(&mirrored));
+        }
+    }
+    let mut produced_html: BTreeSet<PathBuf> = BTreeSet::new();
+    sync_staged_docs_dir(&stage_dir, &stage_dir, out_dir, &mut produced_html)?;
+    drop(fs::remove_dir_all(&stage_dir));
+    prune_stale_docs_html(out_dir, out_dir, &produced_html)?;
+    let _: bool = prune_empty_docs_dirs(out_dir, out_dir)?;
+    let index_path: PathBuf = out_dir.join(DOCS_SEARCH_INDEX_NAME);
+    Ok(GeneratedSiteReport::new(
+        report.get_page_count(),
+        report.get_generated_at().clone(),
+        index_path.display().to_string(),
+    ))
+}
+
+/// Atomically moves a staged output file into its destination path, falling back to copy + delete across filesystems.
+///
+/// # Arguments
+///
+/// - `&Path` - Source file path inside the staging directory.
+/// - `&Path` - Final destination file path inside the served output directory.
+///
+/// # Returns
+///
+/// - `io::Result<()>` - Replacement result.
+fn replace_staged_file(staged_file: &Path, dest_file: &Path) -> io::Result<()> {
+    if let Some(parent) = dest_file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if fs::rename(staged_file, dest_file).is_err() {
+        let _: u64 = fs::copy(staged_file, dest_file)?;
+        fs::remove_file(staged_file)?;
+    }
+    Ok(())
+}
+
+/// Recursively syncs all staged docs outputs into `out_dir` while recording every generated `.html` relative path.
+///
+/// # Arguments
+///
+/// - `&Path` - Root staging directory path.
+/// - `&Path` - Current staging subdirectory being walked.
+/// - `&Path` - Root served output directory.
+/// - `&mut BTreeSet<PathBuf>` - Accumulator of relative `.html` paths produced by the latest build.
+///
+/// # Returns
+///
+/// - `io::Result<()>` - Sync result.
+fn sync_staged_docs_dir(
+    stage_root: &Path,
+    cur_dir: &Path,
+    out_dir: &Path,
+    produced_html: &mut BTreeSet<PathBuf>,
+) -> io::Result<()> {
+    for entry_res in fs::read_dir(cur_dir)? {
+        let entry: DirEntry = entry_res?;
+        let path: PathBuf = entry.path();
+        if path.is_dir() {
+            sync_staged_docs_dir(stage_root, &path, out_dir, produced_html)?;
+        } else if path.is_file()
+            && let Ok(rel) = path.strip_prefix(stage_root)
+        {
+            if path
+                .extension()
+                .and_then(|ext_os: &OsStr| ext_os.to_str())
+                .is_some_and(|ext: &str| ext.eq_ignore_ascii_case(EXT_HTML))
+            {
+                let _: bool = produced_html.insert(rel.to_path_buf());
+            }
+            replace_staged_file(&path, &out_dir.join(rel))?;
+        }
+    }
+    Ok(())
+}
+
+/// Removes stale previously generated `.html` files from `out_root` that were not produced by the latest build.
+///
+/// # Arguments
+///
+/// - `&Path` - Root served output directory.
+/// - `&Path` - Current output subdirectory being pruned.
+/// - `&BTreeSet<PathBuf>` - Set of relative `.html` paths produced by the latest build.
+///
+/// # Returns
+///
+/// - `io::Result<()>` - Pruning result.
+fn prune_stale_docs_html(
+    out_root: &Path,
+    cur_dir: &Path,
+    produced_html: &BTreeSet<PathBuf>,
+) -> io::Result<()> {
+    let not_found_rel: &Path = Path::new(NOT_FOUND_HTML_NAME);
+    for entry_res in fs::read_dir(cur_dir)? {
+        let entry: DirEntry = entry_res?;
+        let file_name: OsString = entry.file_name();
+        if file_name.to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let path: PathBuf = entry.path();
+        if path.is_dir() {
+            prune_stale_docs_html(out_root, &path, produced_html)?;
+        } else if path.is_file()
+            && path
+                .extension()
+                .and_then(|ext_os: &OsStr| ext_os.to_str())
+                .is_some_and(|ext: &str| ext.eq_ignore_ascii_case(EXT_HTML))
+            && let Ok(rel) = path.strip_prefix(out_root)
+            && rel != not_found_rel
+            && !produced_html.contains(rel)
+        {
+            fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
+/// Removes empty non-dot route subdirectories beneath `out_root` without removing `out_root` itself.
+///
+/// # Arguments
+///
+/// - `&Path` - Root served output directory.
+/// - `&Path` - Current directory being inspected bottom-up.
+///
+/// # Returns
+///
+/// - `io::Result<bool>` - `true` when `cur_dir` has no remaining entries.
+fn prune_empty_docs_dirs(out_root: &Path, cur_dir: &Path) -> io::Result<bool> {
+    let mut has_entries: bool = false;
+    for entry_res in fs::read_dir(cur_dir)? {
+        let entry: DirEntry = entry_res?;
+        let file_name: OsString = entry.file_name();
+        if file_name.to_string_lossy().starts_with('.') {
+            has_entries = true;
+            continue;
+        }
+        let path: PathBuf = entry.path();
+        if path.is_dir() {
+            let child_empty: bool = prune_empty_docs_dirs(out_root, &path)?;
+            if child_empty && path != out_root {
+                drop(fs::remove_dir(&path));
+            } else {
+                has_entries = true;
+            }
+        } else {
+            has_entries = true;
+        }
+    }
+    Ok(!has_entries)
+}
+
+/// Scans watched source files for `config`, also tracking an enclosing `euv.toml` in Docs mode.
+///
+/// # Arguments
+///
+/// - `&DevServerConfig` - Active dev server configuration.
+/// - `&[&str]` - Allowed lowercase file extensions.
+/// - `Option<&Path>` - Optional output directory excluded from scanning.
+///
+/// # Returns
+///
+/// - `WatchSnapshot` - Collected modification snapshot.
+fn scan_watch_snapshot(
+    config: &DevServerConfig,
+    allowed_exts: &[&str],
+    exclude_out: Option<&Path>,
+) -> WatchSnapshot {
+    let mut snap: WatchSnapshot =
+        WatchSnapshot::scan_excluding(config.get_src_dir(), allowed_exts, exclude_out)
+            .unwrap_or_default();
+    if config.get_target() == DevTargetArg::Docs
+        && let Some(cfg_path) = find_euv_config_path(config.get_src_dir())
+        && !snap.entries.contains_key(&cfg_path)
+        && let Ok(meta) = fs::metadata(&cfg_path)
+    {
+        let _: Option<FileStamp> = snap.entries.insert(cfg_path, stamp_from_metadata(&meta));
+    }
+    snap
+}
+
 /// Constructs `DocsBuildOptions` wired for live dev hot reload from a `DevServerConfig`.
 ///
 /// # Arguments
@@ -431,9 +787,11 @@ pub(crate) fn run_dev_blocking_with_hook(
 /// - `DocsBuildOptions` - Populated docs build options with dev HMR endpoint.
 fn docs_options_for_dev(config: &DevServerConfig) -> DocsBuildOptions {
     let mut opts: DocsBuildOptions = DocsBuildOptions::default();
-    opts.set_title(config.try_get_title().clone())
+    let hmr_path: String = hmr_endpoint_for_base(config.get_base_url());
+    let _: &mut DocsBuildOptions = opts
+        .set_title(config.try_get_title().clone())
         .set_base_url(config.get_base_url().clone())
-        .set_hmr_endpoint(Some(HMR_ENDPOINT.to_string()))
+        .set_hmr_endpoint(Some(hmr_path))
         .set_assets_root(Some(config.get_src_dir().clone()))
         .set_clean_urls(true);
     opts
@@ -496,9 +854,7 @@ fn run_watch_rebuild_loop(
     } else {
         Some(config.get_out_dir().as_path())
     };
-    let mut prev_snap: WatchSnapshot =
-        WatchSnapshot::scan_excluding(config.get_src_dir(), allowed_exts, exclude_out)
-            .unwrap_or_default();
+    let mut prev_snap: WatchSnapshot = scan_watch_snapshot(&config, allowed_exts, exclude_out);
     let mut prev_ota_stamp: String = config
         .try_get_watch_ota_path()
         .as_deref()
@@ -564,50 +920,44 @@ fn run_watch_rebuild_loop(
             }
         }
         let now: Instant = Instant::now();
-        if let Ok(next_snap) =
-            WatchSnapshot::scan_excluding(config.get_src_dir(), allowed_exts, exclude_out)
-        {
-            let changes: FileChangeSet = prev_snap.diff(&next_snap);
-            if !changes.is_empty() {
-                prev_snap = next_snap;
-                debouncer.record_changes(changes, now);
-            }
+        let next_snap: WatchSnapshot = scan_watch_snapshot(&config, allowed_exts, exclude_out);
+        let changes: FileChangeSet = prev_snap.diff(&next_snap);
+        if !changes.is_empty() {
+            prev_snap = next_snap;
+            debouncer.record_changes(changes, now);
         }
         let Some(flushed) = debouncer.flush_ready(now) else {
             continue;
         };
         let changed_files: Vec<String> = flushed.all_paths();
         match config.get_target() {
-            DevTargetArg::Docs => {
-                let docs_opts: DocsBuildOptions = docs_options_for_dev(&config);
-                match build_docs_site(config.get_src_dir(), config.get_out_dir(), &docs_opts) {
-                    Ok(report) => {
-                        let next_ver: u64 = hub.revision() + 1;
-                        if config.get_enable_ota() {
-                            let ota_title: String = format!(
-                                "Docs Hot Update v{next_ver} ({} pages)",
-                                report.get_page_count()
-                            );
-                            let _: io::Result<PublishReport> =
-                                publish_dev_status_v1_release(&ota_store, &config, &ota_title);
-                            hub.set_ota_state(build_dev_ota_state(
-                                next_ver,
-                                &ota_title,
-                                changed_files.clone(),
-                            ));
-                        }
-                        let _: u64 = hub.publish(
-                            HmrEventKind::Reload,
-                            format!("{MSG_DOCS_REBUILT} ({} pages)", report.get_page_count()),
-                            changed_files,
+            DevTargetArg::Docs => match build_docs_for_dev(&config) {
+                Ok(report) => {
+                    let next_ver: u64 = hub.revision() + 1;
+                    if config.get_enable_ota() {
+                        let ota_title: String = format!(
+                            "Docs Hot Update v{next_ver} ({} pages)",
+                            report.get_page_count()
                         );
+                        let _: io::Result<PublishReport> =
+                            publish_dev_status_v1_release(&ota_store, &config, &ota_title);
+                        hub.set_ota_state(build_dev_ota_state(
+                            next_ver,
+                            &ota_title,
+                            changed_files.clone(),
+                        ));
                     }
-                    Err(err) => {
-                        let _: u64 =
-                            hub.publish(HmrEventKind::BuildError, err.to_string(), changed_files);
-                    }
+                    let _: u64 = hub.publish(
+                        HmrEventKind::Reload,
+                        format!("{MSG_DOCS_REBUILT} ({} pages)", report.get_page_count()),
+                        changed_files,
+                    );
                 }
-            }
+                Err(err) => {
+                    let _: u64 =
+                        hub.publish(HmrEventKind::BuildError, err.to_string(), changed_files);
+                }
+            },
             DevTargetArg::Web => {
                 let rebuild_result: io::Result<String> = match rebuild_hook.as_ref() {
                     Some(hook) => hook(&config, &changed_files),
@@ -1032,7 +1382,8 @@ fn serve_http_connection(mut stream: TcpStream, ctx: &HttpServeContext) {
         None => (raw_target, ""),
     };
     let hub: &Arc<HmrHub> = ctx.get_hub();
-    if path_only == HMR_ENDPOINT {
+    let prefixed_hmr: String = hmr_endpoint_for_base(ctx.get_base_url());
+    if path_only == HMR_ENDPOINT || path_only == prefixed_hmr {
         if method.eq_ignore_ascii_case(HTTP_METHOD_OPTIONS) {
             drop(stream.write_all(HTTP_204_OPTIONS_RESP.as_bytes()));
             drop(stream.flush());
@@ -1136,16 +1487,21 @@ fn serve_http_connection(mut stream: TcpStream, ctx: &HttpServeContext) {
         return;
     }
     let decoded_path: String = percent_decode_path(path_only);
-    let stripped_path: &str = strip_base_prefix(&decoded_path, ctx.get_base_url());
-    if let Some(file_path) =
-        resolve_static_file_with_spa(ctx.get_out_dir(), stripped_path, ctx.get_spa_fallback())
+    if let Some(stripped_path) = strip_base_prefix(&decoded_path, ctx.get_base_url())
+        && let Some(file_path) =
+            resolve_static_file_with_spa(ctx.get_out_dir(), stripped_path, ctx.get_spa_fallback())
         && let Ok(bytes) = fs::read(&file_path)
     {
         let mime: &str = mime_type_for_path(&file_path);
         write_http_response(&mut stream, mime, &bytes, head_only, ctx.get_coop_coep());
         return;
     }
-    drop(stream.write_all(HTTP_404_RESP.as_bytes()));
+    write_http_not_found(
+        &mut stream,
+        ctx.get_out_dir(),
+        head_only,
+        ctx.get_coop_coep(),
+    );
 }
 
 /// Streams real v1 OTA `release.activated` SSE frames with `Last-Event-ID` replay from `ota_store`.
@@ -1352,6 +1708,40 @@ fn serve_sse_stream(mut stream: TcpStream, hub: &Arc<HmrHub>) {
     }
 }
 
+/// Writes an HTTP/1.1 response with an explicit status line prefix, CORS, no-cache, and optional COOP/COEP headers, omitting the body on `HEAD` requests.
+///
+/// # Arguments
+///
+/// - `&mut TcpStream` - Client socket.
+/// - `&str` - Status line plus `Content-Type: ` prefix.
+/// - `&str` - Content-Type header value.
+/// - `&[u8]` - Response payload bytes.
+/// - `bool` - When `true`, writes headers only (`HEAD`).
+/// - `bool` - When `true`, emits `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers.
+fn write_http_status_response(
+    stream: &mut TcpStream,
+    status_prefix: &str,
+    mime: &str,
+    body: &[u8],
+    head_only: bool,
+    coop_coep: bool,
+) {
+    let isolation_hdrs: &str = if coop_coep {
+        HTTP_COOP_COEP_HEADERS
+    } else {
+        ""
+    };
+    let header: String = format!(
+        "{status_prefix}{mime}{HTTP_CORS_HEADERS}{}{HTTP_PERMISSIONS_POLICY_HEADER}{isolation_hdrs}{HTTP_CONN_CLOSE_SEP}",
+        body.len()
+    );
+    drop(stream.write_all(header.as_bytes()));
+    if !head_only {
+        drop(stream.write_all(body));
+    }
+    drop(stream.flush());
+}
+
 /// Writes an HTTP/1.1 200 response with CORS, no-cache, and optional COOP/COEP headers, omitting the body on `HEAD` requests.
 ///
 /// # Arguments
@@ -1368,23 +1758,43 @@ fn write_http_response(
     head_only: bool,
     coop_coep: bool,
 ) {
-    let isolation_hdrs: &str = if coop_coep {
-        HTTP_COOP_COEP_HEADERS
-    } else {
-        ""
-    };
-    let header: String = format!(
-        "{HTTP_200_PREFIX}{mime}{HTTP_CORS_HEADERS}{}{HTTP_PERMISSIONS_POLICY_HEADER}{isolation_hdrs}{HTTP_CONN_CLOSE_SEP}",
-        body.len()
-    );
-    drop(stream.write_all(header.as_bytes()));
-    if !head_only {
-        drop(stream.write_all(body));
-    }
-    drop(stream.flush());
+    write_http_status_response(stream, HTTP_200_PREFIX, mime, body, head_only, coop_coep);
 }
 
-/// Strips a configured `base_url` prefix from an incoming request path when present.
+/// Writes an HTTP/1.1 404 Not Found response, serving `<out_dir>/404.html` when present.
+///
+/// # Arguments
+///
+/// - `&mut TcpStream` - Client socket.
+/// - `&Path` - Served output directory checked for a custom `404.html`.
+/// - `bool` - When `true`, omits the response body (`HEAD`).
+/// - `bool` - When `true`, emits `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers.
+fn write_http_not_found(stream: &mut TcpStream, out_dir: &Path, head_only: bool, coop_coep: bool) {
+    let custom_404: PathBuf = out_dir.join(NOT_FOUND_HTML_NAME);
+    if custom_404.is_file()
+        && let Ok(bytes) = fs::read(&custom_404)
+    {
+        write_http_status_response(
+            stream,
+            HTTP_404_PREFIX,
+            MIME_HTML,
+            &bytes,
+            head_only,
+            coop_coep,
+        );
+        return;
+    }
+    write_http_status_response(
+        stream,
+        HTTP_404_PREFIX,
+        MIME_TEXT,
+        HTTP_404_BODY,
+        head_only,
+        coop_coep,
+    );
+}
+
+/// Strips a configured `base_url` prefix from an incoming request path, returning `None` when a non-empty base prefix does not match.
 ///
 /// # Arguments
 ///
@@ -1393,19 +1803,19 @@ fn write_http_response(
 ///
 /// # Returns
 ///
-/// - `&'a str` - Relative path rooted at the output directory.
-fn strip_base_prefix<'a>(path: &'a str, base_url: &str) -> &'a str {
-    let normalized: &str = base_url.trim_matches('/');
+/// - `Option<&'a str>` - Relative path rooted at the output directory, or `None` if outside the configured base prefix.
+fn strip_base_prefix<'a>(path: &'a str, base_url: &str) -> Option<&'a str> {
+    let normalized: &str = normalize_base_segment(base_url);
     if normalized.is_empty() {
-        return path;
+        return Some(path);
     }
     let trimmed: &str = path.trim_start_matches('/');
     if let Some(rest) = trimmed.strip_prefix(normalized)
         && (rest.is_empty() || rest.starts_with('/'))
     {
-        return rest;
+        return Some(rest);
     }
-    path
+    None
 }
 
 /// Decodes `%XX` percent-encoded byte sequences in a URL path into UTF-8 text.
@@ -1504,6 +1914,15 @@ pub(crate) fn resolve_static_file_with_spa(
         return Some(html_file);
     }
     if spa_fallback && !last_seg.contains('.') {
+        if let Some(first_seg) = trimmed
+            .split('/')
+            .find(|seg: &&str| !seg.is_empty() && *seg != DOT_CURRENT_DIR && *seg != DOT_PARENT_DIR)
+        {
+            let locale_idx: PathBuf = out_dir.join(first_seg).join(INDEX_HTML_NAME);
+            if locale_idx.is_file() {
+                return Some(locale_idx);
+            }
+        }
         let root_idx: PathBuf = out_dir.join(INDEX_HTML_NAME);
         if root_idx.is_file() {
             return Some(root_idx);
@@ -1560,6 +1979,12 @@ pub(crate) fn mime_type_for_path(path: &Path) -> &'static str {
         MIME_WOFF
     } else if ext.eq_ignore_ascii_case(EXT_TTF) {
         MIME_TTF
+    } else if ext.eq_ignore_ascii_case(EXT_MP4) {
+        MIME_MP4
+    } else if ext.eq_ignore_ascii_case(EXT_WEBM) {
+        MIME_WEBM
+    } else if ext.eq_ignore_ascii_case(EXT_PDF) {
+        MIME_PDF
     } else if ext.eq_ignore_ascii_case(EXT_TXT) {
         MIME_TEXT
     } else {

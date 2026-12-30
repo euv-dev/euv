@@ -2353,3 +2353,222 @@ fn round2_mobile_host_templates_expose_live_updater_progress_and_guest_sync() {
     assert!(ios_m.contains("Accept-Encoding"));
     assert!(ios_m.contains("countOfBytesReceived"));
 }
+
+#[test]
+fn cli_docs_dev_server_enforces_404_strict_base_prefixed_hmr_media_watch_and_stale_pruning() {
+    let base: PathBuf = env::temp_dir().join(format!("euv_cli_docs_dev_fixes_{}", process::id()));
+    drop(fs::remove_dir_all(&base));
+    let src: PathBuf = base.join("site");
+    let out: PathBuf = base.join("dist");
+    fs::create_dir_all(src.join("guide")).unwrap();
+    fs::create_dir_all(src.join("orphan")).unwrap();
+    fs::write(src.join("README.md"), "# Home\n\nDocs index.\n").unwrap();
+    fs::write(src.join("guide/keep.md"), "# Keep\n\nKEEP_MARKER\n").unwrap();
+    let stale_md: PathBuf = src.join("guide/stale.md");
+    fs::write(&stale_md, "# Stale\n\nSTALE_MARKER\n").unwrap();
+    let orphan_md: PathBuf = src.join("orphan/bye.md");
+    fs::write(&orphan_md, "# Bye\n\nORPHAN_MARKER\n").unwrap();
+    fs::write(src.join("euv.toml"), "[docs]\nwasm = false\n").unwrap();
+    for asset_name in [
+        "anim.gif",
+        "icon.ico",
+        "pic.avif",
+        "clip.mp4",
+        "clip.webm",
+        "doc.pdf",
+        "font.woff2",
+    ] {
+        fs::write(src.join("guide").join(asset_name), b"media-bytes").unwrap();
+    }
+    let watch_snap: WatchSnapshot = WatchSnapshot::scan(&src, &WATCH_EXTS_DOCS).unwrap();
+    assert!(watch_snap.get_entries().contains_key(&src.join("euv.toml")));
+    for asset_name in [
+        "anim.gif",
+        "icon.ico",
+        "pic.avif",
+        "clip.mp4",
+        "clip.webm",
+        "doc.pdf",
+        "font.woff2",
+    ] {
+        assert!(
+            watch_snap
+                .get_entries()
+                .contains_key(&src.join("guide").join(asset_name))
+        );
+    }
+    let mut cfg: DevServerConfig = DevServerConfig::default();
+    let _: &mut DevServerConfig = cfg
+        .set_target(DevTargetArg::Docs)
+        .set_src_dir(src.clone())
+        .set_out_dir(out.clone())
+        .set_base_url("/euv".to_string())
+        .set_port(0)
+        .set_poll_ms(40)
+        .set_debounce_ms(30)
+        .set_enable_ota(true);
+    let mut handle: DevServerHandle = Cli::start_dev_server(cfg).unwrap();
+    let addr: SocketAddr = handle.address();
+    let keep_resp: String = http_get_string(addr, "/euv/guide/keep/");
+    assert!(keep_resp.contains("200 OK"));
+    assert!(keep_resp.contains("KEEP_MARKER"));
+    assert!(keep_resp.contains("/euv/__euv_hmr"));
+    let mut sse_stream: TcpStream = TcpStream::connect(addr).unwrap();
+    sse_stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    sse_stream
+        .write_all(b"GET /euv/__euv_hmr HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    let mut sse_reader: BufReader<TcpStream> = BufReader::new(sse_stream);
+    let mut sse_status: String = String::new();
+    let _: usize = sse_reader.read_line(&mut sse_status).unwrap();
+    assert!(sse_status.contains("200 OK"));
+    drop(sse_reader);
+    let missing_resp: String = http_get_string(addr, "/euv/guide/does-not-exist");
+    assert!(missing_resp.contains("404 Not Found"));
+    assert!(missing_resp.contains("Page Not Found"));
+    assert!(!missing_resp.contains("<p>Docs index.</p>"));
+    let unprefixed_page: String = http_get_string(addr, "/guide/keep/");
+    assert!(unprefixed_page.contains("404 Not Found"));
+    let unprefixed_root: String = http_get_string(addr, "/");
+    assert!(unprefixed_root.contains("404 Not Found"));
+    let wrong_prefix: String = http_get_string(addr, "/euv-other/guide/keep/");
+    assert!(wrong_prefix.contains("404 Not Found"));
+    fs::write(
+        out.join("404.html"),
+        "<html><body>CUSTOM_DOCS_404</body></html>",
+    )
+    .unwrap();
+    let custom_404_resp: String = http_get_string(addr, "/euv/guide/does-not-exist");
+    assert!(custom_404_resp.contains("404 Not Found"));
+    assert!(custom_404_resp.contains("CUSTOM_DOCS_404"));
+    let initial_stale: String = http_get_string(addr, "/euv/guide/stale/");
+    assert!(initial_stale.contains("200 OK"));
+    assert!(initial_stale.contains("STALE_MARKER"));
+    thread::sleep(Duration::from_millis(60));
+    fs::remove_file(&stale_md).unwrap();
+    fs::remove_file(&orphan_md).unwrap();
+    let mut rebuilt: bool = false;
+    for _ in 0..80 {
+        if handle.revision() >= 2 {
+            rebuilt = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(30));
+    }
+    assert!(rebuilt);
+    let pruned_stale_dir: String = http_get_string(addr, "/euv/guide/stale/");
+    assert!(pruned_stale_dir.contains("404 Not Found"));
+    let pruned_stale_html: String = http_get_string(addr, "/euv/guide/stale.html");
+    assert!(pruned_stale_html.contains("404 Not Found"));
+    let pruned_orphan: String = http_get_string(addr, "/euv/orphan/bye/");
+    assert!(pruned_orphan.contains("404 Not Found"));
+    assert!(!out.join("orphan").exists());
+    let kept_after_rebuild: String = http_get_string(addr, "/euv/guide/keep/");
+    assert!(kept_after_rebuild.contains("200 OK"));
+    assert!(out.join("404.html").is_file());
+    handle.shutdown();
+    drop(fs::remove_dir_all(&base));
+}
+
+#[test]
+fn cli_docs_hmr_wasm_shells_spa_locales_mime_and_nested_out_pruning() {
+    let base: PathBuf = env::temp_dir().join(format!("euv_cli_docs_cov_{}", process::id()));
+    drop(fs::remove_dir_all(&base));
+    let wasm_out: PathBuf = base.join("wasm_out");
+    fs::create_dir_all(wasm_out.join("en")).unwrap();
+    fs::create_dir_all(wasm_out.join("zh")).unwrap();
+    fs::create_dir_all(wasm_out.join(".hidden")).unwrap();
+    fs::write(
+        wasm_out.join("index.html"),
+        "<html><body>root-shell</body></html>",
+    )
+    .unwrap();
+    fs::write(
+        wasm_out.join("404.html"),
+        "<html><body>root-404</body></html>",
+    )
+    .unwrap();
+    fs::write(
+        wasm_out.join("en/index.html"),
+        "<html><body>en-shell</body></html>",
+    )
+    .unwrap();
+    fs::write(
+        wasm_out.join("zh/404.html"),
+        "<html><body>zh-404</body></html>",
+    )
+    .unwrap();
+    fs::write(
+        wasm_out.join(".hidden/index.html"),
+        "<html><body>hidden-shell</body></html>",
+    )
+    .unwrap();
+    hot::inject_hmr_into_wasm_docs_shells(&wasm_out, "/euv/__euv_hmr").unwrap();
+    let root_idx: String = fs::read_to_string(wasm_out.join("index.html")).unwrap();
+    let root_404: String = fs::read_to_string(wasm_out.join("404.html")).unwrap();
+    let en_idx: String = fs::read_to_string(wasm_out.join("en/index.html")).unwrap();
+    let zh_404: String = fs::read_to_string(wasm_out.join("zh/404.html")).unwrap();
+    let hidden_idx: String = fs::read_to_string(wasm_out.join(".hidden/index.html")).unwrap();
+    assert!(root_idx.contains("/euv/__euv_hmr"));
+    assert!(root_404.contains("/euv/__euv_hmr"));
+    assert!(en_idx.contains("/euv/__euv_hmr"));
+    assert!(zh_404.contains("/euv/__euv_hmr"));
+    assert!(!hidden_idx.contains("/euv/__euv_hmr"));
+    let spa_en: Option<PathBuf> =
+        hot::resolve_static_file_with_spa(&wasm_out, "/en/guide/getting-started", true);
+    assert_eq!(spa_en, Some(wasm_out.join("en/index.html")));
+    let spa_root: Option<PathBuf> =
+        hot::resolve_static_file_with_spa(&wasm_out, "/unknown/deep/page", true);
+    assert_eq!(spa_root, Some(wasm_out.join("index.html")));
+    let no_spa: Option<PathBuf> =
+        hot::resolve_static_file_with_spa(&wasm_out, "/en/guide/getting-started", false);
+    assert!(no_spa.is_none());
+    for (name, expected) in [
+        ("clip.mp4", "video/mp4"),
+        ("clip.webm", "video/webm"),
+        ("spec.pdf", "application/pdf"),
+        ("hero.avif", "image/avif"),
+        ("icon.ico", "image/x-icon"),
+        ("font.woff2", "font/woff2"),
+        ("font.woff", "font/woff"),
+        ("font.ttf", "font/ttf"),
+        ("bundle.euvz", "application/octet-stream"),
+        ("notes.txt", "text/plain; charset=utf-8"),
+        ("rawfile", "application/octet-stream"),
+    ] {
+        assert_eq!(hot::mime_type_for_path(Path::new(name)), expected);
+    }
+    let nested_src: PathBuf = base.join("nested_src");
+    let nested_out: PathBuf = nested_src.join("dist_out");
+    let stale_stage: PathBuf = nested_out.join(".euv-docs-stage");
+    fs::create_dir_all(&stale_stage).unwrap();
+    fs::write(stale_stage.join("leftover.txt"), "stale").unwrap();
+    fs::write(nested_src.join("README.md"), "# Nested Home\n\nBody.\n").unwrap();
+    fs::write(nested_src.join("guide.md"), "# Guide\n\nText.\n").unwrap();
+    let mut nested_cfg: DevServerConfig = DevServerConfig::default();
+    let _: &mut DevServerConfig = nested_cfg
+        .set_target(DevTargetArg::Docs)
+        .set_src_dir(nested_src.clone())
+        .set_out_dir(nested_out.clone())
+        .set_port(0)
+        .set_poll_ms(40);
+    let mut nested_handle: DevServerHandle = Cli::start_dev_server(nested_cfg).unwrap();
+    assert!(nested_out.join("index.html").is_file());
+    assert!(!nested_out.join(".euv-docs-stage").exists());
+    assert!(!nested_out.join("dist_out").exists());
+    nested_handle.shutdown();
+    let missing_src: PathBuf = base.join("does_not_exist_src");
+    let missing_out: PathBuf = base.join("missing_out");
+    let mut err_cfg: DevServerConfig = DevServerConfig::default();
+    let _: &mut DevServerConfig = err_cfg
+        .set_target(DevTargetArg::Docs)
+        .set_src_dir(missing_src)
+        .set_out_dir(missing_out.clone())
+        .set_port(0);
+    let err_res: io::Result<DevServerHandle> = Cli::start_dev_server(err_cfg);
+    assert!(err_res.is_err());
+    assert!(!missing_out.join(".euv-docs-stage").exists());
+    drop(fs::remove_dir_all(&base));
+}

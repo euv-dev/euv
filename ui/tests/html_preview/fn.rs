@@ -673,3 +673,95 @@ fn html_preview_runtime_semantic_fallbacks_cover_details_definitions_figcaptions
             && style.get_text().get_color() == Color::rgb(0x11, 0x22, 0x33)
     }));
 }
+
+#[test]
+fn html_preview_pre_and_table_non_fullscreen_2d_scroll() {
+    let mut html: String = String::from("<html><body><pre>");
+    for idx in 0..32_usize {
+        html.push_str(&format!(
+            "pub fn html_preview_unwrapped_line_{idx:02}(alpha_arg: f32, beta_arg: f32, gamma_arg: f32) -> f32 {{ alpha_arg + beta_arg + gamma_arg }}\n"
+        ));
+    }
+    html.push_str("</pre><table><thead><tr>");
+    for col in 0..8_usize {
+        html.push_str(&format!("<th>HeaderCol_{col:02}</th>"));
+    }
+    html.push_str("</tr></thead><tbody>");
+    for row in 0..24_usize {
+        html.push_str("<tr>");
+        for col in 0..8_usize {
+            html.push_str(&format!("<td>Row_{row:02}_Cell_{col:02}</td>"));
+        }
+        html.push_str("</tr>");
+    }
+    html.push_str("</tbody></table></body></html>");
+    let (mut app, root): (App, NodeId) = mount_and_step_html(&html, ThemeMode::Light, 380, 900);
+    let scrolls: Vec<(NodeId, f32, f32, Point)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found: Vec<(NodeId, f32, f32, Point)> = Vec::new();
+            let mut stack: Vec<NodeId> = vec![root];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    if matches!(node.get_kind(), NodeKind::ScrollView) {
+                        let lb: LayoutBox = node.get_layout_box();
+                        let mx: f32 = (lb.get_content_size().get_width()
+                            - lb.get_content_bounds().get_width())
+                        .max(0.0);
+                        let my: f32 = (lb.get_content_size().get_height()
+                            - lb.get_content_bounds().get_height())
+                        .max(0.0);
+                        let sb: Rect = tree.node_screen_bounds(nid).unwrap_or_default();
+                        found.push((
+                            nid,
+                            mx,
+                            my,
+                            Point::new(
+                                sb.get_x() + sb.get_width() * 0.5,
+                                sb.get_y() + sb.get_height() * 0.5,
+                            ),
+                        ));
+                    }
+                    for ch in tree.children_iter(nid).rev() {
+                        stack.push(ch);
+                    }
+                }
+            }
+            found
+        },
+        Vec::new(),
+    );
+    assert!(
+        scrolls.len() >= 2,
+        "html_preview must mount ScrollViews for both <pre> and <table>, found {}",
+        scrolls.len()
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    for (idx, (sv_id, mx, my, pt)) in scrolls.into_iter().take(2).enumerate() {
+        assert!(
+            mx > 40.0 && my > 40.0,
+            "html_preview scroll container #{idx} must support 2D scroll: mx={mx}, my={my}"
+        );
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(pt.get_x(), pt.get_y()),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(60.0, 60.0)));
+        let _: FrameStats = app.step_frame().expect("scroll html_preview");
+        let off: Point = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(sv_id)
+                    .expect("sv")
+                    .get_layout_box()
+                    .get_scroll_offset()
+            },
+            Point::default(),
+        );
+        assert!(
+            off.get_x() > 20.0 && off.get_y() > 20.0,
+            "html_preview scroll container #{idx} wheel scroll must move both X and Y: {off:?}"
+        );
+    }
+}

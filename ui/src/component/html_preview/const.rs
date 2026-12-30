@@ -152,3 +152,11 @@ pub(crate) const HTML_BYTE_CLOSE_BRACE: u8 = b'}';
 pub(crate) const HTML_BYTE_STAR: u8 = b'*';
 pub(crate) const HTML_COMMENT_PREFIX: &[u8; 4] = b"<!--";
 pub(crate) const HTML_TAG_SUB: &str = "sub";
+/// Maximum logical viewport height in pixels for scrollable HTML `<pre>` blocks.
+pub(crate) const HTML_PREVIEW_PRE_MAX_HEIGHT: f32 = 360.0;
+/// Maximum logical viewport height in pixels for scrollable HTML `<table>` containers.
+pub(crate) const HTML_PREVIEW_TABLE_MAX_HEIGHT: f32 = 360.0;
+/// Minimum readable column width in logical pixels for HTML `<table>` cells before horizontal scrolling activates.
+pub(crate) const HTML_PREVIEW_TABLE_MIN_COL_W: f32 = 88.0;
+/// Maximum auto-sized intrinsic column width in logical pixels for HTML `<table>` cells.
+pub(crate) const HTML_PREVIEW_TABLE_MAX_COL_W: f32 = 240.0;

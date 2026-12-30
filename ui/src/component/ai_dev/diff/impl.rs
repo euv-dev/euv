@@ -857,6 +857,7 @@ impl EuvDiffViewer {
             style! {
                 Width::Size(Length::Percent(100.0))
                 Width::Min(Length::Number(0.0))
+                Flex::Shrink(FlexFactor::None)
                 Flex::Direction(FlexDirection::Row)
                 Flex::AlignItems(AlignItems::Stretch)
                 Space::Gap(Length::Number(0.0))
@@ -1206,6 +1207,7 @@ impl EuvDiffViewer {
         );
         let split_row_st: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Flex::Shrink(FlexFactor::None)
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Stretch)
             Space::Gap(Length::Number(0.0))
@@ -1261,7 +1263,7 @@ impl EuvDiffViewer {
             self.get_text_select().unwrap_or(TextSelectMode::None);
         let max_body_height: Option<f32> = self.get_max_height();
         let fill_parent_height: bool = self.get_fill_height();
-        let scrollable_body: bool = max_body_height.is_some() || fill_parent_height;
+        let explicit_scroll_body: bool = max_body_height.is_some() || fill_parent_height;
         let Self {
             old_text,
             new_text,
@@ -1448,7 +1450,7 @@ impl EuvDiffViewer {
             Flex::Direction(FlexDirection::Column)
             Space::Gap(Length::Number(0.0))
             Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
-            Layout::Overflow(Overflow::Hidden)
+            Layout::Overflow(Overflow::Scroll)
         };
         if fill_parent_height {
             let _: &mut LayoutStyle = body_st.get_mut_layout().set_flex_grow(1.0);
@@ -1457,9 +1459,10 @@ impl EuvDiffViewer {
             let _: &mut LayoutStyle = body_st
                 .get_mut_layout()
                 .set_max_height(Length::Number(cap_h.max(48.0)));
-        }
-        if scrollable_body {
-            let _: &mut LayoutStyle = body_st.get_mut_layout().set_overflow(Overflow::Scroll);
+        } else if !fill_parent_height {
+            let _: &mut LayoutStyle = body_st
+                .get_mut_layout()
+                .set_max_height(Length::Number(DIFF_DEFAULT_MAX_HEIGHT));
         }
         body_st = body_st.with_overrides(body_ov);
         let added_label: String = format!("+{}", summary.get_added());
@@ -1546,11 +1549,13 @@ impl EuvDiffViewer {
                 reveal_scene.with_write(
                     |sc_tree: &mut SceneTree| {
                         if let Some(sn) = sc_tree.get_node(b_host)
-                            && matches!(sn.get_kind(), NodeKind::ScrollView)
+                            && (matches!(sn.get_kind(), NodeKind::ScrollView)
+                                || sn.style_ref().layout_ref().get_overflow() == Overflow::Scroll)
                         {
                             let vp_h: f32 = sn.get_layout_box().get_bounds().get_height();
+                            let cur_x: f32 = sn.get_layout_box().get_scroll_offset().get_x();
                             let scroll_y: f32 = (y_acc - vp_h * 0.35).max(0.0);
-                            sc_tree.set_scroll_offset(b_host, Point::new(0.0, scroll_y));
+                            sc_tree.set_scroll_offset(b_host, Point::new(cur_x, scroll_y));
                         }
                     },
                     (),
@@ -1612,7 +1617,7 @@ impl EuvDiffViewer {
                     node_ref: header_div_node
                     style: header_div_st
                 }
-                if scrollable_body {
+                if explicit_scroll_body {
                     scroll {
                         node_ref: body_host
                         style: body_st
@@ -1824,6 +1829,7 @@ impl EuvDiffViewer {
                         let sub_bar_st: Style = style! {
                             Width::Size(Length::Percent(100.0))
                             Height::Size(Length::Number(26.0))
+                            Flex::Shrink(FlexFactor::None)
                             Flex::Direction(FlexDirection::Row)
                             Flex::AlignItems(AlignItems::Stretch)
                             Paint::Background(eva.get_header_bg())

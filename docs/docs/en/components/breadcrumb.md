@@ -3,32 +3,42 @@ title: Breadcrumb
 order: 8
 ---
 
-The trail of the pages that lead to the one being read.
+A horizontal navigation trail (`EuvBreadcrumb`) separated by `/` with optional reactive segment selection.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
+```
+
+## Declarative Macro Usage
+
+```rust
+let active: Signal<usize> = Signal::new(2);
+view! {
+    EuvBreadcrumb {
+        segments: vec!["Home".to_string(), "Components".to_string(), "Breadcrumb".to_string()]
+        active: active
+        tokens: tokens
+    }
+}
 ```
 
 ## Composition
 
 ```text
-Breadcrumb
-├── BreadcrumbList
-├── BreadcrumbItem
-├── BreadcrumbLink
-├── BreadcrumbSeparator
-├── BreadcrumbPage
+EuvBreadcrumb
+├── Segment Item (EuvUiPart::Item, EuvUiPart::ActiveItem, EuvUiPart::ItemHover)
+├── Segment Label (EuvUiPart::Label, EuvUiPart::Text)
+└── Slash Separator (EuvUiPart::Separator)
 ```
 
 ## Parts
 
-| Part                | Component                        | Slot                   |
-| ------------------- | -------------------------------- | ---------------------- |
-| Breadcrumb          | `euv_breadcrumb`                 | `breadcrumb`           |
-| BreadcrumbItem      | `euv_breadcrumb_item`            | `breadcrumb-item`      |
-| BreadcrumbLink      | `breadcrumb_link_node`           | `breadcrumb-link`      |
-| BreadcrumbList      | `euv_breadcrumb_list`            | `breadcrumb-list`      |
-| BreadcrumbPage      | `breadcrumb_page_node_with`      | `breadcrumb-page`      |
-| BreadcrumbSeparator | `breadcrumb_separator_node_with` | `breadcrumb-separator` |
+| Part                  | Export / Slot                                                      | Purpose                                                                                      |
+| --------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Breadcrumb            | `EuvBreadcrumb`                                                    | Horizontal trail component with `segments: Vec<String>` and optional `active: Signal<usize>` |
+| Root                  | `EuvUiPart::Root`                                                  | Outer wrapping row container slot                                                            |
+| Item / Active / Hover | `EuvUiPart::Item`, `EuvUiPart::ActiveItem`, `EuvUiPart::ItemHover` | Interactive breadcrumb segment surface slots                                                 |
+| Label / Text          | `EuvUiPart::Label`, `EuvUiPart::Text`                              | Segment text typography slots                                                                |
+| Separator             | `EuvUiPart::Separator`                                             | Slash (`/`) delimiter text slot                                                              |

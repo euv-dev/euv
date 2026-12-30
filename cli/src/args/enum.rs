@@ -1012,6 +1012,21 @@ pub enum Commands {
         /// Optional output directory for built bundles.
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Optional site brand title override for docs dev mode.
+        #[arg(long)]
+        title: Option<String>,
+        /// Optional URL base prefix override for docs dev mode (for example `/docs`).
+        #[arg(long)]
+        base: Option<String>,
+        /// Enable multi-locale WebAssembly bundling for `--target docs`.
+        #[arg(long, default_value_t = false)]
+        wasm: bool,
+        /// Force static HTML output for `--target docs` even when multi-locale frontmatter or `euv.toml` enables WASM.
+        #[arg(long, default_value_t = false)]
+        static_html: bool,
+        /// Optional single-locale filter (`dir`, `prefix`, `lang`, or `label`) for WASM docs dev builds.
+        #[arg(long)]
+        locale: Option<String>,
         /// Optional Cargo package name to rebuild on changes.
         #[arg(short = 'p', long)]
         package: Option<String>,

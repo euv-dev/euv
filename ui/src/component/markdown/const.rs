@@ -228,6 +228,7 @@ pub(crate) const CODE_FULLSCREEN_OVERLAY_NAME: &str = "EuvCodeBlockFullscreen";
 pub(crate) const CODE_THEME_LABEL_LIGHT: &str = "Eva Light Bold";
 pub(crate) const CODE_THEME_LABEL_DARK: &str = "Eva Dark Bold";
 pub(crate) const CODE_DEFAULT_MAX_HEIGHT: f32 = 360.0;
+pub(crate) const MD_MATH_MAX_HEIGHT: f32 = 320.0;
 pub(crate) const CODE_FONT_SIZE: f32 = 12.5;
 pub(crate) const CODE_MODAL_FONT_SIZE: f32 = 13.5;
 pub(crate) const CODE_GUTTER_PAD_LEFT: f32 = 8.0;

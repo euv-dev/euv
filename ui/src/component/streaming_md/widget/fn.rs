@@ -1032,17 +1032,21 @@ pub(crate) fn mount_streaming_open_code_card(
     };
     let body_wrap_st: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Height::Max(Length::Number(CODE_DEFAULT_MAX_HEIGHT))
         Layout::Display(if collapsed_by_default { Display::None } else { Display::Flex })
         Flex::Direction(FlexDirection::Column)
+        Flex::AlignItems(AlignItems::Start)
         Space::Padding(Edges::all(SPACE_MD))
         Paint::Background(eva.get_background())
+        Layout::Overflow(Overflow::Scroll)
     };
     let mut code_txt_st: Style = style! {
-        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Percent(100.0))
+        Flex::Shrink(FlexFactor::None)
         Text::Size(Length::Number(CODE_FONT_SIZE))
         Text::LineHeight(LineHeight::Number(1.62))
         Text::Color(eva.get_foreground())
-        Text::Overflow(TextOverflow::Wrap)
+        Text::Overflow(TextOverflow::Clip)
     };
     let _: &mut TextStyle = code_txt_st.get_mut_text().set_family(FontFamily::Monospace);
     let toggle_btn_node: NodeId = EuvButton::new(toggle_label, tokens)
@@ -1104,7 +1108,7 @@ pub(crate) fn mount_streaming_open_code_card(
                 node_ref: div_node
                 style: div_st
             }
-            column {
+            scroll {
                 node_ref: body_node
                 style: body_wrap_st
                 text {

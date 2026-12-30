@@ -16,7 +16,10 @@ pub(crate) fn build_docs_command_entries(
     let mut routes: Vec<String> = Vec::with_capacity(pages.len());
     let mut items: Vec<String> = Vec::with_capacity(pages.len() + 2);
     for page in pages.iter() {
-        if !page.has_readable_content() {
+        if !page.has_readable_content()
+            || page.try_get_password().is_some()
+            || (page.get_is_dir_index() && page.get_index_disabled())
+        {
             continue;
         }
         routes.push(page.get_route().clone());

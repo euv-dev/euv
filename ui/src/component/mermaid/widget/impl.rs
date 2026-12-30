@@ -58,11 +58,23 @@ impl EuvMermaid {
         } else {
             Some(Rc::from(title_raw))
         };
-        let inline_max_h: Option<f32> =
-            match style.map(|computed_style: Style| computed_style.get_layout().get_max_height()) {
-                Some(Length::Number(px)) if px > 0.0 => Some(px),
-                _ => None,
-            };
+        let caller_max_h: Option<f32> = style.and_then(|computed_style: Style| {
+            let lay: LayoutStyle = computed_style.get_layout();
+            match lay.get_max_height() {
+                Length::Number(px) if px > 0.0 => Some(px),
+                _ => match lay.get_height() {
+                    Length::Number(px) if px > 0.0 => Some(px),
+                    _ => None,
+                },
+            }
+        });
+        let inline_header_chrome_h: f32 =
+            geometry.get_control_sm() + SPACE_SM * 2.0 + geometry.get_border_width() * 2.0 + 1.0;
+        let inline_scroll_max_h: f32 = match caller_max_h {
+            Some(px) => (px - inline_header_chrome_h).max(48.0),
+            None => MERMAID_INLINE_MAX_HEIGHT,
+        };
+        let inline_zoom_sig: Signal<f32> = Signal::new(1.0);
         let copied_sig: Signal<bool> = Signal::new(false);
         let copy_timer_slot: Rc<Cell<u64>> = Rc::new(Cell::new(0));
         let fs_open: Signal<bool> = Signal::new(false);
@@ -104,12 +116,15 @@ impl EuvMermaid {
         let inline_cache: RefCell<Option<MermaidInlinePaintEntry>> = RefCell::new(None);
         let paint_inline = move |bounds: Rect, draw_commands: &mut DisplayList| {
             let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+            let cur_zoom: f32 = inline_zoom_sig.get_untracked();
+            let zoom_bits: u32 = cur_zoom.to_bits();
             let cur_scale: f32 = ViewportMetrics::clamp_scale(draw_commands.get_scale_factor());
             let scale_bits: u32 = cur_scale.to_bits();
             if let Ok(guard) = inline_cache.try_borrow()
                 && let Some(cached) = guard.as_ref()
                 && cached.bounds == bounds
                 && cached.tokens == live_tok
+                && cached.zoom_bits == zoom_bits
                 && cached.scale_bits == scale_bits
             {
                 draw_commands
@@ -118,11 +133,30 @@ impl EuvMermaid {
                 return;
             }
             let mut scratch: DisplayList = DisplayList::default();
-            scratch.reset(
-                Size::new(bounds.get_width(), bounds.get_height()),
-                cur_scale,
-            );
-            draw_mermaid_diagram(&diag_inline, bounds, &mut scratch, live_tok);
+            if (cur_zoom - 1.0).abs() < 0.001 {
+                scratch.reset(
+                    Size::new(bounds.get_width(), bounds.get_height()),
+                    cur_scale,
+                );
+                draw_mermaid_diagram(&diag_inline, bounds, &mut scratch, live_tok);
+            } else {
+                scratch.reset(
+                    Size::new(nat_sz.get_width(), nat_sz.get_height()),
+                    cur_scale,
+                );
+                let base_rect: Rect = Rect::new(
+                    bounds.get_x(),
+                    bounds.get_y(),
+                    nat_sz.get_width(),
+                    nat_sz.get_height(),
+                );
+                draw_mermaid_diagram(&diag_inline, base_rect, &mut scratch, live_tok);
+                scale_mermaid_display_list(
+                    scratch.get_mut_commands(),
+                    Point::new(bounds.get_x(), bounds.get_y()),
+                    cur_zoom,
+                );
+            }
             let cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
             draw_commands
                 .get_mut_commands()
@@ -131,6 +165,7 @@ impl EuvMermaid {
                 *guard = Some(MermaidInlinePaintEntry {
                     bounds,
                     tokens: live_tok,
+                    zoom_bits,
                     scale_bits,
                     commands: cmds,
                 });
@@ -365,6 +400,7 @@ impl EuvMermaid {
             let row_sixth_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Flex::Shrink(FlexFactor::None)
+                Flex::Wrap(FlexWrap::Wrap)
                 Space::Padding(init_fs.get_header_padding())
                 Flex::JustifyContent(JustifyContent::SpaceBetween)
                 Flex::AlignItems(AlignItems::Center)
@@ -380,12 +416,22 @@ impl EuvMermaid {
                 Space::Gap(Length::Number(SPACE_SM))
                 Layout::Overflow(Overflow::Hidden)
             };
-            let row_eighth_style: Style = EuvFullscreenButton::toolbar_action_badge_style(live_tok);
+            let mut modal_badge_base: Style =
+                EuvFullscreenButton::toolbar_action_badge_style(live_tok);
+            let _: &mut LayoutStyle = modal_badge_base
+                .get_mut_layout()
+                .set_flex_shrink(1.0)
+                .set_min_width(Length::Number(0.0))
+                .set_max_width(Length::Percent(100.0));
+            let row_eighth_style: Style = modal_badge_base;
             let text_tertiary_style: Style = style! {
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Layout::Overflow(Overflow::Hidden)
                 Text::Size(Length::Number(10.5))
                 Text::Weight(FontWeight::Bold)
                 Text::Color(modal_action_surface.get_fg())
-                Text::Overflow(TextOverflow::Clip)
+                Text::Overflow(TextOverflow::Ellipsis)
             };
             let text_quaternary_style: Style = style! {
                 Flex::Grow(FlexFactor::One)
@@ -570,6 +616,79 @@ impl EuvMermaid {
             modal_panel
         };
         let mut fs_portal: NodeId = NodeId::default();
+        let mut inline_scroll_node: NodeId = NodeId::default();
+        let mut inline_canvas_node: NodeId = NodeId::default();
+        let inline_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let on_inline_zoom_out = move |_: &Event| {
+            let _: bool = {
+                if let Some(mut updated_value) = inline_zoom_sig.try_get_untracked() {
+                    updated_value = (updated_value - MERMAID_ZOOM_STEP)
+                        .clamp(MERMAID_ZOOM_MIN, MERMAID_ZOOM_MAX);
+                    inline_zoom_sig.set(updated_value)
+                } else {
+                    false
+                }
+            };
+        };
+        let on_inline_zoom_in = move |_: &Event| {
+            let _: bool = {
+                if let Some(mut updated_value) = inline_zoom_sig.try_get_untracked() {
+                    updated_value = (updated_value + MERMAID_ZOOM_STEP)
+                        .clamp(MERMAID_ZOOM_MIN, MERMAID_ZOOM_MAX);
+                    inline_zoom_sig.set(updated_value)
+                } else {
+                    false
+                }
+            };
+        };
+        let inline_scroll_reset: Rc<Cell<NodeId>> = Rc::clone(&inline_scroll_cell);
+        let scene_inline_reset: WeakSceneHandle = ctx.get_scene().downgrade();
+        let on_inline_zoom_reset = move |_: &Event| {
+            let _: bool = inline_zoom_sig.set_if_changed(1.0);
+            let sc_id: NodeId = inline_scroll_reset.get();
+            scene_inline_reset.with_write(
+                |tree: &mut SceneTree| {
+                    tree.set_scroll_offset(sc_id, Point::default());
+                },
+                (),
+            );
+        };
+        let (inline_zoom_out, _): (NodeId, NodeId) =
+            EuvFullscreenButton::mount_toolbar_label_button(
+                base_tokens,
+                MERMAID_ZOOM_MINUS,
+                MERMAID_BUTTON_ZOOM_OUT,
+                (false, true),
+                on_inline_zoom_out,
+            );
+        let (inline_zoom_reset, inline_zoom_reset_txt): (NodeId, NodeId) =
+            EuvFullscreenButton::mount_toolbar_label_button(
+                base_tokens,
+                MERMAID_ZOOM_INIT_LABEL,
+                MERMAID_BUTTON_ZOOM_RESET,
+                (true, false),
+                on_inline_zoom_reset,
+            );
+        let (inline_zoom_in, _): (NodeId, NodeId) = EuvFullscreenButton::mount_toolbar_label_button(
+            base_tokens,
+            MERMAID_ZOOM_PLUS,
+            MERMAID_BUTTON_ZOOM_IN,
+            (false, true),
+            on_inline_zoom_in,
+        );
+        let inline_zoom_group_st: Style = style! {
+            Flex::Shrink(FlexFactor::None)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
+        };
+        let inline_zoom_group: NodeId = view! {
+            row {
+                style: inline_zoom_group_st
+                { inline_zoom_out }
+                { inline_zoom_reset }
+                { inline_zoom_in }
+            }
+        };
         let (inline_copy_btn, inline_copy_icon): (NodeId, NodeId) =
             EuvFullscreenButton::mount_toolbar_icon_button(
                 base_tokens,
@@ -580,11 +699,13 @@ impl EuvMermaid {
         let mut inline_scroll_st: Style = Style::default();
         inline_scroll_st
             .get_mut_layout()
-            .set_flex_direction(FlexDirection::Column);
-        if let Some(max_h) = inline_max_h {
-            inline_scroll_st
+            .set_flex_direction(FlexDirection::Column)
+            .set_max_height(Length::Number(inline_scroll_max_h));
+        if caller_max_h.is_some() {
+            let _: &mut LayoutStyle = inline_scroll_st
                 .get_mut_layout()
-                .set_max_height(Length::Number(max_h));
+                .set_flex_grow(1.0)
+                .set_min_height(Length::Number(0.0));
         }
         let parts: &EuvPartStyles = self.get_parts();
         let column_style: Style = parts.apply_root(
@@ -604,6 +725,8 @@ impl EuvMermaid {
             EuvUiPart::Header,
             style! {
                 Width::Size(Length::Percent(100.0))
+                Flex::Shrink(FlexFactor::None)
+                Flex::Wrap(FlexWrap::Wrap)
                 Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
                 Flex::JustifyContent(JustifyContent::SpaceBetween)
                 Flex::AlignItems(AlignItems::Center)
@@ -620,15 +743,21 @@ impl EuvMermaid {
             Space::Gap(Length::Number(SPACE_SM))
             Layout::Overflow(Overflow::Hidden)
         };
-        let row_tertiary_style: Style = parts.apply(
-            EuvUiPart::Badge,
-            EuvFullscreenButton::toolbar_action_badge_style(tokens),
-        );
+        let mut inline_badge_base: Style = EuvFullscreenButton::toolbar_action_badge_style(tokens);
+        let _: &mut LayoutStyle = inline_badge_base
+            .get_mut_layout()
+            .set_flex_shrink(1.0)
+            .set_min_width(Length::Number(0.0))
+            .set_max_width(Length::Percent(100.0));
+        let row_tertiary_style: Style = parts.apply(EuvUiPart::Badge, inline_badge_base);
         let text_style: Style = style! {
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
             Text::Size(Length::Number(10.5))
             Text::Weight(FontWeight::Bold)
             Text::Color(action_surface.get_fg())
-            Text::Overflow(TextOverflow::Clip)
+            Text::Overflow(TextOverflow::Ellipsis)
         };
         let text_secondary_style: Style = parts.apply(
             EuvUiPart::Title,
@@ -659,6 +788,7 @@ impl EuvMermaid {
             style! {
                 Width::Size(Length::Percent(100.0))
                 Height::Size(Length::Number(1.0))
+                Flex::Shrink(FlexFactor::None)
                 Paint::Background(palette.get_border())
             },
         );
@@ -730,6 +860,7 @@ impl EuvMermaid {
                     }
                     row {
                         style: row_quaternary_style
+                        { inline_zoom_group }
                         { inline_copy_btn }
                         { inline_fs_btn }
                     }
@@ -738,8 +869,10 @@ impl EuvMermaid {
                     style: view_style
                 }
                 scroll {
+                    node_ref: inline_scroll_node
                     style: scroll_style
                     canvas {
+                        node_ref: inline_canvas_node
                         style: canvas_secondary_style
                         painter: paint_inline
                     }
@@ -750,6 +883,7 @@ impl EuvMermaid {
                 }
             }
         };
+        inline_scroll_cell.set(inline_scroll_node);
         let handle: SceneHandle = ctx.get_scene().clone();
         let handle_copy: SceneHandle = handle.clone();
         let ctx_build: Context = ctx.clone();
@@ -767,6 +901,32 @@ impl EuvMermaid {
                 if fs_cleanup.replace(false) {
                     exit_fullscreen();
                 }
+            });
+            let handle_inline_zoom: SceneHandle = handle.clone();
+            let inline_zoom_first: Cell<bool> = Cell::new(true);
+            let _: Effect = Effect::new(move || {
+                let cur_z: f32 = inline_zoom_sig.get();
+                if inline_zoom_first.replace(false) {
+                    return;
+                }
+                let next_w: f32 = (nat_sz.get_width() * cur_z).max(120.0);
+                let next_h: f32 = (nat_sz.get_height() * cur_z).max(80.0);
+                let pct_label: String = format!("{}%", (cur_z * 100.0).round() as u32);
+                handle_inline_zoom.with_write(
+                    |tree: &mut SceneTree| {
+                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        if let Some(cv) = tree.get_node_mut(inline_canvas_node) {
+                            let _: &mut LayoutStyle = cv
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_width(Length::Number(next_w))
+                                .set_height(Length::Number(next_h));
+                            tree.mark_dirty(inline_canvas_node, dirty_l | DIRTY_PAINT);
+                        }
+                        tree.set_text(inline_zoom_reset_txt, pct_label);
+                    },
+                    (),
+                );
             });
             let _: Effect = Effect::new(move || {
                 let is_copied: bool = copied_sig.get();
@@ -863,6 +1023,18 @@ impl EuvMermaid {
                     return;
                 }
                 if is_open {
+                    handle.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(gn) = tree.get_node_mut(inline_zoom_group) {
+                                let _: &mut LayoutStyle = gn
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(Display::None);
+                                tree.mark_dirty(inline_zoom_group, DIRTY_LAYOUT | DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
                     in_enter_guard.set(true);
                     saw_global_reset.set(false);
                     saw_ctx_reset.set(false);
@@ -918,6 +1090,18 @@ impl EuvMermaid {
                     in_enter_guard.set(false);
                     Context::notify_frame_needed();
                 } else {
+                    handle.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(gn) = tree.get_node_mut(inline_zoom_group) {
+                                let _: &mut LayoutStyle = gn
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(Display::Flex);
+                                tree.mark_dirty(inline_zoom_group, DIRTY_LAYOUT | DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
                     in_enter_guard.set(false);
                     if fs_acquired.replace(false) {
                         exit_fullscreen();

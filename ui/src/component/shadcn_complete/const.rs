@@ -39,3 +39,9 @@ pub(crate) const CONTEXT_MENU_OVERLAY_NAME: &str = "EuvContextMenu";
 
 /// Accessible label for `EuvNativeSelect` trigger buttons.
 pub(crate) const NATIVE_SELECT_A11Y_LABEL: &str = "Native Select";
+
+/// Bounded viewport height in logical pixels for inline `EuvChart` scroll containers.
+pub(crate) const SHADCN_CHART_VIEWPORT_HEIGHT: f32 = 150.0;
+
+/// Maximum logical viewport height in pixels for inline `EuvDataTable` scroll containers.
+pub(crate) const DATATABLE_INLINE_MAX_HEIGHT: f32 = 360.0;

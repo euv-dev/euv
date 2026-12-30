@@ -143,6 +143,7 @@ fn generate_fish_completions() -> String {
 fn generate_powershell_completions() -> String {
     let subcommands_ps: String = format_ps_string_list(COMPLETION_SUBCOMMANDS);
     let update_ps: String = format_ps_string_list(COMPLETION_UPDATE_ACTIONS);
+    let docs_ps: String = format_ps_string_list(COMPLETION_DOCS_ACTIONS);
     let targets_ps: String = format_ps_string_list(COMPLETION_TARGETS);
     let templates_ps: String = format_ps_string_list(COMPLETION_TEMPLATES);
     let shells_ps: String = format_ps_string_list(COMPLETION_SHELLS);
@@ -152,6 +153,7 @@ fn generate_powershell_completions() -> String {
     $tokens = $commandAst.CommandElements | ForEach-Object {{ $_.ToString() }}\n\
     $subcommands = @({subcommands_ps})\n\
     $updateActions = @({update_ps})\n\
+    $docsActions = @({docs_ps})\n\
     $targets = @({targets_ps})\n\
     $templates = @({templates_ps})\n\
     $shells = @({shells_ps})\n\
@@ -161,6 +163,7 @@ fn generate_powershell_completions() -> String {
         if ($prev -eq '--target') {{ $candidates = $targets }}\n\
         elseif ($prev -eq '--template') {{ $candidates = $templates }}\n\
         elseif ($tokens[1] -eq 'update') {{ $candidates = $updateActions }}\n\
+        elseif ($tokens[1] -eq 'docs') {{ $candidates = $docsActions }}\n\
         elseif ($tokens[1] -eq 'completions') {{ $candidates = $shells }}\n\
     }}\n\
     $candidates | Where-Object {{ $_ -like \"$wordToComplete*\" }} | ForEach-Object {{\n\

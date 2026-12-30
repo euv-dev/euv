@@ -3,34 +3,44 @@ title: Navigation Menu
 order: 41
 ---
 
-The menu that carries the sections of a site.
+A top-level horizontal navigation menu (`EuvNavigationMenu`) displaying expandable section summaries controlled by `Signal<Option<usize>>`.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
+```
+
+## Declarative Macro Usage
+
+```rust
+let active: Signal<Option<usize>> = Signal::new(None);
+view! {
+    EuvNavigationMenu {
+        items: vec![
+            ("Guide".to_string(), "Getting started, architecture, and rendering.".to_string()),
+            ("Components".to_string(), "Interactive controls, layouts, and overlays.".to_string()),
+        ]
+        active: active
+        tokens: tokens
+    }
+}
 ```
 
 ## Composition
 
 ```text
-NavigationMenu
-├── NavigationMenuList
-├── NavigationMenuItem
-├── NavigationMenuTrigger
-├── NavigationMenuContent
-├── NavigationMenuLink
-├── NavigationMenuIndicator
+EuvNavigationMenu
+├── Navigation Bar (EuvUiPart::Root, EuvUiPart::Toolbar)
+├── Section Trigger Item (EuvUiPart::Item, EuvUiPart::ActiveItem, EuvUiPart::Label)
+└── Detail Panel (EuvUiPart::Popover, EuvUiPart::Panel)
 ```
 
 ## Parts
 
-| Part                    | Component                       | Slot                        |
-| ----------------------- | ------------------------------- | --------------------------- |
-| NavigationMenu          | `euv_navigation_menu`           | `navigation-menu`           |
-| NavigationMenuContent   | `euv_navigation_menu_content`   | `navigation-menu-content`   |
-| NavigationMenuIndicator | `euv_navigation_menu_indicator` | `navigation-menu-indicator` |
-| NavigationMenuItem      | `euv_navigation_menu_item`      | `navigation-menu-item`      |
-| NavigationMenuLink      | `euv_navigation_menu_link`      | `navigation-menu-link`      |
-| NavigationMenuList      | `euv_navigation_menu_list`      | `navigation-menu-list`      |
-| NavigationMenuTrigger   | `euv_navigation_menu_trigger`   | `navigation-menu-trigger`   |
+| Part                  | Export / Slot                                                  | Purpose                                                                                                        |
+| --------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Navigation Menu       | `EuvNavigationMenu`                                            | Horizontal section navigation menu (`items: Vec<(String, String)>`, `active: Signal<Option<usize>>`, `tokens`) |
+| Root / Toolbar        | `EuvUiPart::Root`, `EuvUiPart::Toolbar`                        | Outer navigation wrapper and horizontal strip slots                                                            |
+| Item / Active / Label | `EuvUiPart::Item`, `EuvUiPart::ActiveItem`, `EuvUiPart::Label` | Top-level navigation item surface and label slots                                                              |
+| Popover / Panel       | `EuvUiPart::Popover`, `EuvUiPart::Panel`                       | Expanded section summary surface slots                                                                         |

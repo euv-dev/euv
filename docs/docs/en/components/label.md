@@ -3,16 +3,39 @@ title: Label
 order: 35
 ---
 
-The name of a control.
+An accessible form control label (`EuvLabel`) with an optional destructive required indicator.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
+```
+
+## Declarative Macro Usage
+
+```rust
+view! {
+    EuvLabel {
+        text: "API Token"
+        required: true
+        tokens: tokens
+    }
+}
+```
+
+## Composition
+
+```text
+EuvLabel
+├── Label Text (EuvUiPart::Label, EuvUiPart::Text)
+└── Required Indicator (EuvUiPart::Indicator)
 ```
 
 ## Parts
 
-| Part  | Component   | Slot |
-| ----- | ----------- | ---- |
-| Label | `euv_label` | —    |
+| Part         | Export / Slot                         | Purpose                                                           |
+| ------------ | ------------------------------------- | ----------------------------------------------------------------- |
+| Label        | `EuvLabel`                            | Form control label component (`text`, `required: bool`, `tokens`) |
+| Root         | `EuvUiPart::Root`                     | Inline row container slot                                         |
+| Label / Text | `EuvUiPart::Label`, `EuvUiPart::Text` | Label caption typography slots                                    |
+| Indicator    | `EuvUiPart::Indicator`                | Required asterisk indicator slot shown when `required` is `true`  |

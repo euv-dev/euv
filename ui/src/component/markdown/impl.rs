@@ -1803,12 +1803,15 @@ impl EuvCodeBlock {
             EuvCodeBlockSizeMode::Custom(custom) => Some(custom),
             _ => None,
         };
-        let constrain_height: bool = matches!(
-            active_size_mode,
-            EuvCodeBlockSizeMode::AutoExpandWidth | EuvCodeBlockSizeMode::Fixed
-        ) || custom_size_opt
-            .and_then(|spec: CustomCodeBlockSize| spec.get_max_height())
-            .is_some();
+        let constrain_height: bool = match active_size_mode {
+            EuvCodeBlockSizeMode::AutoExpand
+            | EuvCodeBlockSizeMode::AutoExpandWidth
+            | EuvCodeBlockSizeMode::Fixed => true,
+            EuvCodeBlockSizeMode::AutoExpandHeight => false,
+            EuvCodeBlockSizeMode::Custom(custom) => {
+                custom.get_max_height().is_some() || *max_height > 0.0
+            }
+        };
         let expand_width_unbounded: bool =
             matches!(active_size_mode, EuvCodeBlockSizeMode::AutoExpandWidth);
         let inline_max_h: f32 = if let Some(custom_h) =
@@ -3554,6 +3557,7 @@ impl EuvMarkdownMath {
                 style! {
                     Flex::Direction(FlexDirection::Column)
                     Width::Size(Length::Percent(100.0))
+                    Height::Max(Length::Number(MD_MATH_MAX_HEIGHT))
                     Flex::AlignItems(AlignItems::Start)
                     Space::Padding(Edges::new(0.0, 0.0, SPACE_XS, 0.0))
                 },
@@ -6333,6 +6337,7 @@ impl EuvMarkdownTable {
             .set_flex_direction(FlexDirection::Column)
             .set_align_items(AlignItems::Start)
             .set_width(Length::Percent(100.0))
+            .set_max_height(Length::Number(TABLE_INLINE_MAX_HEIGHT))
             .set_padding(Edges::new(0.0, 0.0, SPACE_XS, 0.0));
         table_scroll_st = parts.apply(
             EuvUiPart::Body,

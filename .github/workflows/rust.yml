@@ -324,6 +324,11 @@ jobs:
           for target in armv7-linux-androideabi x86_64-linux-android; do
             RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv-reactive -p euv-binding -p euv -p euv-ui --lib --target "$target"
           done
+      - name: check wasm32 docs library with warnings denied
+        if: matrix.extra_android == 'true'
+        run: |
+          set -euo pipefail
+          RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv-reactive -p euv-binding -p euv -p euv-ui -p euv-docs --lib --target wasm32-unknown-unknown
       - name: check desktop test targets with warnings denied
         if: matrix.desktop_tests == 'true'
         run: |

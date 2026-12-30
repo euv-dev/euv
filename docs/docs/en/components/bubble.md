@@ -3,26 +3,43 @@ title: Bubble
 order: 9
 ---
 
-A message that floats on its own, without a thread around it.
+A standalone chat or assistant message bubble (`EuvBubble`) supporting incoming and outgoing alignment plus optional timestamps.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
+```
+
+## Declarative Macro Usage
+
+```rust
+view! {
+    EuvBubble {
+        author: "Assistant"
+        content: "Build completed with zero warnings."
+        timestamp: "10:42"
+        outgoing: false
+        tokens: tokens
+    }
+}
 ```
 
 ## Composition
 
 ```text
-Bubble
-├── BubbleContent
-├── BubbleReactions
+EuvBubble
+├── Message Header (EuvUiPart::Header)
+├── Bubble Surface (EuvUiPart::Body, EuvUiPart::Content)
+└── Message Text (EuvUiPart::Text)
 ```
 
 ## Parts
 
-| Part            | Component              | Slot               |
-| --------------- | ---------------------- | ------------------ |
-| Bubble          | `euv_bubble`           | `bubble`           |
-| BubbleContent   | `euv_bubble_content`   | `bubble-content`   |
-| BubbleReactions | `euv_bubble_reactions` | `bubble-reactions` |
+| Part           | Export / Slot                           | Purpose                                                                          |
+| -------------- | --------------------------------------- | -------------------------------------------------------------------------------- |
+| Bubble         | `EuvBubble`                             | Chat bubble component (`author`, `content`, optional `timestamp` and `outgoing`) |
+| Root           | `EuvUiPart::Root`                       | Outer alignment wrapper slot                                                     |
+| Header         | `EuvUiPart::Header`                     | Author and timestamp metadata header slot                                        |
+| Body / Content | `EuvUiPart::Body`, `EuvUiPart::Content` | Rounded message bubble container slots                                           |
+| Text           | `EuvUiPart::Text`                       | Message copy text slot                                                           |

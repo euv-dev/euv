@@ -34,5 +34,7 @@ pub(crate) const DIFF_COLLAPSE_ROW_HEIGHT: f32 = 28.0;
 pub(crate) const DIFF_COLLAPSE_TOTAL_HEIGHT: f32 = 30.0;
 /// Bottom padding reserved below diff code rows so the single pane horizontal scrollbar never overlaps the last line of code.
 pub(crate) const DIFF_HSCROLL_BOTTOM_PAD: f32 = 8.0;
+/// Default maximum logical body height in pixels bounding `EuvDiffViewer` vertical scrolling when neither `max_height` nor `fill_height` is set.
+pub(crate) const DIFF_DEFAULT_MAX_HEIGHT: f32 = 420.0;
 /// Four-space expansion applied to horizontal tab characters inside rendered diff code spans.
 pub(crate) const DIFF_TAB_SPACES: &str = "    ";

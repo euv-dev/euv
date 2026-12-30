@@ -1744,18 +1744,21 @@ impl EuvPdfViewer {
             parts.apply(
                 EuvUiPart::Content,
                 style! {
+                    Flex::Direction(FlexDirection::Column)
+                    Flex::AlignItems(AlignItems::Start)
                     Width::Size(Length::Percent(100.0))
+                    Height::Max(Length::Number(PDF_PAGE_MAX_HEIGHT))
                     Space::Padding(Edges::all(SPACE_LG))
                     Space::Gap(Length::Number(SPACE_SM))
                     Paint::Background(init_p.get_muted())
                     Paint::Border(Border::new(init_g.get_border_width(), init_p.get_border()))
                     Paint::Radius(Length::Number(inner_radius))
-                    Layout::Overflow(Overflow::Hidden)
+                    Layout::Overflow(Overflow::Scroll)
                 },
             ),
         );
         let page_surface: NodeId = view! {
-            column {
+            scroll {
                 style: page_surface_style
             }
         };
@@ -1787,24 +1790,36 @@ impl EuvPdfViewer {
                 let doc: PdfDocument = sig.get();
                 let total_pages: usize = doc.get_pages().len().max(1);
                 let cur_page: usize = doc.get_current_page().min(total_pages - 1);
-                let zoom_pct: u32 = (doc.get_zoom() * 100.0).round() as u32;
-                let heading_size: f32 = (15.0 * doc.get_zoom()).clamp(13.0, 22.0);
-                let body_size: f32 = (13.0 * doc.get_zoom()).clamp(11.0, 18.0);
+                let zoom_scale: f32 = doc.get_zoom().max(0.25);
+                let zoom_pct: u32 = (zoom_scale * 100.0).round() as u32;
+                let sheet_width_pct: f32 = (zoom_scale * 100.0).max(100.0);
+                let heading_size: f32 = (15.0 * zoom_scale).clamp(13.0, 22.0);
+                let body_size: f32 = (13.0 * zoom_scale).clamp(11.0, 18.0);
+                let footer_size: f32 = (12.0 * zoom_scale).clamp(10.0, 18.0);
+                let page_sheet_style: Style = style! {
+                    Flex::Direction(FlexDirection::Column)
+                    Flex::Shrink(FlexFactor::None)
+                    Width::Size(Length::Percent(sheet_width_pct))
+                    Space::Gap(Length::Number(SPACE_SM))
+                };
                 let pdf_heading_block_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
+                    Flex::Shrink(FlexFactor::None)
                     Text::Size(Length::Number(heading_size))
                     Text::Weight(FontWeight::Bold)
                     Text::Color(live_p.get_foreground())
                 };
                 let pdf_body_block_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
+                    Flex::Shrink(FlexFactor::None)
                     Text::Size(Length::Number(body_size))
                     Text::Weight(FontWeight::Normal)
                     Text::Color(live_p.get_muted_foreground())
                 };
                 let footer_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
-                    Text::Size(Length::Number(12.0))
+                    Flex::Shrink(FlexFactor::None)
+                    Text::Size(Length::Number(footer_size))
                     Text::Color(live_p.get_muted_foreground())
                 };
                 let page_blocks: Vec<String> = doc
@@ -1840,7 +1855,9 @@ impl EuvPdfViewer {
                             kids.push(tree.create_text(block, st));
                         }
                         kids.push(tree.create_text(author_str, footer_style));
-                        tree.replace_children(page_surface, kids);
+                        let sheet_node: NodeId = tree.create_node(NodeKind::View, page_sheet_style);
+                        tree.replace_children(sheet_node, kids);
+                        tree.replace_children(page_surface, vec![sheet_node]);
                     },
                     (),
                 );

@@ -533,6 +533,8 @@ fn dx_completions_generate_valid_scripts_for_all_four_shells() {
     let ps_script: String = generate_completions(ShellKindArg::Powershell);
     assert!(ps_script.contains("Register-ArgumentCompleter"));
     assert!(ps_script.contains("'wearables'"));
+    assert!(ps_script.contains("elseif ($tokens[1] -eq 'docs')"));
+    assert!(ps_script.contains("'build', 'dev'"));
 }
 
 #[test]

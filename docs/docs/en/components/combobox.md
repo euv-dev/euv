@@ -3,32 +3,45 @@ title: Combobox
 order: 19
 ---
 
-A field that offers the options it holds as the reader types.
+A searchable dropdown selector (`EuvCombobox`) combining a trigger bar, live filter query, and popover option list.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
+```
+
+## Declarative Macro Usage
+
+```rust
+let selected: Signal<usize> = Signal::new(0);
+let open: Signal<bool> = Signal::new(false);
+view! {
+    EuvCombobox {
+        options: vec!["Rust".to_string(), "Metal".to_string(), "Vulkan".to_string()]
+        selected: selected
+        open: open
+        placeholder: "Filter backends..."
+        tokens: tokens
+    }
+}
 ```
 
 ## Composition
 
 ```text
-Combobox
-├── ComboboxInput
-├── ComboboxContent
-├── ComboboxEmpty
-├── ComboboxList
-├── ComboboxItem
+EuvCombobox
+├── Combobox Trigger (EuvUiPart::Trigger, EuvUiPart::Label, EuvUiPart::Icon)
+├── Search & Options Popover (EuvUiPart::Popover, EuvUiPart::Panel)
+└── Filtered Option Row (EuvUiPart::Item, EuvUiPart::ActiveItem, EuvUiPart::Text)
 ```
 
 ## Parts
 
-| Part            | Component              | Slot               |
-| --------------- | ---------------------- | ------------------ |
-| Combobox        | `euv_combobox`         | `combobox`         |
-| ComboboxContent | `euv_combobox_content` | `combobox-content` |
-| ComboboxEmpty   | `euv_combobox_empty`   | `combobox-empty`   |
-| ComboboxInput   | `euv_combobox_input`   | `combobox-input`   |
-| ComboboxItem    | `euv_combobox_item`    | `combobox-item`    |
-| ComboboxList    | `euv_combobox_list`    | `combobox-list`    |
+| Part                   | Export / Slot                                                 | Purpose                                                                                 |
+| ---------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Combobox               | `EuvCombobox`                                                 | Searchable selector (`options`, `selected`, `open`, optional `placeholder` and `query`) |
+| Root                   | `EuvUiPart::Root`                                             | Outer combobox wrapper slot                                                             |
+| Trigger / Label / Icon | `EuvUiPart::Trigger`, `EuvUiPart::Label`, `EuvUiPart::Icon`   | Trigger button bar, selected label, and chevron slots                                   |
+| Popover / Panel        | `EuvUiPart::Popover`, `EuvUiPart::Panel`                      | Floating search and option list container slots                                         |
+| Item / Active / Text   | `EuvUiPart::Item`, `EuvUiPart::ActiveItem`, `EuvUiPart::Text` | Option row, active selection, and row text slots                                        |

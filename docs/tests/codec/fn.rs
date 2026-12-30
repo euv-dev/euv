@@ -118,3 +118,27 @@ fn codec_preserves_fallback_blocks_and_rejects_corrupt_streams() {
         Err(DocsCodecError::Truncated)
     );
 }
+
+#[test]
+fn codec_rejects_overflowing_varint_trailing_zero_bytes_and_inflated_capacity() {
+    let mut overflow_varint: Vec<u8> = Vec::from(&CODEC_MAGIC[..]);
+    overflow_varint.push(CODEC_VERSION);
+    overflow_varint.extend_from_slice(&[0x80; 9]);
+    overflow_varint.push(0x02);
+    assert_eq!(
+        decompress_docs_bytes(&overflow_varint),
+        Err(DocsCodecError::Truncated)
+    );
+    assert_eq!(decompress_docs_bytes(b"EUVZ\x01\x00"), Ok(Vec::new()));
+    assert_eq!(
+        decompress_docs_bytes(b"EUVZ\x01\x00extra"),
+        Err(DocsCodecError::LengthMismatch)
+    );
+    let mut inflated_len: Vec<u8> = Vec::from(&CODEC_MAGIC[..]);
+    inflated_len.push(CODEC_VERSION);
+    inflated_len.extend_from_slice(&[0x80, 0x80, 0x80, 0x10]);
+    assert_eq!(
+        decompress_docs_bytes(&inflated_len),
+        Err(DocsCodecError::Truncated)
+    );
+}

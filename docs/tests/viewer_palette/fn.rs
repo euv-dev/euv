@@ -193,9 +193,8 @@ fn command_labels(state: &DocsViewerState) -> Vec<String> {
 fn article_and_outlet_bounds(app: &App, state: &DocsViewerState, title: &str) -> (Rect, Rect) {
     app.get_scene().with_read(
         |tree: &SceneTree| {
-            let outlet: Rect = tree
-                .node_screen_bounds(state.get_outlet_root().get())
-                .unwrap_or_default();
+            let outlet_id: NodeId = state.get_outlet_root().get();
+            let outlet: Rect = tree.node_screen_bounds(outlet_id).unwrap_or_default();
             for (index, node) in tree.get_nodes().iter().enumerate() {
                 if !node.get_alive() {
                     continue;
@@ -204,6 +203,18 @@ fn article_and_outlet_bounds(app: &App, state: &DocsViewerState, title: &str) ->
                 if !tree.is_node_visible(node_id)
                     || !matches!(node.get_kind(), NodeKind::Text(value) if value == title)
                 {
+                    continue;
+                }
+                let mut inside_outlet: bool = false;
+                let mut anc: Option<NodeId> = node.parent_id();
+                while let Some(pid) = anc {
+                    if pid == outlet_id {
+                        inside_outlet = true;
+                        break;
+                    }
+                    anc = tree.get_node(pid).and_then(SceneNode::parent_id);
+                }
+                if !inside_outlet {
                     continue;
                 }
                 let mut cursor: Option<NodeId> = node.parent_id();
@@ -744,4 +755,186 @@ fn docs_viewer_empty_site_standalone_page_locales_fallback_and_dropdown_escape()
     let _: NodeId = standalone.mount(move || mount_doc_page(&guide, tokens));
     step_palette_app(&mut standalone);
     assert!(visible_text_rect(&standalone, "Nested Guide").is_some());
+}
+
+fn dispatch_palette_key_mods(app: &mut App, code: KeyCode, mods: Modifiers) {
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::KeyDown(wid, KeyEvent::new(code, mods, false)));
+    step_palette_app(app);
+}
+
+fn focused_node_is_input(app: &App) -> Option<NodeId> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_focus().focused_node().filter(|id: &NodeId| {
+                tree.get_node(*id)
+                    .is_some_and(|n: &SceneNode| matches!(n.get_kind(), NodeKind::Input(_)))
+            })
+        },
+        None,
+    )
+}
+
+#[test]
+fn docs_command_palette_real_keydown_cmd_k_slash_refocus_trim_and_search_query_link() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
+    let site: DocSite = palette_site();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let shared_query: Signal<String> = Signal::new(String::new());
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/guide/start".to_string()),
+        shared_query,
+        tokens,
+    );
+    let mut config: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = config
+        .get_mut_window()
+        .set_size(1280, 800)
+        .set_render(RenderConfig::software());
+    let _: &mut AppConfig = config.set_mode(AppMode::Headless);
+    let mut app: App = App::new(config).expect("palette real keydown app");
+    let mount_state: DocsViewerState = state.clone();
+    let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
+    step_palette_app(&mut app);
+    state.sync_post_layout_positions(app.get_scene());
+    step_palette_app(&mut app);
+    let labels: Vec<String> = command_labels(&state);
+    assert!(!state.get_cmd_open().get_untracked());
+    let cmd_mods: Modifiers = Modifiers::new(false, false, false, true);
+    dispatch_palette_key_mods(&mut app, KeyCode::Character('k'), cmd_mods);
+    assert!(
+        state.get_cmd_open().get_untracked(),
+        "real Cmd+K while unfocused must open Quick Search"
+    );
+    let first_input: NodeId =
+        focused_node_is_input(&app).expect("opening Quick Search must focus its input node");
+    dispatch_palette_key_mods(&mut app, KeyCode::Escape, Modifiers::default());
+    assert!(
+        !state.get_cmd_open().get_untracked(),
+        "real Escape on focused palette input must close Quick Search"
+    );
+    let ctrl_mods: Modifiers = Modifiers::new(false, true, false, false);
+    dispatch_palette_key_mods(&mut app, KeyCode::Character('k'), ctrl_mods);
+    assert!(
+        state.get_cmd_open().get_untracked(),
+        "real Ctrl+K must reopen Quick Search"
+    );
+    assert_eq!(
+        focused_node_is_input(&app),
+        Some(first_input),
+        "reopening Quick Search must re-focus its input node every time"
+    );
+    dispatch_palette_key_mods(&mut app, KeyCode::ArrowDown, Modifiers::default());
+    assert_eq!(
+        visible_text_weight(&app, labels[0].as_str()),
+        Some(FontWeight::SemiBold)
+    );
+    assert_eq!(focused_node_is_input(&app), Some(first_input));
+    dispatch_palette_key_mods(&mut app, KeyCode::Tab, Modifiers::default());
+    assert_eq!(
+        visible_text_weight(&app, labels[1].as_str()),
+        Some(FontWeight::SemiBold),
+        "real Tab must advance palette selection instead of blurring input"
+    );
+    assert_eq!(focused_node_is_input(&app), Some(first_input));
+    dispatch_palette_key_mods(&mut app, KeyCode::End, Modifiers::default());
+    assert_eq!(
+        visible_text_weight(&app, labels[4].as_str()),
+        Some(FontWeight::SemiBold)
+    );
+    dispatch_palette_key_mods(&mut app, KeyCode::Home, Modifiers::default());
+    assert_eq!(
+        visible_text_weight(&app, labels[0].as_str()),
+        Some(FontWeight::SemiBold)
+    );
+    let _: bool = shared_query.set_if_changed("  Next  ".to_string());
+    step_palette_app(&mut app);
+    assert_eq!(
+        state.get_cmd_query().get_untracked(),
+        "  Next  ",
+        "search_query passed into DocsViewerState must drive cmd_query directly"
+    );
+    let next_rect: Rect = visible_text_rect(&app, labels[2].as_str())
+        .expect("trimmed query must show Next Unique in EuvCommand");
+    assert!(visible_text_rect(&app, labels[0].as_str()).is_none());
+    click_palette_point(
+        &mut app,
+        Point::new(
+            next_rect.get_x() + next_rect.get_width() * 0.5,
+            next_rect.get_y() + next_rect.get_height() * 0.5,
+        ),
+    );
+    assert_eq!(state.get_active_route().get_untracked(), "/guide/next");
+    assert!(!state.get_cmd_open().get_untracked());
+    dispatch_palette_key_mods(&mut app, KeyCode::Character('/'), Modifiers::default());
+    assert!(
+        state.get_cmd_open().get_untracked(),
+        "real slash key while unfocused must open Quick Search"
+    );
+    let _: bool = shared_query.set_if_changed("zzzz_no_match_zzz".to_string());
+    step_palette_app(&mut app);
+    let empty_rect: Rect = visible_text_rect(&app, "No results found.")
+        .expect("non-matching query must display empty-state label");
+    click_palette_point(
+        &mut app,
+        Point::new(
+            empty_rect.get_x() + empty_rect.get_width() * 0.5,
+            empty_rect.get_y() + empty_rect.get_height() * 0.5,
+        ),
+    );
+    assert_eq!(
+        state.get_active_route().get_untracked(),
+        "/guide/next",
+        "clicking No results found must never navigate"
+    );
+    assert!(
+        state.get_cmd_open().get_untracked(),
+        "clicking No results found must never close the palette"
+    );
+    let _: bool = shared_query.set_if_changed(String::new());
+    step_palette_app(&mut app);
+    dispatch_palette_key_mods(&mut app, KeyCode::ArrowDown, Modifiers::default());
+    dispatch_palette_key_mods(&mut app, KeyCode::Enter, Modifiers::default());
+    for _ in 0..3_usize {
+        step_palette_app(&mut app);
+    }
+    assert_eq!(state.get_active_route().get_untracked(), "/");
+    assert!(!state.get_cmd_open().get_untracked());
+}
+
+#[test]
+fn docs_unlocked_no_toc_article_centers_on_desktop() {
+    let home: DocPage =
+        DocPage::parse_markdown("/", "Home", "---\nhome: true\ntitle: Home\n---\nWelcome.\n");
+    let locked_plain: DocPage = DocPage::parse_markdown(
+        "/guide/locked-plain",
+        "Guide",
+        "---\ntitle: Locked Plain Unique\npassword: \" secret \"\norder: 1\n---\nUnlocked body without headings.\n",
+    );
+    let site: DocSite = DocSite::new(
+        "Locked Center Docs".to_string(),
+        "Docs".to_string(),
+        vec![home, locked_plain],
+    );
+    let (mut app, state, _): (App, DocsViewerState, NodeId) =
+        mount_palette_app(site, "/guide/locked-plain", 1280, 800);
+    assert!(state.try_unlock_password(" secret ", "  secret  "));
+    assert!(state.is_password_unlocked("secret"));
+    assert!(state.is_password_unlocked(" secret "));
+    step_palette_app(&mut app);
+    state.sync_post_layout_positions(app.get_scene());
+    step_palette_app(&mut app);
+    let (article, outlet): (Rect, Rect) =
+        article_and_outlet_bounds(&app, &state, "Locked Plain Unique");
+    assert!(article.get_width() > 0.0 && outlet.get_width() > 0.0);
+    let article_center: f32 = article.get_x() + article.get_width() * 0.5;
+    let outlet_center: f32 = outlet.get_x() + outlet.get_width() * 0.5;
+    assert!(
+        (article_center - outlet_center).abs() <= 1.5,
+        "unlocked no-TOC article must center on desktop: article={article:?}, outlet={outlet:?}"
+    );
 }

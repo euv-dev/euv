@@ -40,6 +40,9 @@ fn read_varint(input: &[u8], pos: &mut usize) -> Result<u64, DocsCodecError> {
         let byte: u8 = input[*pos];
         *pos += 1;
         let payload: u64 = (byte & CODEC_VARINT_PAYLOAD_MASK) as u64;
+        if shift == CODEC_VARINT_MAX_SHIFT && payload > 1 {
+            return Err(DocsCodecError::Truncated);
+        }
         result |= payload
             .checked_shl(shift)
             .ok_or(DocsCodecError::Truncated)?;
@@ -579,9 +582,14 @@ pub(crate) fn decompress_docs_bytes(compressed: &[u8]) -> Result<Vec<u8>, DocsCo
     let orig_len_u64: u64 = read_varint(compressed, &mut pos)?;
     let orig_len: usize = usize::try_from(orig_len_u64).map_err(|_| DocsCodecError::Truncated)?;
     if orig_len == 0 {
+        if pos < compressed.len() {
+            return Err(DocsCodecError::LengthMismatch);
+        }
         return Ok(Vec::new());
     }
-    let cap_hint: usize = orig_len.min(CODEC_CAPACITY_HINT_LIMIT);
+    let cap_hint: usize = orig_len
+        .min(compressed.len().saturating_mul(8).max(4096))
+        .min(CODEC_CAPACITY_HINT_LIMIT);
     let mut out: Vec<u8> = Vec::with_capacity(cap_hint);
     let mut reader: CodecBitReader<'_> = CodecBitReader::from_slice(&compressed[pos..]);
     let mut lit_lens: [u8; CODEC_LITLEN_SYMBOLS] = [0u8; CODEC_LITLEN_SYMBOLS];

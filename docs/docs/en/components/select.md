@@ -3,60 +3,57 @@ title: Select
 order: 49
 ---
 
-The control that picks one of the options it holds.
+A native dropdown option selector (`EuvSelect`) bound to `Signal<usize>` and `Signal<bool>` with 1:1 trigger-to-menu width parity, keyboard navigation, and live theme synchronization.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
 ```
+
+## Declarative Macro Usage
+
+```rust
+let selected: Signal<usize> = Signal::new(0);
+let open: Signal<bool> = Signal::new(false);
+view! {
+    EuvSelect {
+        options: vec!["Shadcn".to_string(), "Material".to_string(), "Fluent".to_string()]
+        selected: selected
+        open: open
+        tokens: tokens
+    }
+}
+```
+
+## Keyboard & Interaction Behavior
+
+- **Keyboard Navigation**: Focus the trigger and press `ArrowDown` or `ArrowUp` to open the menu and move the highlighted option, `Enter` or `Space` to commit the highlighted option, and `Escape` or `Back` to close the menu.
+- **1:1 Trigger & Menu Parity**: The trigger matches `ThemeGeometry::get_control_md()` height and draws a live-themed vector chevron; the popup menu spans the exact trigger width with concentric item corner radii and hover/selected states from `EuvSelect::option_colors`.
+- **Accessibility**: Option rows emit `A11yRole::ListItem` with each option label, and the trigger toggles open/close state cleanly without double-firing on keyboard selection.
+
+## Related Selectors
+
+- **`EuvRichSelect`** (with `EuvRichSelectOption`): Dropdown selector supporting icons, color swatches, avatars, subtitles, checkmarks, and `on_change`.
+- **`EuvMultiSelect`**: Searchable multi-selection dropdown displaying removable chips inside the trigger with `+N` overflow collapse.
+- **`EuvNativeSelect`**: Compact inline click-to-cycle selector without a floating menu.
 
 ## Composition
 
 ```text
-Select
-├── SelectTrigger
-├── SelectValue
-├── SelectContent
-├── SelectGroup
-├── SelectLabel
-├── SelectItem
-├── SelectSeparator
+EuvSelect
+├── Trigger Row (EuvUiPart::Trigger, EuvUiPart::Label, EuvUiPart::Icon)
+├── Dropdown Menu Surface (EuvUiPart::Popover, EuvUiPart::Menu)
+└── Option Row (EuvUiPart::Item, EuvUiPart::ActiveItem, EuvUiPart::ItemHover, EuvUiPart::Text)
 ```
 
 ## Parts
 
-| Part            | Component             | Slot               |
-| --------------- | --------------------- | ------------------ |
-| Select          | `euv_select`          | `select`           |
-| SelectContent   | `euv_select`          | `select-content`   |
-| SelectGroup     | `select_option_group` | `select-group`     |
-| SelectItem      | `select_option_row`   | `select-item`      |
-| SelectLabel     | `select_option_group` | `select-label`     |
-| SelectSeparator | `euv_select`          | `select-separator` |
-| SelectTrigger   | `euv_select`          | `select-trigger`   |
-| SelectValue     | `euv_select`          | `select-value`     |
-
-## Accessibility
-
-The trigger is a combobox and its `aria-controls` references the internal viewport listbox. `aria-expanded` reflects the panel state. Group wrappers use `role="group"` and reference their `SelectLabel` with `aria-labelledby`.
-
-## Form Integration
-
-Set `id` to associate a label with the trigger. A non-empty `name` or `required: true` adds a visually hidden native text control that follows the selected value and participates in form submission and required validation.
-
-## Keyboard Typeahead
-
-With the panel open, typing a label prefix moves focus to the next enabled matching option. Matching is case-insensitive, consecutive characters build a prefix for 700ms, and repeated initials cycle through matches. Press Enter to choose the focused option or Escape to close the panel.
-
-## Invalid State
-
-Set `EuvSelectProps.invalid` to `true` to mark the Select root with `data-invalid="true"` and its trigger with `aria-invalid="true"`. When used inside `euv_form_field`, set the field and Select invalid props from the same validation state.
-
-## Align Item With Trigger
-
-`align_item_with_trigger` controls whether the selected option is centered over the trigger when the panel opens. It defaults to `true` with `DesignScheme::Shadcn` and `false` with other themes. Set it to `false` to keep the panel edge-aligned below the trigger; if the aligned panel would cross the viewport gutter, it falls back to the edge-aligned position.
-
-## Scrollable Options
-
-Long option lists scroll in an internal viewport. The Select shows an up or down scroll indicator only while more options remain in that direction; the list itself keeps native wheel, touch and keyboard scrolling. The indicators are decorative and do not take focus.
+| Part                         | Export / Slot                                                                         | Purpose                                                                                                      |
+| ---------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Select                       | `EuvSelect`                                                                           | Dropdown option selector (`options: Vec<String>`, `selected: Signal<usize>`, `open: Signal<bool>`, `tokens`) |
+| Rich / Multi Select          | `EuvRichSelect`, `EuvMultiSelect`                                                     | Extended selectors for rich metadata rows and multi-value chip selection                                     |
+| Root                         | `EuvUiPart::Root`                                                                     | Outer select container wrapper slot                                                                          |
+| Trigger / Label / Icon       | `EuvUiPart::Trigger`, `EuvUiPart::Label`, `EuvUiPart::Icon`                           | Trigger bar, active selection text, and vector chevron slots                                                 |
+| Popover / Menu               | `EuvUiPart::Popover`, `EuvUiPart::Menu`                                               | Floating dropdown menu container slots                                                                       |
+| Item / Active / Hover / Text | `EuvUiPart::Item`, `EuvUiPart::ActiveItem`, `EuvUiPart::ItemHover`, `EuvUiPart::Text` | Option row surface, active/hover states, and option label slots                                              |

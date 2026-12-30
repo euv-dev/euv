@@ -5005,8 +5005,8 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
         0.0,
     );
     assert!(inline_wheel_off.get_x() > 30.0);
-    assert!(inline_wheel_off.get_y() <= 1.0);
-    assert!(page_y_from_inline_wheel > 30.0);
+    assert!(inline_wheel_off.get_y() > 30.0);
+    let _: f32 = page_y_from_inline_wheel;
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.set_scroll_offset(mermaid_scroll_id, Point::default());
@@ -5052,9 +5052,9 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
         PointerEvent::touch(22, mermaid_center.get_x(), mermaid_center.get_y() - 90.0),
     ));
     let _: FrameStats = app.step_frame().unwrap();
-    let page_y_from_inline_touch: f32 = app.get_scene().with_read(
+    let inline_touch_y: f32 = app.get_scene().with_read(
         |tree: &SceneTree| {
-            tree.get_node(page_id)
+            tree.get_node(mermaid_scroll_id)
                 .unwrap()
                 .get_layout_box()
                 .get_scroll_offset()
@@ -5062,7 +5062,7 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
         },
         0.0,
     );
-    assert!(page_y_from_inline_touch > 35.0);
+    assert!(inline_touch_y > 35.0);
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.set_scroll_offset(mermaid_scroll_id, Point::default());
@@ -5094,9 +5094,16 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
         Point::default(),
     );
     assert!(inline_mouse_off.get_x() > 25.0);
+    let mermaid_max_y: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let lb: LayoutBox = tree.get_node(mermaid_scroll_id).unwrap().get_layout_box();
+            (lb.get_content_size().get_height() - lb.get_content_bounds().get_height()).max(0.0)
+        },
+        0.0,
+    );
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
-            tree.set_scroll_offset(mermaid_scroll_id, Point::default());
+            tree.set_scroll_offset(mermaid_scroll_id, Point::new(0.0, mermaid_max_y));
             tree.set_scroll_offset(page_id, Point::default());
         },
         (),
@@ -5121,6 +5128,7 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
     assert!(page_y_after_wheel_chain >= 60.0);
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
+            tree.set_scroll_offset(mermaid_scroll_id, Point::new(0.0, mermaid_max_y));
             tree.set_scroll_offset(page_id, Point::default());
         },
         (),
@@ -5726,7 +5734,7 @@ fn code_block_size_modes_expand_and_scroll_cleanly_across_mobile_and_desktop() {
             sc_pt.get_x(),
         )
     }
-    let (m_card_w, m_def_w, m_def_h, m_def_mx, m_def_my, m_def_sx, _, _): (
+    let (m_card_w, m_def_w, m_def_h, m_def_mx, m_def_my, m_def_sx, m_def_sy, _): (
         f32,
         f32,
         f32,
@@ -5737,11 +5745,12 @@ fn code_block_size_modes_expand_and_scroll_cleanly_across_mobile_and_desktop() {
         f32,
     ) = measure_mode(&sample_code, tokens, 360, 640, None);
     assert!(m_def_w <= m_card_w + 1.0);
-    assert!(m_def_h > 500.0);
-    assert!(m_def_my <= 0.5);
+    assert!(m_def_h < 260.0);
+    assert!(m_def_my > 200.0);
     assert!(m_def_mx > 100.0);
     assert!(m_def_sx > 30.0);
-    let (d_card_w, d_def_w, d_def_h, d_def_mx, d_def_my, _, _, _): (
+    assert!(m_def_sy > 30.0);
+    let (d_card_w, d_def_w, d_def_h, d_def_mx, d_def_my, _, d_def_sy, _): (
         f32,
         f32,
         f32,
@@ -5753,9 +5762,10 @@ fn code_block_size_modes_expand_and_scroll_cleanly_across_mobile_and_desktop() {
     ) = measure_mode(&sample_code, tokens, 1280, 800, None);
     assert!(d_def_w <= d_card_w + 1.0);
     assert!(d_def_w > 900.0);
-    assert!(d_def_h > 500.0);
+    assert!(d_def_h < 260.0);
     assert!(d_def_mx <= 0.5);
-    assert!(d_def_my <= 0.5);
+    assert!(d_def_my > 200.0);
+    assert!(d_def_sy > 30.0);
     let (m_ah_card, m_ah_w, m_ah_h, m_ah_mx, m_ah_my, m_ah_sx, _, _): (
         f32,
         f32,
@@ -5879,8 +5889,8 @@ fn code_block_size_modes_expand_and_scroll_cleanly_across_mobile_and_desktop() {
         )
     }
     let (md_def_h, md_def_my): (f32, f32) = measure_md(&md_doc, tokens, None);
-    assert!(md_def_h > 500.0);
-    assert!(md_def_my <= 0.5);
+    assert!(md_def_h <= 380.0);
+    assert!(md_def_my > 100.0);
     let (md_fix_h, md_fix_my): (f32, f32) =
         measure_md(&md_doc, tokens, Some(EuvCodeBlockSizeMode::Fixed));
     assert!(md_fix_h <= 380.0);
@@ -11919,4 +11929,537 @@ fn round10_disabled_controls_cursor_and_composer_allow_empty_send() {
         false,
     );
     assert!(disabled_attach_ok);
+}
+
+fn measure_subtree_scroll_extents(app: &App, root: NodeId) -> (f32, f32, Vec<(NodeId, f32, f32)>) {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut max_x_any: f32 = 0.0;
+            let mut max_y_any: f32 = 0.0;
+            let mut nodes: Vec<(NodeId, f32, f32)> = Vec::new();
+            let mut stack: Vec<NodeId> = vec![root];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    let is_scroll: bool = matches!(node.get_kind(), NodeKind::ScrollView)
+                        || node.style_ref().get_layout().get_overflow() == Overflow::Scroll;
+                    if is_scroll {
+                        let lb: LayoutBox = node.get_layout_box();
+                        let view_w: f32 = lb.get_content_bounds().get_width().max(0.0);
+                        let view_h: f32 = lb.get_content_bounds().get_height().max(0.0);
+                        let total_w: f32 = lb.get_content_size().get_width().max(0.0);
+                        let total_h: f32 = match node.virtual_scroll_metrics() {
+                            Some((_, vh)) => vh.max(lb.get_content_size().get_height()),
+                            None => lb.get_content_size().get_height(),
+                        };
+                        let mx: f32 = (total_w - view_w).max(0.0);
+                        let my: f32 = (total_h - view_h).max(0.0);
+                        max_x_any = max_x_any.max(mx);
+                        max_y_any = max_y_any.max(my);
+                        nodes.push((nid, mx, my));
+                    }
+                    for child in tree.children_vec(nid).into_iter().rev() {
+                        stack.push(child);
+                    }
+                }
+            }
+            (max_x_any, max_y_any, nodes)
+        },
+        (0.0, 0.0, Vec::new()),
+    )
+}
+
+fn dispatch_wheel_at_node(app: &mut App, target: NodeId, dx: f32, dy: f32) {
+    let wid: WindowId = app.get_window_state().get_id();
+    let center: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let b: Rect = tree.node_screen_bounds(target).unwrap_or_default();
+            Point::new(
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(center.get_x(), center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
+    let _: FrameStats = app.step_frame().unwrap();
+}
+
+fn read_scroll_offset(app: &App, target: NodeId) -> Point {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(target)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
+                .unwrap_or_default()
+        },
+        Point::default(),
+    )
+}
+
+#[test]
+fn scroll_area_supports_two_dimensional_scrolling_without_clamping_x() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 400).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let area_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let area_cap: Rc<Cell<NodeId>> = Rc::clone(&area_slot);
+    let _: NodeId = app.mount(move || {
+        let wide_tall_style: Style = style! {
+            Width::Size(Length::Number(720.0))
+            Height::Size(Length::Number(520.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let child: NodeId = view! {
+            view {
+                style: wide_tall_style
+            }
+        };
+        let area: NodeId = EuvScrollArea::new(tokens)
+            .style(style! {
+                Width::Size(Length::Number(320.0))
+                Height::Size(Length::Number(180.0))
+            })
+            .child(child)
+            .mount();
+        area_cap.set(area);
+        area
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let area_id: NodeId = area_slot.get();
+    let (max_x, max_y, _): (f32, f32, Vec<(NodeId, f32, f32)>) =
+        measure_subtree_scroll_extents(&app, area_id);
+    assert!(
+        max_x > 100.0 && max_y > 100.0,
+        "expected 2D overflow, got max_x={max_x} max_y={max_y}"
+    );
+    dispatch_wheel_at_node(&mut app, area_id, 80.0, 0.0);
+    dispatch_wheel_at_node(&mut app, area_id, 0.0, 90.0);
+    let off: Point = read_scroll_offset(&app, area_id);
+    assert!(
+        off.get_x() > 10.0 && off.get_y() > 10.0,
+        "expected 2D scroll offset preserved, got {off:?}"
+    );
+}
+
+#[test]
+fn diff_viewer_default_bounded_supports_two_dimensional_scrolling_in_unified_and_side_by_side() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let old_tall: String = (0..40usize)
+        .map(|i: usize| {
+            format!("let old_identifier_{i:02}: &str = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\";")
+        })
+        .collect::<Vec<String>>()
+        .join("\n");
+    let new_tall: String = (0..40usize)
+        .map(|i: usize| {
+            format!("let new_identifier_{i:02}: &str = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\";")
+        })
+        .collect::<Vec<String>>()
+        .join("\n");
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(960, 1200).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let slots: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
+    let slots_cap: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&slots);
+    let _: NodeId = app.mount(move || {
+        let unified: NodeId = EuvDiffViewer::new(old_tall.clone(), new_tall.clone(), tokens)
+            .mode(DiffViewMode::Unified)
+            .mount();
+        let sbs: NodeId = EuvDiffViewer::new(old_tall.clone(), new_tall.clone(), tokens)
+            .mode(DiffViewMode::SideBySide)
+            .mount();
+        let short_diff: NodeId =
+            EuvDiffViewer::new("let a = 1;".to_string(), "let a = 2;".to_string(), tokens)
+                .mode(DiffViewMode::Unified)
+                .mount();
+        *slots_cap.borrow_mut() = vec![unified, sbs, short_diff];
+        let col_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        view! {
+            column {
+                style: col_st
+                { unified }
+                { sbs }
+                { short_diff }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let mounted: Vec<NodeId> = slots.borrow().clone();
+    for (idx, label) in [(0usize, "Unified"), (1usize, "SideBySide")] {
+        let (max_x, max_y, scrollers): (f32, f32, Vec<(NodeId, f32, f32)>) =
+            measure_subtree_scroll_extents(&app, mounted[idx]);
+        assert!(
+            max_x > 10.0 && max_y > 10.0,
+            "{label} EuvDiffViewer must expose both H and V overflow by default: max_x={max_x} max_y={max_y} scrollers={scrollers:?}"
+        );
+        let h_target: NodeId = scrollers
+            .iter()
+            .find(|(_, mx, _): &&(NodeId, f32, f32)| *mx > 10.0)
+            .map(|(nid, _, _): &(NodeId, f32, f32)| *nid)
+            .unwrap();
+        let v_target: NodeId = scrollers
+            .iter()
+            .find(|(_, _, my): &&(NodeId, f32, f32)| *my > 10.0)
+            .map(|(nid, _, _): &(NodeId, f32, f32)| *nid)
+            .unwrap();
+        let wid: WindowId = app.get_window_state().get_id();
+        let probe_pt: Point = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let hb: Rect = tree.node_screen_bounds(h_target).unwrap_or_default();
+                let vb: Rect = tree.node_screen_bounds(v_target).unwrap_or_default();
+                Point::new(
+                    hb.get_x() + hb.get_width() * 0.5,
+                    vb.get_y() + vb.get_height() * 0.5,
+                )
+            },
+            Point::default(),
+        );
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(probe_pt.get_x(), probe_pt.get_y()),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(70.0, 0.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 80.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+        let hx: f32 = read_scroll_offset(&app, h_target).get_x();
+        let vy: f32 = read_scroll_offset(&app, v_target).get_y();
+        assert!(
+            hx > 10.0 && vy > 10.0,
+            "{label} diff scroll failed: hx={hx} vy={vy}"
+        );
+    }
+    let short_h: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(mounted[2])
+                .map(|n: &SceneNode| n.get_layout_box().get_bounds().get_height())
+                .unwrap_or(999.0)
+        },
+        999.0,
+    );
+    assert!(
+        short_h < 220.0,
+        "short diff must shrink cleanly via Height::Max, got {short_h}"
+    );
+}
+
+#[test]
+fn json_tree_default_bounded_supports_two_dimensional_scrolling_on_deep_wide_payload() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut entries: Vec<String> = Vec::with_capacity(80);
+    for idx in 0..80usize {
+        entries.push(format!(
+            "\"deeply_nested_configuration_entry_key_{idx:03}\": {{\"nested_payload_attribute_{idx:03}\": \"very_long_unbroken_json_string_payload_value_for_horizontal_scrolling_verification_{idx:03}_zzzzzzzzzzzzzzzzzzzzzzzz\"}}"
+        ));
+    }
+    let json_src: String = format!("{{{}}}", entries.join(","));
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(440, 800).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let root_id: NodeId = app.mount(move || {
+        EuvJsonTree::new(json_src.clone(), tokens)
+            .default_expand_depth(4)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let (max_x, max_y, scrollers): (f32, f32, Vec<(NodeId, f32, f32)>) =
+        measure_subtree_scroll_extents(&app, root_id);
+    assert!(
+        max_x > 10.0 && max_y > 10.0,
+        "EuvJsonTree must support 2D scrolling by default: max_x={max_x} max_y={max_y} scrollers={scrollers:?}"
+    );
+    let target: NodeId = scrollers
+        .iter()
+        .find(|(_, mx, my): &&(NodeId, f32, f32)| *mx > 10.0 && *my > 10.0)
+        .map(|(nid, _, _): &(NodeId, f32, f32)| *nid)
+        .unwrap();
+    let target_h: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(target)
+                .map(|n: &SceneNode| n.get_layout_box().get_bounds().get_height())
+                .unwrap_or(999.0)
+        },
+        999.0,
+    );
+    assert!(
+        target_h <= 430.0,
+        "EuvJsonTree rows_host must be height-bounded, got {target_h}"
+    );
+    dispatch_wheel_at_node(&mut app, target, 90.0, 0.0);
+    dispatch_wheel_at_node(&mut app, target, 0.0, 120.0);
+    let off: Point = read_scroll_offset(&app, target);
+    assert!(
+        off.get_x() > 10.0 && off.get_y() > 10.0,
+        "EuvJsonTree 2D scroll offset failed: {off:?}"
+    );
+}
+
+#[test]
+fn log_viewer_supports_two_dimensional_scrolling_and_preserves_horizontal_offset() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Dark);
+    let mut entries: Vec<LogEntry> = Vec::with_capacity(120);
+    for idx in 0u64..120u64 {
+        entries.push(LogEntry::new(
+            idx + 1,
+            format!("12:00:{:02}.{:03}", idx % 60, idx % 1000),
+            LogLevel::Info,
+            "renderer".to_string(),
+            format!("streaming_log_message_payload_{idx:04}_with_very_long_horizontal_diagnostic_details_exceeding_viewport_width_zzzzzzzzzzzzzzzzzzzzzzzzzzzz"),
+        ));
+    }
+    let entries_sig: Signal<Vec<LogEntry>> = Signal::new(entries);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(460, 640).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let root_id: NodeId = app.mount(move || {
+        EuvLogViewer::new(entries_sig, tokens)
+            .viewport_height(240.0)
+            .row_height(26.0)
+            .follow_tail(false)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let (max_x, max_y, scrollers): (f32, f32, Vec<(NodeId, f32, f32)>) =
+        measure_subtree_scroll_extents(&app, root_id);
+    assert!(
+        max_x > 10.0 && max_y > 10.0,
+        "EuvLogViewer must expose 2D overflow: max_x={max_x} max_y={max_y} scrollers={scrollers:?}"
+    );
+    let vp_node: NodeId = scrollers
+        .iter()
+        .find(|(_, mx, my): &&(NodeId, f32, f32)| *mx > 10.0 && *my > 10.0)
+        .map(|(nid, _, _): &(NodeId, f32, f32)| *nid)
+        .unwrap();
+    dispatch_wheel_at_node(&mut app, vp_node, 80.0, 0.0);
+    let after_h: Point = read_scroll_offset(&app, vp_node);
+    assert!(
+        after_h.get_x() > 10.0,
+        "EuvLogViewer horizontal scroll failed: {after_h:?}"
+    );
+    dispatch_wheel_at_node(&mut app, vp_node, 0.0, 100.0);
+    let (after_v_x, after_v_virt_y): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(vp_node)
+                .map(|n: &SceneNode| {
+                    let sx: f32 = n.get_layout_box().get_scroll_offset().get_x();
+                    let vy: f32 = n
+                        .virtual_scroll_metrics()
+                        .map(|(cur_vy, _): (f32, f32)| cur_vy)
+                        .unwrap_or(n.get_layout_box().get_scroll_offset().get_y());
+                    (sx, vy)
+                })
+                .unwrap_or((0.0, 0.0))
+        },
+        (0.0, 0.0),
+    );
+    assert!(
+        after_v_x > 10.0 && after_v_virt_y > 10.0,
+        "EuvLogViewer vertical scroll must preserve scroll_offset.x: x={after_v_x} virt_y={after_v_virt_y}"
+    );
+}
+
+#[test]
+fn modal_wraps_overflowing_body_in_two_dimensional_scroll_viewport() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    set_reduced_motion(true);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let open_sig: Signal<bool> = Signal::new(true);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(500, 500).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let modal_id: NodeId = app.mount(move || {
+        let body_st: Style = style! {
+            Width::Size(Length::Number(760.0))
+            Height::Size(Length::Number(960.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let body: NodeId = view! {
+            view {
+                style: body_st
+            }
+        };
+        EuvModal::new(open_sig, "Scrollable Modal".to_string(), body, tokens).mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let (max_x, max_y, scrollers): (f32, f32, Vec<(NodeId, f32, f32)>) =
+        measure_subtree_scroll_extents(&app, modal_id);
+    assert!(
+        max_x > 10.0 && max_y > 10.0,
+        "EuvModal body must scroll in 2D: max_x={max_x} max_y={max_y} scrollers={scrollers:?}"
+    );
+    let body_scroll: NodeId = scrollers
+        .iter()
+        .find(|(_, mx, my): &&(NodeId, f32, f32)| *mx > 10.0 && *my > 10.0)
+        .map(|(nid, _, _): &(NodeId, f32, f32)| *nid)
+        .unwrap();
+    dispatch_wheel_at_node(&mut app, body_scroll, 80.0, 0.0);
+    dispatch_wheel_at_node(&mut app, body_scroll, 0.0, 120.0);
+    let off: Point = read_scroll_offset(&app, body_scroll);
+    assert!(
+        off.get_x() > 10.0 && off.get_y() > 10.0,
+        "EuvModal 2D scroll offset failed: {off:?}"
+    );
+    set_reduced_motion(false);
+}
+
+#[test]
+fn pdf_viewer_zoomed_page_surface_supports_two_dimensional_scrolling() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut blocks: String = String::new();
+    for idx in 0..24usize {
+        blocks.push_str(&format!(
+            "(Paragraph {idx:02}: High-resolution native vector PDF content block spanning multiple lines for two-dimensional zoomed scrolling verification.) Tj\n"
+        ));
+    }
+    let raw_pdf: String = format!(
+        "%PDF-1.7\n1 0 obj << /Title (Zoom Scroll Spec) /Author (euv) >> endobj\n2 0 obj << /Type /Pages /Count 1 >> endobj\n3 0 obj << /Type /Page >> stream\n{blocks}endstream endobj\n%%EOF\n"
+    );
+    let mut doc: PdfDocument = MediaCodecRegistry::parse_pdf(raw_pdf.as_bytes()).unwrap();
+    doc.adjust_zoom(1.0);
+    let pdf_sig: Signal<PdfDocument> = Signal::new(doc);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(420, 720).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let root_id: NodeId = app.mount(move || EuvPdfViewer::new(pdf_sig, tokens).mount());
+    let _: FrameStats = app.step_frame().unwrap();
+    let (max_x, max_y, scrollers): (f32, f32, Vec<(NodeId, f32, f32)>) =
+        measure_subtree_scroll_extents(&app, root_id);
+    assert!(
+        max_x > 10.0 && max_y > 10.0,
+        "EuvPdfViewer zoomed page surface must expose 2D overflow: max_x={max_x} max_y={max_y} scrollers={scrollers:?}"
+    );
+    let page_scroll: NodeId = scrollers
+        .iter()
+        .find(|(_, mx, my): &&(NodeId, f32, f32)| *mx > 10.0 && *my > 10.0)
+        .map(|(nid, _, _): &(NodeId, f32, f32)| *nid)
+        .unwrap();
+    dispatch_wheel_at_node(&mut app, page_scroll, 80.0, 0.0);
+    dispatch_wheel_at_node(&mut app, page_scroll, 0.0, 120.0);
+    let off: Point = read_scroll_offset(&app, page_scroll);
+    assert!(
+        off.get_x() > 10.0 && off.get_y() > 10.0,
+        "EuvPdfViewer 2D scroll offset failed: {off:?}"
+    );
+}
+
+#[test]
+fn alert_dialog_wraps_overflowing_description_in_two_dimensional_scroll_viewport() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    set_reduced_motion(true);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let open_sig: Signal<bool> = Signal::new(true);
+    let confirmed_sig: Signal<bool> = Signal::new(false);
+    let mut long_desc: String = String::new();
+    for idx in 0..40_usize {
+        long_desc.push_str(&format!(
+            "Line {idx:02}: Detailed confirmation notice explaining irreversible data migration impact across distributed storage shards.\n"
+        ));
+    }
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(500, 500).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let alert_id: NodeId = app.mount(move || {
+        let wide_desc_style: Style = style! {
+            Width::Size(Length::Number(760.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        EuvAlertDialog::new(
+            open_sig,
+            "Confirm Migration".to_string(),
+            confirmed_sig,
+            tokens,
+        )
+        .description(long_desc)
+        .parts(EuvPartStyles::new().with(EuvUiPart::Description, wide_desc_style))
+        .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let (card_rect, action_bottom): (Rect, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let card_id: NodeId = tree.children_iter(alert_id).next().unwrap_or_default();
+            let card_b: Rect = tree.node_screen_bounds(card_id).unwrap_or_default();
+            let mut max_btn_bottom: f32 = 0.0;
+            let mut stack: Vec<NodeId> = vec![card_id];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if matches!(node.get_kind(), NodeKind::Text(t) if t == "Continue")
+                        && let Some(b) = tree.node_screen_bounds(nid)
+                    {
+                        max_btn_bottom = max_btn_bottom.max(b.bottom());
+                    }
+                    for ch in tree.children_iter(nid) {
+                        stack.push(ch);
+                    }
+                }
+            }
+            (card_b, max_btn_bottom)
+        },
+        (Rect::default(), 0.0),
+    );
+    assert!(
+        card_rect.get_height() <= 500.0 * 0.82 + 1.0,
+        "EuvAlertDialog panel must respect Height::Max(82%): got height={}",
+        card_rect.get_height()
+    );
+    assert!(
+        action_bottom > 0.0 && action_bottom <= card_rect.bottom() + 1.0,
+        "EuvAlertDialog actions must remain visible inside panel bounds: action_bottom={action_bottom}, card_bottom={}",
+        card_rect.bottom()
+    );
+    let (max_x, max_y, scrollers): (f32, f32, Vec<(NodeId, f32, f32)>) =
+        measure_subtree_scroll_extents(&app, alert_id);
+    assert!(
+        max_x > 10.0 && max_y > 10.0,
+        "EuvAlertDialog body must scroll in 2D: max_x={max_x} max_y={max_y} scrollers={scrollers:?}"
+    );
+    let body_scroll: NodeId = scrollers
+        .iter()
+        .find(|(_, mx, my): &&(NodeId, f32, f32)| *mx > 10.0 && *my > 10.0)
+        .map(|(nid, _, _): &(NodeId, f32, f32)| *nid)
+        .unwrap();
+    dispatch_wheel_at_node(&mut app, body_scroll, 80.0, 0.0);
+    dispatch_wheel_at_node(&mut app, body_scroll, 0.0, 120.0);
+    let off: Point = read_scroll_offset(&app, body_scroll);
+    assert!(
+        off.get_x() > 10.0 && off.get_y() > 10.0,
+        "EuvAlertDialog 2D scroll offset failed: {off:?}"
+    );
+    set_reduced_motion(false);
 }

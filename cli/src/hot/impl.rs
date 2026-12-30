@@ -18,9 +18,9 @@ impl Default for DevServerConfig {
             base_url: String::new(),
             package: None,
             host: DEFAULT_DEV_HOST.to_string(),
-            port: 8080,
+            port: DEFAULT_DEV_PORT,
             max_port_scan: DEFAULT_PORT_SCAN_LIMIT,
-            poll_ms: 250,
+            poll_ms: DEFAULT_DEV_POLL_MS,
             enable_ota: true,
             once: false,
             hot_ota: false,
@@ -34,6 +34,9 @@ impl Default for DevServerConfig {
             debounce_ms: DEFAULT_DEV_DEBOUNCE_MS,
             coop_coep: false,
             spa_fallback: true,
+            docs_wasm: false,
+            docs_static_html: false,
+            docs_locale: None,
         }
     }
 }
@@ -626,6 +629,7 @@ impl DevServerHandle {
             address,
             out_dir,
             mode,
+            hmr_endpoint,
             page_count,
             ota_project,
             ota_channel,
@@ -645,7 +649,7 @@ impl DevServerHandle {
         let mut report: DevServerReport = DevServerReport::new(
             mode.clone(),
             base_url.clone(),
-            format!("{base_url}{HMR_ENDPOINT}"),
+            format!("{base_url}{hmr_endpoint}"),
             format!("{base_url}{OTA_MANIFEST_ENDPOINT}"),
             out_dir.display().to_string(),
             hub.revision(),

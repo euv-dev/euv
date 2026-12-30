@@ -29,6 +29,24 @@ impl EuvChart {
                 (frac, pt.get_label().clone())
             })
             .collect();
+        let point_count: usize = precomputed_pts.len();
+        let max_label_chars: usize = precomputed_pts
+            .iter()
+            .map(|(_, lbl): &(f32, String)| lbl.chars().count())
+            .max()
+            .unwrap_or(3);
+        let slot_min_w: f32 = ((max_label_chars as f32) * 6.5 + 12.0).clamp(36.0, 72.0);
+        let intrinsic_w: f32 = if point_count > 0 {
+            ((point_count as f32) * slot_min_w + 24.0).clamp(180.0, 1800.0)
+        } else {
+            180.0
+        };
+        let intrinsic_h: f32 = if point_count > 8 {
+            (SHADCN_CHART_VIEWPORT_HEIGHT + ((point_count - 8) as f32) * 8.0)
+                .clamp(SHADCN_CHART_VIEWPORT_HEIGHT, 320.0)
+        } else {
+            SHADCN_CHART_VIEWPORT_HEIGHT
+        };
         let cache_key: Cell<(Rect, [Color; 3], u32)> =
             Cell::new((Rect::default(), [COLOR_TRANSPARENT; 3], 0));
         let cache_cmds: RefCell<Vec<DrawCommand>> = RefCell::new(Vec::new());
@@ -171,14 +189,26 @@ impl EuvChart {
                 Text::Overflow(TextOverflow::Ellipsis)
             },
         );
+        let chart_scroll_style: Style = parts.apply(
+            EuvUiPart::Body,
+            style! {
+                Flex::Direction(FlexDirection::Column)
+                Flex::AlignItems(AlignItems::Start)
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Width::Max(Length::Percent(100.0))
+                Height::Size(Length::Number(SHADCN_CHART_VIEWPORT_HEIGHT))
+                Layout::Overflow(Overflow::Scroll)
+            },
+        );
         let canvas_quaternary_style: Style = parts.apply(
             EuvUiPart::Content,
             style! {
                 Width::Size(Length::Percent(100.0))
-                Width::Min(Length::Number(0.0))
-                Width::Max(Length::Percent(100.0))
-                Height::Size(Length::Number(150.0))
-                Layout::Overflow(Overflow::Hidden)
+                Width::Min(Length::Number(intrinsic_w))
+                Height::Size(Length::Number(intrinsic_h))
+                Height::Min(Length::Number(intrinsic_h))
+                Flex::Shrink(FlexFactor::None)
             },
         );
         view! {
@@ -188,9 +218,12 @@ impl EuvChart {
                     style: text_group_eta_style
                     { title }
                 }
-                canvas {
-                    style: canvas_quaternary_style
-                    painter: paint_chart
+                scroll {
+                    style: chart_scroll_style
+                    canvas {
+                        style: canvas_quaternary_style
+                        painter: paint_chart
+                    }
                 }
             }
         }
@@ -898,9 +931,10 @@ impl EuvDataTable {
             Flex::Direction(FlexDirection::Column)
             Flex::AlignItems(AlignItems::Start)
             Width::Size(Length::Percent(100.0))
+            Height::Max(Length::Number(DATATABLE_INLINE_MAX_HEIGHT))
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
             Paint::Radius(Length::Number(geometry.get_radius_md()))
-            Layout::Overflow(Overflow::Hidden)
+            Layout::Overflow(Overflow::Scroll)
         };
         let column_eighteenth_style: Style = style! {
             Width::Min(Length::Number(safe_total_w))

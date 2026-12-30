@@ -44,8 +44,18 @@ pub(crate) const WATCH_IGNORED_DIRS: [&str; 13] = [
     "out",
     "build",
 ];
-pub(crate) const WATCH_EXTS_DOCS: [&str; 8] =
-    ["md", "yaml", "yml", "png", "jpg", "jpeg", "svg", "webp"];
+pub(crate) const WATCH_EXTS_DOCS: [&str; 16] = [
+    "md", "yaml", "yml", "toml", "png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "avif", "mp4",
+    "webm", "pdf", "woff2",
+];
+pub(crate) const DEFAULT_DEV_PORT: u16 = 8080;
+pub(crate) const DEFAULT_DEV_POLL_MS: u64 = 250;
+pub(crate) const NOT_FOUND_HTML_NAME: &str = "404.html";
+pub(crate) const DOCS_SEARCH_INDEX_NAME: &str = "search-index.json";
+pub(crate) const DOCS_STAGE_DIR_NAME: &str = ".euv-docs-stage";
+pub(crate) const DOT_CURRENT_DIR: &str = ".";
+pub(crate) const DOT_PARENT_DIR: &str = "..";
+pub(crate) const DOT_SLASH_PREFIX: &str = "./";
 pub(crate) const WATCH_EXTS_CODE: [&str; 8] =
     ["rs", "toml", "md", "html", "css", "wgsl", "glsl", "wasm"];
 pub(crate) const MODE_LABEL_DOCS: &str = "docs";
@@ -63,6 +73,8 @@ pub(crate) const HMR_EVENT_ERROR: &str = "error";
 pub(crate) const HTTP_METHOD_HEAD: &str = "HEAD";
 pub(crate) const HTTP_METHOD_OPTIONS: &str = "OPTIONS";
 pub(crate) const HTTP_200_PREFIX: &str = "HTTP/1.1 200 OK\r\nContent-Type: ";
+pub(crate) const HTTP_404_PREFIX: &str = "HTTP/1.1 404 Not Found\r\nContent-Type: ";
+pub(crate) const HTTP_404_BODY: &[u8] = b"Not Found";
 pub(crate) const HTTP_204_OPTIONS_RESP: &str = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nConnection: close\r\n\r\n";
 pub(crate) const HTTP_404_RESP: &str = "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";
 pub(crate) const HTTP_SSE_HEADERS: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: *\r\n\r\nretry: 1000\n\n: connected\n\n";
@@ -95,6 +107,9 @@ pub(crate) const MIME_ICO: &str = "image/x-icon";
 pub(crate) const MIME_WOFF2: &str = "font/woff2";
 pub(crate) const MIME_WOFF: &str = "font/woff";
 pub(crate) const MIME_TTF: &str = "font/ttf";
+pub(crate) const MIME_MP4: &str = "video/mp4";
+pub(crate) const MIME_WEBM: &str = "video/webm";
+pub(crate) const MIME_PDF: &str = "application/pdf";
 pub(crate) const MIME_TEXT: &str = "text/plain; charset=utf-8";
 pub(crate) const MIME_OCTET: &str = "application/octet-stream";
 pub(crate) const EXT_HTML: &str = "html";
@@ -117,6 +132,9 @@ pub(crate) const EXT_ICO: &str = "ico";
 pub(crate) const EXT_WOFF2: &str = "woff2";
 pub(crate) const EXT_WOFF: &str = "woff";
 pub(crate) const EXT_TTF: &str = "ttf";
+pub(crate) const EXT_MP4: &str = "mp4";
+pub(crate) const EXT_WEBM: &str = "webm";
+pub(crate) const EXT_PDF: &str = "pdf";
 pub(crate) const EXT_TXT: &str = "txt";
 pub(crate) const EXT_MAP: &str = "map";
 pub(crate) const ENV_DEV_URL: &str = "EUV_DEV_URL";

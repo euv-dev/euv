@@ -42,7 +42,7 @@ Hyperlinks work for [internal relative docs](./getting-started.md), [same-page a
 
 ### Unordered Nested Lists
 
-- Core Runtime (`euv-core`)
+- Reactive Runtime (`euv-reactive`, bridged to `euv-core` via `euv-binding`)
   - Arena-backed `Signal<T>`, `Memo<T>`, `Effect`, `LocalState<T>`, `GlobalState`
   - Typed `EventBus` with `#[event]`, `emit!`, and `on!`
     - Automatic disposal on `Scope::dispose()`
@@ -57,8 +57,12 @@ Hyperlinks work for [internal relative docs](./getting-started.md), [same-page a
 2. Render syntax-highlighted code blocks with line numbers and clipboard Copy.
 3. Generate clean URLs, instant client search index, and `sitemap.xml`.
 
-4. Custom start numbering continues cleanly from `10`.
-5. Nested items inside ordered steps preserve indentation.
+Starting a second ordered list at an explicit offset:
+
+10. Custom start numbering continues cleanly from `10`.
+11. Nested items inside ordered steps preserve indentation:
+    - Indented child item inside step `11`.
+    - Second nested item verifying multi-level spacing.
 
 ### Interactive GFM Task List
 
@@ -219,8 +223,8 @@ export function createPipeline(fps: number): RenderPipeline {
 @@ -1,4 +1,5 @@
 -let style = Style::empty().align(AlignItems::Center).overflow(Overflow::Hidden);
 +let style = style! {
-+    AlignItems::Center
-+    Overflow::Hidden
++    Flex::AlignItems(AlignItems::Center)
++    Layout::Overflow(Overflow::Hidden)
 +};
 -impl Mountable for MyPage { fn mount(self, ctx: &mut BuildContext) -> NodeId { ... } }
 +#[component(retention = Freeze)]

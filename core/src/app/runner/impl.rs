@@ -3757,15 +3757,30 @@ impl App {
     /// - `&Self` - Mutable app.
     fn sync_modal_focus_restoration(&mut self) {
         let scene: SceneHandle = self.get_scene().clone();
-        let (active_modal, cur_focus): (Option<NodeId>, Option<NodeId>) = scene.with_read(
-            |tree: &SceneTree| {
-                (
-                    Self::find_active_modal_root(tree),
-                    tree.get_focus().focused_node(),
-                )
-            },
-            (None, None),
-        );
+        let (active_modal, cur_focus, cur_inside_modal): (Option<NodeId>, Option<NodeId>, bool) =
+            scene.with_read(
+                |tree: &SceneTree| {
+                    let modal: Option<NodeId> = Self::find_active_modal_root(tree);
+                    let focus: Option<NodeId> = tree.get_focus().focused_node();
+                    let inside: bool = match (modal, focus) {
+                        (Some(mid), Some(fid)) => {
+                            let mut walk: Option<NodeId> = Some(fid);
+                            let mut hit: bool = false;
+                            while let Some(nid) = walk {
+                                if nid == mid {
+                                    hit = true;
+                                    break;
+                                }
+                                walk = tree.get_node(nid).and_then(SceneNode::parent_id);
+                            }
+                            hit
+                        }
+                        _ => false,
+                    };
+                    (modal, focus, inside)
+                },
+                (None, None, false),
+            );
         let prev_modal: Option<NodeId> = {
             let Self {
                 last_active_modal, ..
@@ -3779,7 +3794,7 @@ impl App {
                 ..
             } = self;
             if prev_modal.is_none() {
-                *pre_modal_focus = cur_focus;
+                *pre_modal_focus = if cur_inside_modal { None } else { cur_focus };
             }
             *last_active_modal = active_modal;
         } else if active_modal.is_none() && prev_modal.is_some() {
@@ -3795,13 +3810,14 @@ impl App {
             if let Some(prev_node) = restore_target {
                 let cbs: Vec<(EventHandler, Event)> = scene.with_write(
                     |tree: &mut SceneTree| {
-                        let valid: bool = tree.get_node(prev_node).is_some_and(|n: &SceneNode| {
-                            n.get_alive()
-                                && n.get_interaction().get_focusable()
-                                && n.layout_ref().get_display() != Display::None
-                                && !n.a11y_props_ref().is_some_and(A11yProps::get_disabled)
-                                && !n.a11y_props_ref().is_some_and(A11yProps::get_hidden)
-                        });
+                        let valid: bool = tree.is_node_visible(prev_node)
+                            && tree.get_node(prev_node).is_some_and(|n: &SceneNode| {
+                                n.get_alive()
+                                    && n.get_interaction().get_focusable()
+                                    && n.layout_ref().get_display() != Display::None
+                                    && !n.a11y_props_ref().is_some_and(A11yProps::get_disabled)
+                                    && !n.a11y_props_ref().is_some_and(A11yProps::get_hidden)
+                            });
                         if valid {
                             tree.update_focus(Some(prev_node))
                         } else {
@@ -3838,6 +3854,8 @@ impl App {
             if node.layout_ref().get_display() == Display::None
                 || node.style_ref().get_paint().get_opacity() <= 0.0
                 || node.a11y_props_ref().is_some_and(A11yProps::get_hidden)
+                || (matches!(node.get_kind(), NodeKind::Portal)
+                    && node.style_ref().get_paint().get_pointer_events() == PointerEvents::None)
             {
                 continue;
             }
@@ -6499,7 +6517,39 @@ impl App {
     ///
     /// - `Result<FrameStats, PlatformError>` - Telemetry from the final rendered frame.
     pub fn run_frames(&mut self, max_frames: Option<u64>) -> Result<FrameStats, PlatformError> {
-        self.run_loop_internal(max_frames, true, |_: &mut Context, _: f32| true)
+        self.run_loop_internal(
+            max_frames,
+            true,
+            |_: &mut Context, _: f32| true,
+            |_: &SceneHandle| {},
+        )
+    }
+
+    /// Runs up to `max_frames` frames (`None` loops until window closure), invoking `on_post_frame` immediately after each successful frame layout and paint pass.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    /// - `Option<u64>` - Optional frame limit (`None` loops until `CloseRequested` or termination).
+    /// - `PostFrameFn` - Post-frame callback invoked with `&SceneHandle` right after `step_frame` completes.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, PlatformError>` - Telemetry from the final rendered frame.
+    pub fn run_frames_with_post_frame<PostFrameFn>(
+        &mut self,
+        max_frames: Option<u64>,
+        on_post_frame: PostFrameFn,
+    ) -> Result<FrameStats, PlatformError>
+    where
+        PostFrameFn: FnMut(&SceneHandle),
+    {
+        self.run_loop_internal(
+            max_frames,
+            true,
+            |_: &mut Context, _: f32| true,
+            on_post_frame,
+        )
     }
 
     /// Runs the interactive frame loop while invoking `on_tick` before each rendered frame until the callback returns `false` or the window closes.
@@ -6516,10 +6566,10 @@ impl App {
     where
         F: FnMut(&mut Context, f32) -> bool,
     {
-        self.run_loop_internal(None, false, on_tick)
+        self.run_loop_internal(None, false, on_tick, |_: &SceneHandle| {})
     }
 
-    /// Runs the core frame loop with optional idle-parking and a per-frame imperative tick hook.
+    /// Runs the core frame loop with optional idle-parking, a per-frame pre-step tick hook, and a post-frame hook.
     ///
     /// # Arguments
     ///
@@ -6527,18 +6577,21 @@ impl App {
     /// - `Option<u64>` - Optional frame limit (`None` loops until `on_tick` returns `false` or window closure).
     /// - `bool` - Whether foreground static scenes may park on kernel idle waits.
     /// - `F` - Per-frame callback invoked immediately before `step_frame`.
+    /// - `PostFrameFn` - Per-frame callback invoked immediately after a successful `step_frame`.
     ///
     /// # Returns
     ///
     /// - `Result<FrameStats, PlatformError>` - Telemetry from the final rendered frame.
-    fn run_loop_internal<F>(
+    fn run_loop_internal<F, PostFrameFn>(
         &mut self,
         max_frames: Option<u64>,
         allow_idle_park: bool,
         mut on_tick: F,
+        mut on_post_frame: PostFrameFn,
     ) -> Result<FrameStats, PlatformError>
     where
         F: FnMut(&mut Context, f32) -> bool,
+        PostFrameFn: FnMut(&SceneHandle),
     {
         let mut idle_pump_paused: bool = false;
         let mut last_stats: FrameStats = FrameStats::default();
@@ -6664,6 +6717,8 @@ impl App {
                 Ok(stats) => {
                     consecutive_surface_errors = 0;
                     last_stats = stats;
+                    let post_scene: SceneHandle = self.get_scene().clone();
+                    on_post_frame(&post_scene);
                 }
                 Err(PlatformError::SurfaceError(msg)) => {
                     consecutive_surface_errors = consecutive_surface_errors.saturating_add(1);
@@ -7916,7 +7971,148 @@ impl App {
             .any(|cid: NodeId| Self::node_has_scroll_axis(tree, cid, want_x))
     }
 
-    /// Returns `true` when `scroll_node` inside an overlay barrier supports 2D touch panning either directly or via a split-axis orthogonal scroll ancestor or descendant within the same barrier.
+    /// Resolves the inner horizontal `ScrollView` partner when `parent_v` is a single-child vertical scroll container hosting a split-axis V+H layout (such as `EuvCodeBlock`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Candidate vertical-only scroll container handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Inner horizontal-only scroll container handle when `parent_v` forms a split-axis V+H pair.
+    #[must_use]
+    fn find_split_axis_horizontal_partner(tree: &SceneTree, parent_v: NodeId) -> Option<NodeId> {
+        let parent_node: &SceneNode = tree.get_node(parent_v)?;
+        let parent_metrics: ScrollAxisMetrics = node_scroll_metrics(parent_node);
+        if !parent_metrics.get_is_scroll_box()
+            || parent_metrics.get_max_y() <= SCROLL_OVERFLOW_EPS
+            || parent_metrics.get_max_x() > SCROLL_OVERFLOW_EPS
+            || tree.child_count(parent_v) != 1
+        {
+            return None;
+        }
+        let child_id: NodeId = tree.children_iter(parent_v).next()?;
+        if !tree.is_node_visible(child_id) {
+            return None;
+        }
+        let child: &SceneNode = tree.get_node(child_id)?;
+        if child.style_ref().paint_ref().get_pointer_events() == PointerEvents::None
+            || is_overlay_scroll_barrier(child)
+        {
+            return None;
+        }
+        let cmetrics: ScrollAxisMetrics = node_scroll_metrics(child);
+        if cmetrics.get_is_scroll_box() {
+            return (cmetrics.get_max_x() > SCROLL_OVERFLOW_EPS
+                && cmetrics.get_max_y() <= SCROLL_OVERFLOW_EPS)
+                .then_some(child_id);
+        }
+        if !matches!(
+            child.style_ref().layout_ref().get_flex_direction(),
+            FlexDirection::Row | FlexDirection::RowReverse
+        ) {
+            return None;
+        }
+        for grand_id in tree.children_iter(child_id) {
+            if !tree.is_node_visible(grand_id) {
+                continue;
+            }
+            let Some(grand) = tree.get_node(grand_id) else {
+                continue;
+            };
+            if grand.style_ref().paint_ref().get_pointer_events() == PointerEvents::None
+                || is_overlay_scroll_barrier(grand)
+            {
+                continue;
+            }
+            let gmetrics: ScrollAxisMetrics = node_scroll_metrics(grand);
+            if gmetrics.get_is_scroll_box()
+                && gmetrics.get_max_x() > SCROLL_OVERFLOW_EPS
+                && gmetrics.get_max_y() <= SCROLL_OVERFLOW_EPS
+            {
+                return Some(grand_id);
+            }
+            if !gmetrics.get_is_scroll_box()
+                && matches!(
+                    grand.style_ref().layout_ref().get_flex_direction(),
+                    FlexDirection::Row | FlexDirection::RowReverse
+                )
+            {
+                for leaf_id in tree.children_iter(grand_id) {
+                    if !tree.is_node_visible(leaf_id) {
+                        continue;
+                    }
+                    let Some(leaf) = tree.get_node(leaf_id) else {
+                        continue;
+                    };
+                    if leaf.style_ref().paint_ref().get_pointer_events() == PointerEvents::None
+                        || is_overlay_scroll_barrier(leaf)
+                    {
+                        continue;
+                    }
+                    let lmetrics: ScrollAxisMetrics = node_scroll_metrics(leaf);
+                    if lmetrics.get_is_scroll_box()
+                        && lmetrics.get_max_x() > SCROLL_OVERFLOW_EPS
+                        && lmetrics.get_max_y() <= SCROLL_OVERFLOW_EPS
+                    {
+                        return Some(leaf_id);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Resolves the enclosing vertical `ScrollView` partner when `child_h` is an inner horizontal-only scroll container inside a split-axis V+H layout.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Candidate horizontal-only scroll container handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Enclosing single-child vertical scroll container handle when `child_h` forms a split-axis V+H pair.
+    #[must_use]
+    fn find_split_axis_vertical_partner(tree: &SceneTree, child_h: NodeId) -> Option<NodeId> {
+        let child_node: &SceneNode = tree.get_node(child_h)?;
+        if is_overlay_scroll_barrier(child_node) {
+            return None;
+        }
+        let child_metrics: ScrollAxisMetrics = node_scroll_metrics(child_node);
+        if !child_metrics.get_is_scroll_box()
+            || child_metrics.get_max_x() <= SCROLL_OVERFLOW_EPS
+            || child_metrics.get_max_y() > SCROLL_OVERFLOW_EPS
+        {
+            return None;
+        }
+        let mut cursor: Option<NodeId> = child_node.parent_id();
+        for depth in 0..3_usize {
+            let pid: NodeId = cursor?;
+            let pnode: &SceneNode = tree.get_node(pid)?;
+            let pmetrics: ScrollAxisMetrics = node_scroll_metrics(pnode);
+            if pmetrics.get_is_scroll_box() {
+                return (pmetrics.get_max_y() > SCROLL_OVERFLOW_EPS
+                    && pmetrics.get_max_x() <= SCROLL_OVERFLOW_EPS
+                    && tree.child_count(pid) == 1)
+                    .then_some(pid);
+            }
+            if depth == 2
+                || is_overlay_scroll_barrier(pnode)
+                || !matches!(
+                    pnode.style_ref().layout_ref().get_flex_direction(),
+                    FlexDirection::Row | FlexDirection::RowReverse
+                )
+            {
+                return None;
+            }
+            cursor = pnode.parent_id();
+        }
+        None
+    }
+
+    /// Returns `true` when `scroll_node` supports simultaneous 2D touch or stylus panning, either inside an overlay barrier or on a non-fullscreen 2D / split-axis V+H container.
     ///
     /// # Arguments
     ///
@@ -7926,42 +8122,61 @@ impl App {
     ///
     /// # Returns
     ///
-    /// - `bool` - Whether both axes should be dispatched together during overlay touch drags.
+    /// - `bool` - Whether both axes should be dispatched together during touch or stylus drags.
     #[must_use]
-    fn overlay_scroll_supports_2d(
+    fn scroll_target_supports_2d(
         tree: &SceneTree,
         scroll_node: NodeId,
         overlay_barrier: Option<NodeId>,
     ) -> bool {
-        let Some(barrier_id) = overlay_barrier else {
+        if let Some(barrier_id) = overlay_barrier {
+            let mut has_x: bool = false;
+            let mut has_y: bool = false;
+            let mut cursor: Option<NodeId> = Some(scroll_node);
+            while let Some(nid) = cursor {
+                let Some(node) = tree.get_node(nid) else {
+                    break;
+                };
+                let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
+                if metrics.get_is_scroll_box() {
+                    has_x |= metrics.get_max_x() > SCROLL_OVERFLOW_EPS;
+                    has_y |= metrics.get_max_y() > SCROLL_OVERFLOW_EPS;
+                    if has_x && has_y {
+                        return true;
+                    }
+                }
+                if nid == barrier_id || is_overlay_scroll_barrier(node) {
+                    break;
+                }
+                cursor = node.parent_id();
+            }
+            if !has_x && !has_y {
+                return false;
+            }
+            let want_x: bool = !has_x;
+            return tree
+                .children_iter(scroll_node)
+                .any(|cid: NodeId| Self::node_or_child_has_scroll_axis(tree, cid, want_x));
+        }
+        let Some(node) = tree.get_node(scroll_node) else {
             return false;
         };
-        let mut has_x: bool = false;
-        let mut has_y: bool = false;
-        let mut cursor: Option<NodeId> = Some(scroll_node);
-        while let Some(nid) = cursor {
-            let Some(node) = tree.get_node(nid) else {
-                break;
-            };
-            let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
-            if metrics.get_is_scroll_box() {
-                has_x |= metrics.get_max_x() > SCROLL_OVERFLOW_EPS;
-                has_y |= metrics.get_max_y() > SCROLL_OVERFLOW_EPS;
-                if has_x && has_y {
-                    return true;
-                }
-            }
-            if nid == barrier_id || is_overlay_scroll_barrier(node) {
-                break;
-            }
-            cursor = node.parent_id();
-        }
-        if !has_x && !has_y {
+        let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
+        if !metrics.get_is_scroll_box() {
             return false;
         }
-        let want_x: bool = !has_x;
-        tree.children_iter(scroll_node)
-            .any(|cid: NodeId| Self::node_or_child_has_scroll_axis(tree, cid, want_x))
+        let has_x: bool = metrics.get_max_x() > SCROLL_OVERFLOW_EPS;
+        let has_y: bool = metrics.get_max_y() > SCROLL_OVERFLOW_EPS;
+        if has_x && has_y {
+            return true;
+        }
+        if has_y && !has_x {
+            return Self::find_split_axis_horizontal_partner(tree, scroll_node).is_some();
+        }
+        if has_x && !has_y {
+            return Self::find_split_axis_vertical_partner(tree, scroll_node).is_some();
+        }
+        false
     }
 
     /// Resolves the deepest split-axis starting scroll target so a 2D overlay drag can scroll an inner horizontal `ScrollView` and chain vertical delta up to `vertical_target` in one pass.
@@ -8923,17 +9138,12 @@ impl App {
                     let overlay_barrier: Option<NodeId> =
                         self.get_gesture_arena().overlay_barrier_node();
                     let allow_free_2d: bool = !is_touch && !is_stylus
-                        || (overlay_barrier.is_some()
-                            && self.get_scene().with_read(
-                                |tree: &SceneTree| {
-                                    Self::overlay_scroll_supports_2d(
-                                        tree,
-                                        scroll_node,
-                                        overlay_barrier,
-                                    )
-                                },
-                                false,
-                            ));
+                        || self.get_scene().with_read(
+                            |tree: &SceneTree| {
+                                Self::scroll_target_supports_2d(tree, scroll_node, overlay_barrier)
+                            },
+                            false,
+                        );
                     let dispatch_dx: f32 = if allow_free_2d { raw_dx } else { 0.0 };
                     let step_dist: f32 = dispatch_dx.hypot(raw_dy);
                     if step_dist >= 0.05 {
@@ -8998,17 +9208,12 @@ impl App {
                     let overlay_barrier: Option<NodeId> =
                         self.get_gesture_arena().overlay_barrier_node();
                     let allow_free_2d: bool = !is_touch && !is_stylus
-                        || (overlay_barrier.is_some()
-                            && self.get_scene().with_read(
-                                |tree: &SceneTree| {
-                                    Self::overlay_scroll_supports_2d(
-                                        tree,
-                                        scroll_node,
-                                        overlay_barrier,
-                                    )
-                                },
-                                false,
-                            ));
+                        || self.get_scene().with_read(
+                            |tree: &SceneTree| {
+                                Self::scroll_target_supports_2d(tree, scroll_node, overlay_barrier)
+                            },
+                            false,
+                        );
                     let dispatch_dy: f32 = if allow_free_2d { raw_dy } else { 0.0 };
                     let step_dist: f32 = raw_dx.hypot(dispatch_dy);
                     let _: bool = self.get_context().set_swipe_drag_offset(0.0);
@@ -9114,17 +9319,16 @@ impl App {
                                         let _: bool = self.get_context().set_swipe_drag_offset(0.0);
                                         let overlay_barrier: Option<NodeId> =
                                             self.get_gesture_arena().overlay_barrier_node();
-                                        let free_2d: bool = overlay_barrier.is_some()
-                                            && self.get_scene().with_read(
-                                                |tree: &SceneTree| {
-                                                    Self::overlay_scroll_supports_2d(
-                                                        tree,
-                                                        scroll_node,
-                                                        overlay_barrier,
-                                                    )
-                                                },
-                                                false,
-                                            );
+                                        let free_2d: bool = self.get_scene().with_read(
+                                            |tree: &SceneTree| {
+                                                Self::scroll_target_supports_2d(
+                                                    tree,
+                                                    scroll_node,
+                                                    overlay_barrier,
+                                                )
+                                            },
+                                            false,
+                                        );
                                         let init_dx: f32 = if free_2d { raw_dx } else { 0.0 };
                                         let excess: f32 = init_dx.hypot(raw_dy);
                                         if excess >= 0.05 {
@@ -9176,17 +9380,16 @@ impl App {
                                         let _: bool = self.get_context().set_swipe_drag_offset(0.0);
                                         let overlay_barrier: Option<NodeId> =
                                             self.get_gesture_arena().overlay_barrier_node();
-                                        let free_2d: bool = overlay_barrier.is_some()
-                                            && self.get_scene().with_read(
-                                                |tree: &SceneTree| {
-                                                    Self::overlay_scroll_supports_2d(
-                                                        tree,
-                                                        scroll_node,
-                                                        overlay_barrier,
-                                                    )
-                                                },
-                                                false,
-                                            );
+                                        let free_2d: bool = self.get_scene().with_read(
+                                            |tree: &SceneTree| {
+                                                Self::scroll_target_supports_2d(
+                                                    tree,
+                                                    scroll_node,
+                                                    overlay_barrier,
+                                                )
+                                            },
+                                            false,
+                                        );
                                         let init_dy: f32 = if free_2d { raw_dy } else { 0.0 };
                                         let excess: f32 = raw_dx.hypot(init_dy);
                                         if excess >= 0.05 {
@@ -9398,12 +9601,25 @@ impl App {
                             .map(|(_, vh): (f32, f32)| vh)
                             .unwrap_or_else(|| layout_box.get_content_size().get_height());
                         let max_y_ref: f32 = (total_h_ref - view_h).max(0.0);
-                        let corner_inset: f32 = if max_y_ref > 1.0 && max_x > 1.0 {
+                        let has_v_bar_drag: bool =
+                            max_y_ref > 1.0 && screen_outer.get_height() > 24.0;
+                        let has_h_bar_drag: bool = max_x > 1.0
+                            && screen_outer.get_width() > 24.0
+                            && screen_outer.get_height() >= 16.0;
+                        let corner_inset: f32 = if drag_axis == SCROLLBAR_AXIS_HORIZONTAL {
+                            PaintPass::horizontal_scrollbar_corner_inset(
+                                tree,
+                                node,
+                                has_v_bar_drag,
+                                has_h_bar_drag,
+                                screen_outer.right() - border_w,
+                            )
+                        } else if has_v_bar_drag && has_h_bar_drag {
                             6.0
                         } else {
                             0.0
                         };
-                        let h_only_drag: bool = max_y_ref <= 1.0;
+                        let h_only_drag: bool = !has_v_bar_drag;
                         let track_margin: f32 =
                             if drag_axis == SCROLLBAR_AXIS_HORIZONTAL && h_only_drag {
                                 4.0
@@ -9416,11 +9632,10 @@ impl App {
                                 (inner_w - track_margin * 2.0 - corner_inset).max(16.0);
                             if max_x > 1.0 && track_w > 16.0 {
                                 let ratio: f32 = (view_w / total_w.max(view_w)).clamp(0.0, 1.0);
-                                let min_thumb_w: f32 = if h_only_drag {
-                                    24.0_f32.min(track_w)
-                                } else {
-                                    20.0_f32.min(track_w)
-                                };
+                                let min_thumb_w: f32 = PaintPass::horizontal_scrollbar_min_thumb_w(
+                                    has_v_bar_drag,
+                                    track_w,
+                                );
                                 let thumb_w: f32 =
                                     safe_clamp_f32(track_w * ratio, min_thumb_w, track_w);
                                 let travel: f32 = (track_w - thumb_w).max(1.0);
@@ -10132,21 +10347,27 @@ impl App {
                                     break;
                                 }
                             }
+                            let h_corner_inset: f32 = PaintPass::horizontal_scrollbar_corner_inset(
+                                tree,
+                                node,
+                                has_v_bar,
+                                has_h_bar,
+                                inner_right,
+                            );
                             if has_h_bar
                                 && visible_h_bottom > screen_outer.get_y() + 12.0
                                 && pos.get_y() >= visible_h_bottom - h_sb_hit_zone
                                 && pos.get_y() <= visible_h_bottom + border_w
+                                && (h_corner_inset <= 0.0
+                                    || pos.get_x() < inner_right - h_corner_inset)
                             {
                                 let track_margin: f32 = if !has_v_bar { 4.0 } else { 3.0 };
                                 let track_x: f32 = screen_outer.get_x() + border_w + track_margin;
                                 let track_w: f32 =
-                                    (inner_w - track_margin * 2.0 - corner_inset).max(16.0);
+                                    (inner_w - track_margin * 2.0 - h_corner_inset).max(16.0);
                                 let ratio: f32 = (view_w / total_w.max(view_w)).clamp(0.0, 1.0);
-                                let min_thumb_w: f32 = if !has_v_bar {
-                                    24.0_f32.min(track_w)
-                                } else {
-                                    20.0_f32.min(track_w)
-                                };
+                                let min_thumb_w: f32 =
+                                    PaintPass::horizontal_scrollbar_min_thumb_w(has_v_bar, track_w);
                                 let thumb_w: f32 = safe_clamp_f32(track_w * ratio, min_thumb_w, track_w);
                                 let travel: f32 = (track_w - thumb_w).max(1.0);
                                 let cur_hx: f32 = layout_box.get_scroll_offset().get_x();
@@ -10997,29 +11218,50 @@ impl App {
                             || (!can_scroll_v && sx.abs() >= sy.abs() * 0.45)
                         {
                             find_scroll_chain_target(tree, hit, Point::new(sx, 0.0))
-                                .and_then(|id: NodeId| tree.get_node(id))
-                                .map(|scene_node: &SceneNode| {
+                                .and_then(|id: NodeId| {
+                                    let scene_node: &SceneNode = tree.get_node(id)?;
                                     let metrics: ScrollAxisMetrics =
                                         node_scroll_metrics(scene_node);
-                                    metrics.get_max_x() > SCROLL_OVERFLOW_EPS
-                                        && metrics.get_max_y() <= SCROLL_OVERFLOW_EPS
-                                        && axis_can_scroll(
-                                            metrics.get_cur_x(),
-                                            metrics.get_max_x(),
-                                            sx,
-                                        )
+                                    let split_v_can_scroll: bool =
+                                        Self::find_split_axis_vertical_partner(tree, id)
+                                            .and_then(|vid: NodeId| tree.get_node(vid))
+                                            .is_some_and(|vnode: &SceneNode| {
+                                                let vmetrics: ScrollAxisMetrics =
+                                                    node_scroll_metrics(vnode);
+                                                axis_can_scroll(
+                                                    vmetrics.get_cur_y(),
+                                                    vmetrics.get_max_y(),
+                                                    sy,
+                                                )
+                                            });
+                                    Some(
+                                        !split_v_can_scroll
+                                            && metrics.get_max_x() > SCROLL_OVERFLOW_EPS
+                                            && metrics.get_max_y() <= SCROLL_OVERFLOW_EPS
+                                            && axis_can_scroll(
+                                                metrics.get_cur_x(),
+                                                metrics.get_max_x(),
+                                                sx,
+                                            ),
+                                    )
                                 })
                                 .unwrap_or(false)
                         } else {
                             false
                         };
                         let is_2d: bool = find_scroll_chain_target(tree, hit, shifted)
-                            .and_then(|id: NodeId| tree.get_node(id))
-                            .map(|scene_node: &SceneNode| {
+                            .and_then(|id: NodeId| {
+                                let scene_node: &SceneNode = tree.get_node(id)?;
                                 let matrix_elems: ScrollAxisMetrics =
                                     node_scroll_metrics(scene_node);
-                                matrix_elems.get_max_x() > SCROLL_OVERFLOW_EPS
-                                    && matrix_elems.get_max_y() > SCROLL_OVERFLOW_EPS
+                                let direct_2d: bool = matrix_elems.get_max_x()
+                                    > SCROLL_OVERFLOW_EPS
+                                    && matrix_elems.get_max_y() > SCROLL_OVERFLOW_EPS;
+                                let split_2d: bool =
+                                    Self::find_split_axis_vertical_partner(tree, id).is_some()
+                                        || Self::find_split_axis_horizontal_partner(tree, id)
+                                            .is_some();
+                                Some(direct_2d || split_2d)
                             })
                             .unwrap_or(false);
                         (is_2d, is_h_only)
@@ -11369,7 +11611,17 @@ impl App {
                         locked_target.filter(|id: &NodeId| tree.is_node_interactive(*id));
                     let mut cursor: Option<NodeId> = live_locked.or_else(|| {
                         let hit: Option<NodeId> = layout_engine.hit_test(tree, lookup_pos);
-                        find_scroll_chain_target(tree, hit, delta).or(hit)
+                        let target: Option<NodeId> =
+                            find_scroll_chain_target(tree, hit, delta).or(hit);
+                        if delta.get_x().abs() > SCROLL_DELTA_EPS
+                            && let Some(tid) = target
+                            && let Some(h_partner) =
+                                Self::find_split_axis_horizontal_partner(tree, tid)
+                        {
+                            Some(h_partner)
+                        } else {
+                            target
+                        }
                     });
                     if cursor.is_none() && allow_scene_fallback {
                         cursor = tree.get_focus().hovered_node().filter(|id: &NodeId| {
@@ -11684,10 +11936,43 @@ impl App {
                     let scope_root: NodeId =
                         Self::find_active_modal_root(tree).unwrap_or_else(|| tree.get_root());
                     Self::collect_focusable_nodes(tree, scope_root, &mut focusables);
+                    let cur: Option<NodeId> = tree.get_focus().focused_node();
+                    let cur_in_active_modal: bool = cur.is_some_and(|focused_id: NodeId| {
+                        let mut walk: Option<NodeId> = Some(focused_id);
+                        while let Some(nid) = walk {
+                            let Some(node) = tree.get_node(nid) else {
+                                return false;
+                            };
+                            if node.layout_ref().get_display() == Display::None
+                                || node.a11y_props_ref().is_some_and(A11yProps::get_hidden)
+                                || (matches!(node.get_kind(), NodeKind::Portal)
+                                    && node.style_ref().get_paint().get_pointer_events()
+                                        == PointerEvents::None)
+                            {
+                                return false;
+                            }
+                            if node.a11y_props_ref().is_some_and(A11yProps::get_modal) {
+                                return true;
+                            }
+                            walk = node.parent_id();
+                        }
+                        false
+                    });
+                    if let Some(focused_id) = cur
+                        && ((focusables.len() == 1 && focused_id == focusables[0])
+                            || (cur_in_active_modal && !focusables.contains(&focused_id)))
+                    {
+                        let tab_kind: EventKind =
+                            EventKind::KeyDown(KeyCode::Tab, key.get_modifiers());
+                        if let Some(node) = tree.get_node(focused_id)
+                            && let Some(handler) = node.get_handlers().handler_for(&tab_kind)
+                        {
+                            return vec![(handler, Event::new(focused_id, tab_kind))];
+                        }
+                    }
                     if focusables.is_empty() {
                         return Vec::new();
                     }
-                    let cur: Option<NodeId> = tree.get_focus().focused_node();
                     let next_idx: usize = match cur.and_then(|id: NodeId| {
                         focusables.iter().position(|cand: &NodeId| *cand == id)
                     }) {
@@ -12102,7 +12387,49 @@ impl App {
             |tree: &mut SceneTree| {
                 tree.set_caret_visible(true);
                 let Some(focused_id) = tree.get_focus().focused_node() else {
-                    return (Vec::new(), None);
+                    if matches!(key.get_code(), KeyCode::Escape | KeyCode::Back) {
+                        return (Vec::new(), None);
+                    }
+                    let mods: Modifiers = key.get_modifiers();
+                    let kd_kind: EventKind = EventKind::KeyDown(key.get_code(), mods);
+                    let mut out: Vec<(EventHandler, Event)> = Vec::new();
+                    let modal_root_opt: Option<NodeId> = Self::find_active_modal_root(tree);
+                    if !cmd_or_ctrl && let Some(modal_root) = modal_root_opt {
+                        let mut cur: Option<NodeId> = Some(modal_root);
+                        while let Some(aid) = cur {
+                            let Some(anc) = tree.get_node(aid) else {
+                                break;
+                            };
+                            let is_portal: bool = matches!(anc.get_kind(), NodeKind::Portal);
+                            if let Some(handler) = anc.get_handlers().handler_for(&kd_kind) {
+                                out.push((
+                                    handler,
+                                    Event::new(aid, EventKind::KeyDown(key.get_code(), mods)),
+                                ));
+                                break;
+                            }
+                            if is_portal {
+                                break;
+                            }
+                            cur = anc.parent_id();
+                        }
+                    }
+                    if out.is_empty() && (modal_root_opt.is_none() || cmd_or_ctrl) {
+                        let root_id: NodeId = tree.get_root();
+                        let first_child: Option<NodeId> = tree.first_child(root_id);
+                        for cand in [Some(root_id), first_child].into_iter().flatten() {
+                            if let Some(node) = tree.get_node(cand)
+                                && let Some(handler) = node.get_handlers().handler_for(&kd_kind)
+                            {
+                                out.push((
+                                    handler,
+                                    Event::new(cand, EventKind::KeyDown(key.get_code(), mods)),
+                                ));
+                                break;
+                            }
+                        }
+                    }
+                    return (out, None);
                 };
                 let mut out: Vec<(EventHandler, Event)> = Vec::new();
                 let mut dirty_input_layout: bool = false;
@@ -12110,6 +12437,9 @@ impl App {
                 let mut blur_single_line: bool = false;
                 let mut next_goal_x: Option<(NodeId, f32)> = None;
                 let mut escape_parent: Option<NodeId> = None;
+                let mut focused_parent: Option<NodeId> = None;
+                let mut focused_is_input_node: bool = false;
+                let mut focused_handled_key: bool = false;
                 let mods: Modifiers = key.get_modifiers();
                 let word_mod: bool = mods.get_alt() || mods.get_ctrl();
                 let shift_mod: bool = mods.get_shift();
@@ -12134,11 +12464,14 @@ impl App {
                     } else {
                         false
                     };
+                    focused_parent = node.parent_id();
+                    focused_handled_key = has_key_handler;
                     if !has_key_handler && matches!(key.get_code(), KeyCode::Escape | KeyCode::Back)
                     {
                         escape_parent = node.parent_id();
                     }
                     let is_input: bool = matches!(node.get_kind(), NodeKind::Input(_));
+                    focused_is_input_node = is_input;
                     let node_text_style: TextStyle = node.style_ref().get_text();
                     let content_w: f32 = node.layout_box_ref().get_content_bounds().get_width();
                     let clearance: f32 = if content_w > INPUT_LEADING_CARET_CLEARANCE_PX * 2.0 {
@@ -12323,6 +12656,35 @@ impl App {
                         break;
                     }
                     walk = anc.parent_id();
+                }
+                if out.is_empty()
+                    && !focused_handled_key
+                    && (!focused_is_input_node || cmd_or_ctrl)
+                    && !matches!(key.get_code(), KeyCode::Escape | KeyCode::Back)
+                {
+                    let mut anc_walk: Option<NodeId> = focused_parent;
+                    while let Some(aid) = anc_walk {
+                        let Some(anc) = tree.get_node(aid) else {
+                            break;
+                        };
+                        let is_portal: bool = matches!(anc.get_kind(), NodeKind::Portal);
+                        let is_dialog_barrier: bool =
+                            is_portal || PaintPass::is_dialog_barrier(anc);
+                        let is_find_scope: bool = anc.get_interaction().get_find_scope();
+                        if !is_find_scope
+                            && let Some(handler) = anc.get_handlers().handler_for(&esc_kind)
+                        {
+                            out.push((
+                                handler,
+                                Event::new(aid, EventKind::KeyDown(key.get_code(), mods)),
+                            ));
+                            break;
+                        }
+                        if is_dialog_barrier && !cmd_or_ctrl {
+                            break;
+                        }
+                        anc_walk = anc.parent_id();
+                    }
                 }
                 if blur_single_line {
                     out.extend(tree.update_focus(None));

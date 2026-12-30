@@ -3289,3 +3289,205 @@ fn json_tree_virtualizes_large_payloads_and_exposes_tree_item_a11y() {
     );
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn streaming_open_code_card_and_math_canvas_non_fullscreen_2d_scroll() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut open_doc: String = String::from("```rust\n");
+    for idx in 0..36_usize {
+        open_doc.push_str(&format!(
+            "let streaming_long_identifier_{idx:02}: f32 = compute_value(alpha_parameter, beta_parameter, gamma_parameter, {idx}.0);\n"
+        ));
+    }
+    let content_sig: Signal<String> = Signal::new(open_doc);
+    let streaming_sig: Signal<bool> = Signal::new(true);
+    let mut matrix_rows: Vec<String> = Vec::with_capacity(16);
+    for r in 0..16_usize {
+        let cols: String = (0..10_usize)
+            .map(|c: usize| format!("a_{{{r},{c}}}"))
+            .collect::<Vec<String>>()
+            .join(" & ");
+        matrix_rows.push(cols);
+    }
+    let big_matrix: String = format!(
+        "\\begin{{bmatrix}} {} \\end{{bmatrix}}",
+        matrix_rows.join(" \\\\ ")
+    );
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 820).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("headless app");
+    let smd_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let math_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let smd_c: Rc<Cell<NodeId>> = Rc::clone(&smd_slot);
+    let math_c: Rc<Cell<NodeId>> = Rc::clone(&math_slot);
+    let _: NodeId = app.mount(move || {
+        let smd: NodeId = EuvStreamingMarkdown::new(content_sig, streaming_sig, tokens).mount();
+        let math: NodeId = EuvMathCanvas::new(big_matrix, tokens)
+            .display_mode(true)
+            .mount();
+        smd_c.set(smd);
+        math_c.set(math);
+        let root_st: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(380.0))
+            Height::Size(Length::Number(800.0))
+            Space::Gap(Length::Number(12.0))
+            Space::Padding(Edges::all(8.0))
+        };
+        view! {
+            scroll {
+                style: root_st
+                { smd }
+                { math }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("frame");
+    let wid: WindowId = app.get_window_state().get_id();
+    let (code_sv, code_mx, code_my, code_pt): (NodeId, f32, f32, Point) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut card_opt: Option<NodeId> = None;
+                let mut stack: Vec<NodeId> = vec![smd_slot.get()];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if node
+                            .a11y_props_ref()
+                            .is_some_and(|p: &A11yProps| p.get_label() == "Streaming code block")
+                        {
+                            card_opt = Some(nid);
+                            break;
+                        }
+                        for ch in tree.children_iter(nid) {
+                            stack.push(ch);
+                        }
+                    }
+                }
+                let card_id: NodeId = card_opt.expect("streaming open code card");
+                let mut cstack: Vec<NodeId> = vec![card_id];
+                while let Some(nid) = cstack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if matches!(node.get_kind(), NodeKind::ScrollView) {
+                            let lb: LayoutBox = node.get_layout_box();
+                            let mx: f32 = (lb.get_content_size().get_width()
+                                - lb.get_content_bounds().get_width())
+                            .max(0.0);
+                            let my: f32 = (lb.get_content_size().get_height()
+                                - lb.get_content_bounds().get_height())
+                            .max(0.0);
+                            let sb: Rect = tree.node_screen_bounds(nid).unwrap_or_default();
+                            return (
+                                nid,
+                                mx,
+                                my,
+                                Point::new(
+                                    sb.get_x() + sb.get_width() * 0.5,
+                                    sb.get_y() + sb.get_height() * 0.5,
+                                ),
+                            );
+                        }
+                        for ch in tree.children_iter(nid) {
+                            cstack.push(ch);
+                        }
+                    }
+                }
+                (NodeId::default(), 0.0, 0.0, Point::default())
+            },
+            (NodeId::default(), 0.0, 0.0, Point::default()),
+        );
+    assert_ne!(
+        code_sv,
+        NodeId::default(),
+        "open streaming code card must contain ScrollView"
+    );
+    assert!(
+        code_mx > 40.0 && code_my > 40.0,
+        "open streaming code card must support 2D scroll: mx={code_mx}, my={code_my}"
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(code_pt.get_x(), code_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(60.0, 60.0)));
+    let _: FrameStats = app.step_frame().expect("scroll streaming code");
+    let code_off: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(code_sv)
+                .expect("sv")
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(
+        code_off.get_x() > 20.0 && code_off.get_y() > 20.0,
+        "open streaming code card wheel scroll must move both X and Y: {code_off:?}"
+    );
+    let (math_sv, math_mx, math_my, math_pt): (NodeId, f32, f32, Point) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut stack: Vec<NodeId> = vec![math_slot.get()];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if matches!(node.get_kind(), NodeKind::ScrollView) {
+                            let lb: LayoutBox = node.get_layout_box();
+                            let mx: f32 = (lb.get_content_size().get_width()
+                                - lb.get_content_bounds().get_width())
+                            .max(0.0);
+                            let my: f32 = (lb.get_content_size().get_height()
+                                - lb.get_content_bounds().get_height())
+                            .max(0.0);
+                            let sb: Rect = tree.node_screen_bounds(nid).unwrap_or_default();
+                            return (
+                                nid,
+                                mx,
+                                my,
+                                Point::new(
+                                    sb.get_x() + sb.get_width() * 0.5,
+                                    sb.get_y() + sb.get_height() * 0.5,
+                                ),
+                            );
+                        }
+                        for ch in tree.children_iter(nid) {
+                            stack.push(ch);
+                        }
+                    }
+                }
+                (NodeId::default(), 0.0, 0.0, Point::default())
+            },
+            (NodeId::default(), 0.0, 0.0, Point::default()),
+        );
+    assert_ne!(
+        math_sv,
+        NodeId::default(),
+        "EuvMathCanvas display_mode must mount a ScrollView"
+    );
+    assert!(
+        math_mx > 40.0 && math_my > 40.0,
+        "EuvMathCanvas tall+wide matrix must support 2D scroll: mx={math_mx}, my={math_my}"
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(math_pt.get_x(), math_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(60.0, 60.0)));
+    let _: FrameStats = app.step_frame().expect("scroll math canvas");
+    let math_off: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(math_sv)
+                .expect("sv")
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(
+        math_off.get_x() > 20.0 && math_off.get_y() > 20.0,
+        "EuvMathCanvas wheel scroll must move both X and Y: {math_off:?}"
+    );
+    ReactiveRuntime::reset();
+}

@@ -10,6 +10,9 @@ pub(crate) const DATAGRID_CHECK_COL_WIDTH: f32 = 44.0;
 /// Default number of rows displayed per page in `EuvDataGrid`.
 pub(crate) const DATAGRID_DEFAULT_PAGE_SIZE: usize = 10;
 
+/// Default maximum logical height in pixels bounding the `EuvDataGrid` vertical scroll viewport.
+pub(crate) const DATAGRID_DEFAULT_MAX_HEIGHT: f32 = 420.0;
+
 /// Default search input placeholder inside `EuvDataGrid`.
 pub(crate) const DATAGRID_SEARCH_PLACEHOLDER: &str = "Filter rows...";
 

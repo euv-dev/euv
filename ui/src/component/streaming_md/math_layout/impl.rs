@@ -59,9 +59,9 @@ impl EuvMathCanvas {
         let container_st: Style = if display_mode {
             style! {
                 Width::Size(Length::Percent(100.0))
-                Flex::Direction(FlexDirection::Row)
-                Flex::JustifyContent(JustifyContent::Center)
-                Flex::AlignItems(AlignItems::Center)
+                Height::Max(Length::Number(MATH_DISPLAY_MAX_HEIGHT))
+                Flex::Direction(FlexDirection::Column)
+                Flex::AlignItems(AlignItems::Start)
                 Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
                 Paint::Background(init_surface.get_bg())
                 Paint::Border(Border::new(init_geom.get_border_width(), init_surface.get_border()))
@@ -79,6 +79,12 @@ impl EuvMathCanvas {
                 Layout::Overflow(Overflow::Hidden)
             }
             .with_overrides(root_ov)
+        };
+        let display_inner_st: Style = style! {
+            Width::Min(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::Shrink(FlexFactor::None)
         };
         let canvas_st: Style = parts.apply(
             EuvUiPart::Content,
@@ -107,18 +113,39 @@ impl EuvMathCanvas {
         };
         let mut root_node: NodeId = NodeId::default();
         let mut canvas_node: NodeId = NodeId::default();
-        let mounted: NodeId = view! {
-            row {
-                node_ref: root_node
-                style: container_st
-                role: A11yRole::Group
-                a11y_label: a11y_label.clone()
-                canvas {
-                    node_ref: canvas_node
-                    style: canvas_st
-                    role: A11yRole::Canvas
-                    a11y_label: a11y_label
-                    painter: paint_math
+        let mounted: NodeId = if display_mode {
+            view! {
+                scroll {
+                    node_ref: root_node
+                    style: container_st
+                    role: A11yRole::Group
+                    a11y_label: a11y_label.clone()
+                    column {
+                        style: display_inner_st
+                        canvas {
+                            node_ref: canvas_node
+                            style: canvas_st
+                            role: A11yRole::Canvas
+                            a11y_label: a11y_label
+                            painter: paint_math
+                        }
+                    }
+                }
+            }
+        } else {
+            view! {
+                row {
+                    node_ref: root_node
+                    style: container_st
+                    role: A11yRole::Group
+                    a11y_label: a11y_label.clone()
+                    canvas {
+                        node_ref: canvas_node
+                        style: canvas_st
+                        role: A11yRole::Canvas
+                        a11y_label: a11y_label
+                        painter: paint_math
+                    }
                 }
             }
         };

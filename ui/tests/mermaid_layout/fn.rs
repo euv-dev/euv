@@ -1755,3 +1755,225 @@ fn acm_ui_algorithms_mermaid_diff_fenwick_streaming_json_and_charts() {
         EuvDataGrid::filter_and_sort_indices(&cols, &dt_rows, "", &sorts, &[]);
     assert_eq!(grid_idx, vec![2, 0, 1]);
 }
+
+#[test]
+fn mermaid_non_fullscreen_2d_scroll_no_header_clip_and_inline_zoom() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut big_flow: String = String::from("flowchart TD\n");
+    for row in 0..10_usize {
+        big_flow.push_str(&format!(
+            "    L{row}[LeftStage_{row}_LongLabel] --> M{row}[MidStage_{row}_LongLabel] --> R{row}[RightStage_{row}_LongLabel]\n"
+        ));
+        if row > 0 {
+            big_flow.push_str(&format!("    M{} --> M{row}\n", row - 1));
+        }
+    }
+    let small_flow: String =
+        "flowchart LR\n    A[Start Node] --> B[Middle Node] --> C[End Node]\n".to_string();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 960).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("headless app");
+    let def_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let capped_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let zoom_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let def_c: Rc<Cell<NodeId>> = Rc::clone(&def_slot);
+    let capped_c: Rc<Cell<NodeId>> = Rc::clone(&capped_slot);
+    let zoom_c: Rc<Cell<NodeId>> = Rc::clone(&zoom_slot);
+    let big_clone: String = big_flow.clone();
+    let _: NodeId = app.mount(move || {
+        let def_m: NodeId = EuvMermaid::new(big_flow, tokens).mount();
+        let capped_m: NodeId = EuvMermaid::new(big_clone, tokens)
+            .style(style! {
+                Height::Max(Length::Number(200.0))
+            })
+            .mount();
+        let zoom_m: NodeId = EuvMermaid::new(small_flow, tokens)
+            .style(style! {
+                Height::Max(Length::Number(180.0))
+            })
+            .mount();
+        def_c.set(def_m);
+        capped_c.set(capped_m);
+        zoom_c.set(zoom_m);
+        let root_st: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(380.0))
+            Height::Size(Length::Number(940.0))
+            Space::Gap(Length::Number(12.0))
+            Space::Padding(Edges::all(8.0))
+        };
+        view! {
+            scroll {
+                style: root_st
+                { def_m }
+                { capped_m }
+                { zoom_m }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("frame");
+    fn inspect_mermaid(host: &App, root_id: NodeId) -> (NodeId, Rect, Rect, Point) {
+        host.get_scene().with_read(
+            |tree: &SceneTree| {
+                let root_b: Rect = tree.node_screen_bounds(root_id).unwrap_or_default();
+                let mut stack: Vec<NodeId> = vec![root_id];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if !node.get_alive() || matches!(node.get_kind(), NodeKind::Portal) {
+                            continue;
+                        }
+                        if matches!(node.get_kind(), NodeKind::ScrollView) {
+                            let lb: LayoutBox = node.get_layout_box();
+                            let mx: f32 = (lb.get_content_size().get_width()
+                                - lb.get_content_bounds().get_width())
+                            .max(0.0);
+                            let my: f32 = (lb.get_content_size().get_height()
+                                - lb.get_content_bounds().get_height())
+                            .max(0.0);
+                            let sb: Rect = tree.node_screen_bounds(nid).unwrap_or_default();
+                            return (nid, root_b, sb, Point::new(mx, my));
+                        }
+                        for ch in tree.children_iter(nid).rev() {
+                            stack.push(ch);
+                        }
+                    }
+                }
+                (NodeId::default(), root_b, Rect::default(), Point::default())
+            },
+            (
+                NodeId::default(),
+                Rect::default(),
+                Rect::default(),
+                Point::default(),
+            ),
+        )
+    }
+    let (def_sv, def_rb, def_sb, def_max): (NodeId, Rect, Rect, Point) =
+        inspect_mermaid(&app, def_slot.get());
+    let (def_mx, def_my): (f32, f32) = (def_max.get_x(), def_max.get_y());
+    assert!(
+        def_mx > 40.0 && def_my > 40.0,
+        "default EuvMermaid without Height::Max must bound height and support 2D scroll: mx={def_mx}, my={def_my}"
+    );
+    assert!(
+        def_sb.bottom() <= def_rb.bottom() + 0.5,
+        "default EuvMermaid scroll viewport must not be clipped below root: scroll_bottom={}, root_bottom={}",
+        def_sb.bottom(),
+        def_rb.bottom()
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(
+            def_sb.get_x() + def_sb.get_width() * 0.5,
+            def_sb.get_y() + def_sb.get_height() * 0.5,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(60.0, 60.0)));
+    let _: FrameStats = app.step_frame().expect("scroll default mermaid");
+    let def_off: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(def_sv)
+                .expect("sv")
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(
+        def_off.get_x() > 20.0 && def_off.get_y() > 20.0,
+        "default EuvMermaid wheel scroll must move both X and Y: {def_off:?}"
+    );
+    let (cap_sv, cap_rb, cap_sb, cap_max): (NodeId, Rect, Rect, Point) =
+        inspect_mermaid(&app, capped_slot.get());
+    let (cap_mx, cap_my): (f32, f32) = (cap_max.get_x(), cap_max.get_y());
+    assert!(
+        cap_rb.get_height() <= 201.0,
+        "capped EuvMermaid root must respect Height::Max(200.0), got {}",
+        cap_rb.get_height()
+    );
+    assert!(
+        cap_sb.bottom() <= cap_rb.bottom() + 0.5,
+        "capped EuvMermaid header must NOT push scroll viewport bottom below root: scroll_bottom={}, root_bottom={}",
+        cap_sb.bottom(),
+        cap_rb.bottom()
+    );
+    assert!(
+        cap_mx > 40.0 && cap_my > 40.0,
+        "capped EuvMermaid must support 2D scroll: mx={cap_mx}, my={cap_my}"
+    );
+    let _: NodeId = cap_sv;
+    let zoom_in_pt: Point = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                let mut stack: Vec<NodeId> = vec![zoom_slot.get()];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if !node.get_alive() || matches!(node.get_kind(), NodeKind::Portal) {
+                            continue;
+                        }
+                        if node
+                            .a11y_props_ref()
+                            .is_some_and(|p: &A11yProps| p.get_label() == "Zoom In")
+                            && let Some(b) = tree.node_screen_bounds(nid)
+                        {
+                            return Some(Point::new(
+                                b.get_x() + b.get_width() * 0.5,
+                                b.get_y() + b.get_height() * 0.5,
+                            ));
+                        }
+                        for ch in tree.children_iter(nid) {
+                            stack.push(ch);
+                        }
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("inline EuvMermaid must expose Zoom In button");
+    for _ in 0..3_usize {
+        let pe: PointerEvent = PointerEvent::mouse(zoom_in_pt.get_x(), zoom_in_pt.get_y());
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, pe));
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, pe));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, pe));
+        let _: FrameStats = app.step_frame().expect("zoom click");
+    }
+    let (z_sv, _, z_sb, z_max): (NodeId, Rect, Rect, Point) =
+        inspect_mermaid(&app, zoom_slot.get());
+    let (z_mx, z_my): (f32, f32) = (z_max.get_x(), z_max.get_y());
+    assert!(
+        z_mx > 40.0 && z_my > 20.0,
+        "inline zoomed EuvMermaid must scroll in 2D: mx={z_mx}, my={z_my}"
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(
+            z_sb.get_x() + z_sb.get_width() * 0.5,
+            z_sb.get_y() + z_sb.get_height() * 0.5,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(40.0, 40.0)));
+    let _: FrameStats = app.step_frame().expect("scroll zoomed mermaid");
+    let z_off: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(z_sv)
+                .expect("sv")
+                .get_layout_box()
+                .get_scroll_offset()
+        },
+        Point::default(),
+    );
+    assert!(
+        z_off.get_x() > 15.0 && z_off.get_y() > 10.0,
+        "inline zoomed EuvMermaid wheel scroll must move both X and Y: {z_off:?}"
+    );
+    ReactiveRuntime::reset();
+}

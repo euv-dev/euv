@@ -63,7 +63,7 @@ impl DocsViewerState {
             search_query,
             active_toc_slug: Signal::new(initial_toc_slug),
             cmd_open: Signal::new(false),
-            cmd_query: Signal::new(String::new()),
+            cmd_query: search_query,
             catalog_drawer_open: Signal::new(false),
             locale_menu_open: Signal::new(false),
             scheme_menu_open: Signal::new(false),
@@ -491,10 +491,14 @@ impl DocsViewerState {
     /// - `bool` - `true` when `secret` is unlocked.
     #[must_use]
     pub fn is_password_unlocked(&self, secret: &str) -> bool {
+        let needle: &str = secret.trim();
+        if needle.is_empty() {
+            return true;
+        }
         self.get_unlocked_passwords()
             .get()
             .iter()
-            .any(|pw: &String| pw.as_str() == secret)
+            .any(|pw: &String| pw.trim() == needle)
     }
 
     /// Attempts to unlock a password-protected page/directory with `attempt`.
@@ -509,15 +513,19 @@ impl DocsViewerState {
     ///
     /// - `bool` - `true` when `attempt` matches `secret`.
     pub fn try_unlock_password(&self, secret: &str, attempt: &str) -> bool {
-        if attempt.trim() != secret.trim() {
+        let target_str: &str = secret.trim();
+        if attempt.trim() != target_str {
             return false;
         }
-        let target: String = secret.to_string();
+        let target: String = target_str.to_string();
         let _: bool = {
             if let Some(mut updated_value) = (self.get_unlocked_passwords()).try_get_untracked() {
                 {
                     let list: &mut Vec<String> = &mut updated_value;
-                    if !list.iter().any(|existing: &String| existing == &target) {
+                    if !list
+                        .iter()
+                        .any(|existing: &String| existing.trim() == target_str)
+                    {
                         list.push(target);
                     }
                 }

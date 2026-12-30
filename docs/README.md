@@ -1,7 +1,6 @@
 ---
-# Site-level configuration for the euv-docs demo home page
-# (consumed by build.rs when EUV_DOCS_SRC_DIR is unset, e.g.
-# during `cargo clippy` / `cargo test` in the euv-docs crate itself).
+# Site-level configuration for the bundled euv-docs site
+# (loaded by `DocSiteConfig::load` when building from `docs/docs/`).
 site:
   title: Euv-docs
   description: A documentation site generator powered by euv + euv-ui.

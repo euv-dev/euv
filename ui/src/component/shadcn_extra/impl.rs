@@ -119,7 +119,9 @@ impl EuvAlertDialog {
         .with_overrides(root_ov);
         let column_tenth_style: Style = style! {
             Width::Size(Length::Percent(92.0))
+            Width::Min(Length::Number(0.0))
             Width::Max(Length::Number(440.0))
+            Height::Max(Length::Percent(82.0))
             Space::Padding(Edges::all(SPACE_XL))
             Space::Gap(Length::Number(SPACE_MD))
             Paint::Background(theme_palette.get_card())
@@ -133,15 +135,29 @@ impl EuvAlertDialog {
             EuvUiPart::Title,
             style! {
                 Width::Size(Length::Percent(100.0))
+                Flex::Shrink(FlexFactor::None)
                 Text::Size(Length::Number(geometry.get_font_heading()))
                 Text::Weight(FontWeight::SemiBold)
                 Text::Color(theme_palette.get_card_foreground())
+            },
+        );
+        let body_scroll_style: Style = parts.apply(
+            EuvUiPart::Body,
+            style! {
+                Flex::Direction(FlexDirection::Column)
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Height::Min(Length::Number(0.0))
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Layout::Overflow(Overflow::Scroll)
             },
         );
         let text_sixteenth_style: Style = parts.apply(
             EuvUiPart::Description,
             style! {
                 Width::Size(Length::Percent(100.0))
+                Flex::Shrink(FlexFactor::None)
                 Text::Size(Length::Number(13.0))
                 Text::Color(theme_palette.get_muted_foreground())
             },
@@ -150,6 +166,7 @@ impl EuvAlertDialog {
             EuvUiPart::Actions,
             style! {
                 Flex::Wrap(FlexWrap::Wrap)
+                Flex::Shrink(FlexFactor::None)
                 Width::Size(Length::Percent(100.0))
                 Flex::JustifyContent(JustifyContent::End)
                 Space::Gap(Length::Number(SPACE_SM))
@@ -167,9 +184,12 @@ impl EuvAlertDialog {
                         style: text_fifteenth_style
                         { title_owned }
                     }
-                    text {
-                        style: text_sixteenth_style
-                        { description.as_str() }
+                    scroll {
+                        style: body_scroll_style
+                        text {
+                            style: text_sixteenth_style
+                            { description.as_str() }
+                        }
                     }
                     row {
                         style: row_eleventh_style
@@ -1193,7 +1213,8 @@ impl EuvCommand {
         let build_cmd_items = move || -> Vec<NodeId> {
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
-            let raw_q: String = query.get();
+            let raw_q_owned: String = query.get();
+            let raw_q: &str = raw_q_owned.trim();
             let q_ascii: bool = raw_q.is_ascii();
             let needle_unicode: String = if q_ascii || raw_q.is_empty() {
                 String::new()
@@ -1205,7 +1226,7 @@ impl EuvCommand {
             for (idx, item) in items_shared.iter().enumerate() {
                 if !raw_q.is_empty() {
                     let matched: bool = if q_ascii {
-                        contains_ascii_ignore_case(item.as_str(), raw_q.as_str())
+                        contains_ascii_ignore_case(item.as_str(), raw_q)
                     } else {
                         item.to_lowercase().contains(&needle_unicode)
                     };
@@ -1378,6 +1399,7 @@ impl EuvCommand {
             Flex::Shrink(FlexFactor::One)
             Height::Min(Length::Number(0.0))
             Height::Max(Length::Number(COMMAND_LIST_MAX_HEIGHT))
+            Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, 0.0))
             Space::Gap(Length::Number(CONTROL_INSET))
         }
         .with_overrides(list_ov);

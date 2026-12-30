@@ -3,36 +3,42 @@ title: Attachment
 order: 5
 ---
 
-A file that travels with a message, with its state and its size.
+A file or media attachment chip (`EuvAttachment`) showing a filename, size/MIME caption, and reactive dismissibility.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
+```
+
+## Declarative Macro Usage
+
+```rust
+let visible: Signal<bool> = Signal::new(true);
+view! {
+    EuvAttachment {
+        filename: "release-notes.pdf"
+        meta: "420 KB · application/pdf"
+        visible: visible
+        tokens: tokens
+    }
+}
 ```
 
 ## Composition
 
 ```text
-Attachment
-├── AttachmentMedia
-├── AttachmentContent
-├── AttachmentTitle
-├── AttachmentDescription
-├── AttachmentActions
-├── AttachmentAction
-├── AttachmentTrigger
+EuvAttachment
+├── Filename Title (EuvUiPart::Title)
+├── Metadata Caption (EuvUiPart::Subtitle)
+└── Dismiss Control (EuvButton)
 ```
 
 ## Parts
 
-| Part                  | Component                    | Slot                     |
-| --------------------- | ---------------------------- | ------------------------ |
-| Attachment            | `euv_attachment`             | `attachment`             |
-| AttachmentAction      | `euv_attachment_action`      | `attachment-action`      |
-| AttachmentActions     | `euv_attachment_actions`     | `attachment-actions`     |
-| AttachmentContent     | `euv_attachment_content`     | `attachment-content`     |
-| AttachmentDescription | `euv_attachment_description` | `attachment-description` |
-| AttachmentMedia       | `euv_attachment_media`       | `attachment-media`       |
-| AttachmentTitle       | `euv_attachment_title`       | `attachment-title`       |
-| AttachmentTrigger     | `euv_attachment_trigger`     | `attachment-trigger`     |
+| Part       | Export / Slot         | Purpose                                                         |
+| ---------- | --------------------- | --------------------------------------------------------------- |
+| Attachment | `EuvAttachment`       | Attachment card component controlled by `visible: Signal<bool>` |
+| Root       | `EuvUiPart::Root`     | Outer attachment chip surface slot                              |
+| Title      | `EuvUiPart::Title`    | Filename text slot                                              |
+| Subtitle   | `EuvUiPart::Subtitle` | File size or MIME metadata text slot                            |

@@ -3,34 +3,48 @@ title: Command
 order: 20
 ---
 
-A list of commands that a reader can search through.
+A searchable command palette (`EuvCommand`) with live filtering, keyboard selection, empty state, and optional frameless embedding inside modals.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
+```
+
+## Declarative Macro Usage
+
+```rust
+let selected: Signal<Option<usize>> = Signal::new(None);
+view! {
+    EuvCommand {
+        items: vec![
+            "Open Settings".to_string(),
+            "Toggle Dark Mode".to_string(),
+            "Run Smoke Check".to_string(),
+        ]
+        selected: selected
+        placeholder: "Type a command or search..."
+        tokens: tokens
+    }
+}
 ```
 
 ## Composition
 
 ```text
-Command
-├── CommandInput
-├── CommandList
-├── CommandEmpty
-├── CommandGroup
-├── CommandItem
-├── CommandSeparator
+EuvCommand
+├── Search Input (EuvUiPart::Input)
+├── Filtered Results List (EuvUiPart::List)
+├── Command Row (EuvUiPart::Item, EuvUiPart::ActiveItem, EuvUiPart::ItemHover, EuvUiPart::Label, EuvUiPart::Text)
+└── Empty Fallback (EuvUiPart::Empty)
 ```
 
 ## Parts
 
-| Part             | Component               | Slot                |
-| ---------------- | ----------------------- | ------------------- |
-| Command          | `euv_command`           | `command`           |
-| CommandEmpty     | `euv_command_empty`     | `command-empty`     |
-| CommandGroup     | `euv_command_group`     | `command-group`     |
-| CommandInput     | `euv_command_input`     | `command-input`     |
-| CommandItem      | `euv_command_item`      | `command-item`      |
-| CommandList      | `euv_command_list`      | `command-list`      |
-| CommandSeparator | `euv_command_separator` | `command-separator` |
+| Part                  | Export / Slot                                                      | Purpose                                                                                        |
+| --------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| Command               | `EuvCommand`                                                       | Searchable command palette (`items`, `selected`, optional `query`, `placeholder`, `frameless`) |
+| Root / Input          | `EuvUiPart::Root`, `EuvUiPart::Input`                              | Outer palette surface and filter input slots                                                   |
+| List / Empty          | `EuvUiPart::List`, `EuvUiPart::Empty`                              | Scrollable results list and no-match placeholder slots                                         |
+| Item / Active / Hover | `EuvUiPart::Item`, `EuvUiPart::ActiveItem`, `EuvUiPart::ItemHover` | Interactive command row surface slots                                                          |
+| Label / Text          | `EuvUiPart::Label`, `EuvUiPart::Text`                              | Command item text typography slots                                                             |

@@ -38,6 +38,10 @@ impl EuvModal {
             parts.get(EuvUiPart::Dialog),
         );
         let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let body_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Body),
+            parts.get(EuvUiPart::Content),
+        );
         let title_owned: String = title.clone();
         let init_open: bool = open.get_untracked();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
@@ -76,13 +80,49 @@ impl EuvModal {
         let text_secondary_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Width::Min(Length::Number(0.0))
-            Flex::Shrink(FlexFactor::One)
+            Flex::Shrink(FlexFactor::None)
             Text::Size(Length::Number(geometry.get_font_heading()))
             Text::Weight(FontWeight::Bold)
             Text::Overflow(TextOverflow::Wrap)
             Text::Color(card_s.get_fg())
         }
         .with_overrides(title_ov);
+        let body_scroll_style: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Height::Min(Length::Number(0.0))
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Layout::Overflow(Overflow::Scroll)
+        }
+        .with_overrides(body_ov);
+        let body_manages_scroll: bool = ctx.get_scene().with_read(
+            |tree: &SceneTree| {
+                let Some(body_node) = tree.get_node(body) else {
+                    return false;
+                };
+                let body_lay: LayoutStyle = body_node.style_ref().get_layout();
+                if body_lay.get_flex_shrink() <= 0.0
+                    || body_lay.get_min_height() != Length::Number(0.0)
+                {
+                    return false;
+                }
+                let mut stack: Vec<NodeId> = vec![body];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if matches!(node.get_kind(), NodeKind::ScrollView) {
+                            return true;
+                        }
+                        for child in tree.children_iter(nid) {
+                            stack.push(child);
+                        }
+                    }
+                }
+                false
+            },
+            false,
+        );
         let backdrop: NodeId = view! {
             portal {
                 style: portal_secondary_style
@@ -100,7 +140,14 @@ impl EuvModal {
                         a11y_heading_level: 2
                         { title_owned.clone() }
                     }
-                    { body }
+                    if body_manages_scroll {
+                        { body }
+                    } else {
+                        scroll {
+                            style: body_scroll_style
+                            { body }
+                        }
+                    }
                 }
             }
         };

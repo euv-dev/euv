@@ -969,3 +969,67 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
         }
     });
 }
+
+/// Applies computed intrinsic min-size and active inline zoom multiplier to the non-fullscreen `EuvEChart` canvas node.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Target inline chart canvas node handle.
+/// - `NodeId` - Enclosing inline chart scroll viewport node handle.
+/// - `Size` - Intrinsic minimum content size resolved from the active `EuvChartOption`.
+/// - `Length` - Configured inline chart viewport height.
+/// - `f32` - Active inline zoom multiplier (`1.0` = unzoomed responsive fit).
+pub(crate) fn apply_inline_chart_canvas_size_in_tree(
+    tree: &mut SceneTree,
+    chart_canvas: NodeId,
+    chart_scroll: NodeId,
+    base_min: Size,
+    height: Length,
+    zoom: f32,
+) {
+    let eff_min_h: f32 = match height {
+        Length::Number(explicit_h) if base_min.get_height() <= 240.0 => {
+            base_min.get_height().min(explicit_h.max(120.0))
+        }
+        _ => base_min.get_height(),
+    };
+    let scroll_vp: Size = tree
+        .get_node(chart_scroll)
+        .map(|sc_node: &SceneNode| {
+            let cb: Rect = sc_node.get_layout_box().get_content_bounds();
+            Size::new(cb.get_width(), cb.get_height())
+        })
+        .unwrap_or_default();
+    if let Some(cv_node) = tree.get_node_mut(chart_canvas) {
+        let lay: &mut LayoutStyle = cv_node.get_mut_style().get_mut_layout();
+        if (zoom - 1.0).abs() < 0.001 {
+            let _: &mut LayoutStyle = lay
+                .set_width(Length::Percent(100.0))
+                .set_min_width(Length::Number(base_min.get_width()))
+                .set_height(height)
+                .set_min_height(Length::Number(eff_min_h));
+        } else {
+            let fallback_h: f32 = match height {
+                Length::Number(px) if px > 0.0 => px,
+                _ => ECHART_DEFAULT_HEIGHT,
+            };
+            let base_w: f32 = scroll_vp.get_width().max(base_min.get_width()).max(200.0);
+            let base_h: f32 = scroll_vp
+                .get_height()
+                .max(eff_min_h)
+                .max(fallback_h)
+                .max(140.0);
+            let scaled_w: f32 = (base_w * zoom).max(180.0);
+            let scaled_h: f32 = (base_h * zoom).max(120.0);
+            let _: &mut LayoutStyle = lay
+                .set_width(Length::Number(scaled_w))
+                .set_min_width(Length::Number(scaled_w))
+                .set_height(Length::Number(scaled_h))
+                .set_min_height(Length::Number(scaled_h));
+        }
+        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+        tree.mark_dirty(chart_canvas, dirty_l | DIRTY_PAINT);
+        Context::notify_frame_needed();
+    }
+}

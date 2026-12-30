@@ -3,28 +3,38 @@ title: Avatar
 order: 6
 ---
 
-A picture that stands in for a person, a team or an organisation.
+A circular initials avatar surface (`EuvAvatar`) sized in logical pixels and styled from active `ThemeTokens`.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
+```
+
+## Declarative Macro Usage
+
+```rust
+view! {
+    EuvAvatar {
+        initials: "EV"
+        size: 40.0
+        tokens: tokens
+    }
+}
 ```
 
 ## Composition
 
 ```text
-Avatar
-├── AvatarImage
-├── AvatarFallback
-├── AvatarBadge
+EuvAvatar
+├── Avatar Circle Surface (EuvUiPart::Root, EuvUiPart::Avatar)
+└── Initials Label (EuvUiPart::Label, EuvUiPart::Text)
 ```
 
 ## Parts
 
-| Part           | Component             | Slot              |
-| -------------- | --------------------- | ----------------- |
-| Avatar         | `euv_avatar`          | `avatar`          |
-| AvatarBadge    | `euv_avatar_badge`    | `avatar-badge`    |
-| AvatarFallback | `euv_avatar_fallback` | `avatar-fallback` |
-| AvatarImage    | `euv_avatar`          | `avatar-image`    |
+| Part          | Export / Slot                          | Purpose                                                        |
+| ------------- | -------------------------------------- | -------------------------------------------------------------- |
+| Avatar        | `EuvAvatar`                            | Circular avatar component displaying `initials` at `size: f32` |
+| Root / Avatar | `EuvUiPart::Root`, `EuvUiPart::Avatar` | Circular container surface slots                               |
+| Label / Text  | `EuvUiPart::Label`, `EuvUiPart::Text`  | Centered initials text slots                                   |
