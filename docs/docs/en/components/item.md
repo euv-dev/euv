@@ -3,38 +3,43 @@ title: Item
 order: 33
 ---
 
-One row of a list, with its actions.
+A structured list row (`EuvItem`) with optional leading monogram/tag, primary title, muted description, trailing metadata, and click handler.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
+```
+
+## Declarative Macro Usage
+
+```rust
+view! {
+    EuvItem {
+        leading: "RS"
+        title: "Cargo.toml"
+        description: "Workspace manifest and dependency pins"
+        trailing: "2.1 KB"
+        tokens: tokens
+    }
+}
 ```
 
 ## Composition
 
 ```text
-ItemGroup
-├── Item
-├── ItemHeader
-├── ItemMedia
-├── ItemContent
-├── ItemTitle
-├── ItemDescription
-├── ItemActions
-├── ItemFooter
+EuvItem
+├── Leading Slot (EuvUiPart::Leading)
+├── Body Column (EuvUiPart::Body, EuvUiPart::Title, EuvUiPart::Description)
+└── Trailing Metadata (EuvUiPart::Trailing)
 ```
 
 ## Parts
 
-| Part            | Component              | Slot               |
-| --------------- | ---------------------- | ------------------ |
-| Item            | `euv_item`             | `item`             |
-| ItemActions     | `euv_item_actions`     | `item-actions`     |
-| ItemContent     | `euv_item_content`     | `item-content`     |
-| ItemDescription | `euv_item_description` | `item-description` |
-| ItemFooter      | `euv_item_footer`      | `item-footer`      |
-| ItemGroup       | `euv_item_group`       | `item-group`       |
-| ItemHeader      | `euv_item_header`      | `item-header`      |
-| ItemMedia       | `euv_item_media`       | `item-media`       |
-| ItemTitle       | `euv_item_title`       | `item-title`       |
+| Part                       | Export / Slot                                                   | Purpose                                                                                                 |
+| -------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Item                       | `EuvItem`                                                       | Structured row component (`title`, optional `leading`, `description`, `trailing`, `on_click`, `tokens`) |
+| Root / Item                | `EuvUiPart::Root`, `EuvUiPart::Item`                            | Outer row container slots                                                                               |
+| Leading                    | `EuvUiPart::Leading`                                            | Leading tag or monogram slot                                                                            |
+| Body / Title / Description | `EuvUiPart::Body`, `EuvUiPart::Title`, `EuvUiPart::Description` | Central text column, title, and description slots                                                       |
+| Trailing                   | `EuvUiPart::Trailing`                                           | Trailing metadata badge slot                                                                            |

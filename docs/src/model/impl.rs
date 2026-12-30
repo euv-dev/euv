@@ -1,7 +1,109 @@
 use super::*;
 
+/// Flexible string conversion for `FrontmatterScalar`.
+impl FrontmatterScalar {
+    /// Converts a YAML/JSON scalar variant into its string representation.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Parsed scalar value.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - String representation of the scalar.
+    pub(crate) fn into_string(self) -> String {
+        match self {
+            Self::String(text) => text,
+            Self::Int(val) => val.to_string(),
+            Self::Uint(val) => val.to_string(),
+            Self::Float(val) => val.to_string(),
+            Self::Bool(val) => val.to_string(),
+        }
+    }
+}
+
+/// Custom serde deserializers for flexible YAML/JSON frontmatter fields.
+impl DocFrontmatter {
+    /// Deserializes a string or scalar (`i64`, `u64`, `f64`, `bool`, or `null`) into a `String`.
+    ///
+    /// # Arguments
+    ///
+    /// - `D` - Serde deserializer instance.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, D::Error>` - Parsed string value, or empty string on `null`.
+    pub(crate) fn de_scalar<'de, D>(deserializer: D) -> Result<String, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let opt: Option<FrontmatterScalar> = Option::deserialize(deserializer)?;
+        Ok(opt.map_or_else(String::new, FrontmatterScalar::into_string))
+    }
+
+    /// Deserializes an optional string or scalar (`i64`, `u64`, `f64`, `bool`, or `null`) into `Option<String>`.
+    ///
+    /// # Arguments
+    ///
+    /// - `D` - Serde deserializer instance.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<String>, D::Error>` - Optional string representation.
+    pub(crate) fn de_opt_scalar<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let opt: Option<FrontmatterScalar> = Option::deserialize(deserializer)?;
+        Ok(opt.map(FrontmatterScalar::into_string))
+    }
+
+    /// Deserializes a single scalar or a sequence of scalars into `Vec<String>`.
+    ///
+    /// # Arguments
+    ///
+    /// - `D` - Serde deserializer instance.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<String>, D::Error>` - Normalized list of string entries.
+    pub(crate) fn de_scalar_or_seq<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let opt: Option<FrontmatterScalarOrSeq> = Option::deserialize(deserializer)?;
+        Ok(match opt {
+            None => Vec::new(),
+            Some(FrontmatterScalarOrSeq::Single(scalar)) => vec![scalar.into_string()],
+            Some(FrontmatterScalarOrSeq::Seq(items)) => items
+                .into_iter()
+                .flatten()
+                .map(FrontmatterScalar::into_string)
+                .collect(),
+        })
+    }
+}
+
 /// Search, metadata, and lookup utilities for `DocSite`.
 impl DocSite {
+    /// Normalizes a locale route prefix so it starts and ends with `/` (collapsing empty values to `"/"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw locale route prefix string.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Normalized route prefix (e.g. `"/"` or `"/en/"`).
+    fn normalize_locale_prefix(raw: &str) -> String {
+        let trimmed: &str = raw.trim().trim_matches('/');
+        if trimmed.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/{trimmed}/")
+        }
+    }
+
     /// Applies site-level and locale-level presentation metadata onto this site.
     ///
     /// # Arguments
@@ -31,15 +133,27 @@ impl DocSite {
             self.set_footer_link(link.trim().to_string());
         }
         self.set_footer_items(config_spec.get_site().get_footer_items().clone());
-        self.set_locales(unique_locales(config_spec.get_locales()));
-        if let Some(loc) = locale {
+        let deduped: Vec<DocLocaleConfig> = unique_locales(config_spec.get_locales());
+        let root_fallback: Option<&DocLocaleConfig> = if locale.is_none() {
+            deduped.iter().find(|loc: &&DocLocaleConfig| {
+                Self::normalize_locale_prefix(loc.get_prefix()) == "/"
+            })
+        } else {
+            None
+        };
+        let effective_locale: Option<&DocLocaleConfig> = locale.or(root_fallback);
+        if let Some(loc) = effective_locale {
             self.set_lang(if loc.get_lang().trim().is_empty() {
                 DOCS_DEFAULT_LANG.to_string()
             } else {
                 loc.get_lang().trim().to_string()
             });
-            self.set_locale_prefix(loc.get_prefix().clone());
-            if let Some(factor_val) = loc.try_get_footer().as_deref() {
+            self.set_locale_prefix(Self::normalize_locale_prefix(loc.get_prefix()));
+            if let Some(factor_val) = loc
+                .try_get_footer()
+                .as_deref()
+                .filter(|val: &&str| !val.trim().is_empty())
+            {
                 self.set_footer(factor_val.to_string());
             } else if let Some(callback_ref) = config_spec.get_site().try_get_footer().as_deref() {
                 self.set_footer(callback_ref.to_string());
@@ -47,16 +161,19 @@ impl DocSite {
             self.set_toc_label(
                 loc.try_get_toc_label()
                     .clone()
+                    .filter(|val: &String| !val.trim().is_empty())
                     .unwrap_or_else(|| DOCS_DEFAULT_TOC_LABEL.to_string()),
             );
             self.set_prev_label(
                 loc.try_get_prev_label()
                     .clone()
+                    .filter(|val: &String| !val.trim().is_empty())
                     .unwrap_or_else(|| DOCS_DEFAULT_PREV_LABEL.to_string()),
             );
             self.set_next_label(
                 loc.try_get_next_label()
                     .clone()
+                    .filter(|val: &String| !val.trim().is_empty())
                     .unwrap_or_else(|| DOCS_DEFAULT_NEXT_LABEL.to_string()),
             );
             self.set_navbar(loc.get_navbar().clone());
@@ -70,6 +187,7 @@ impl DocSite {
             self.set_prev_label(DOCS_DEFAULT_PREV_LABEL.to_string());
             self.set_next_label(DOCS_DEFAULT_NEXT_LABEL.to_string());
         }
+        self.set_locales(deduped);
     }
 
     /// Returns the resolved BCP 47 language tag, defaulting to `"en-US"`.
@@ -160,13 +278,18 @@ impl DocSite {
     /// - `Vec<&DocPage>` - Matching pages ordered by match specificity (title exact, title prefix, title substring, route, summary, body).
     #[must_use]
     pub fn search(&self, query: &str) -> Vec<&DocPage> {
-        let needle: String = query.trim().to_ascii_lowercase();
+        let needle: String = DocPage::normalize_search_query(query);
         if needle.is_empty() {
-            return self.get_pages().iter().collect();
+            return self
+                .get_pages()
+                .iter()
+                .filter(|page: &&DocPage| page.try_get_password().is_none())
+                .collect();
         }
         let mut ranked: Vec<(u8, &DocPage)> = self
             .get_pages()
             .iter()
+            .filter(|page: &&DocPage| page.try_get_password().is_none())
             .filter_map(|page: &DocPage| page.search_rank(&needle).map(|rank: u8| (rank, page)))
             .collect();
         ranked.sort_by_key(|&(rank, _): &(u8, &DocPage)| rank);
@@ -193,11 +316,12 @@ impl DocSite {
         query: &str,
         max_snippet_chars: usize,
     ) -> Vec<(&DocPage, u8, Option<String>)> {
-        let needle: String = query.trim().to_ascii_lowercase();
+        let needle: String = DocPage::normalize_search_query(query);
         if needle.is_empty() {
             return self
                 .get_pages()
                 .iter()
+                .filter(|page: &&DocPage| page.try_get_password().is_none())
                 .map(|page: &DocPage| {
                     let fallback: Option<String> = if page.get_summary().trim().is_empty() {
                         None
@@ -211,6 +335,7 @@ impl DocSite {
         let mut ranked: Vec<(&DocPage, u8, Option<String>)> = self
             .get_pages()
             .iter()
+            .filter(|page: &&DocPage| page.try_get_password().is_none())
             .filter_map(|page: &DocPage| {
                 let rank: u8 = page.search_rank(&needle)?;
                 let snippet: Option<String> = page.search_snippet(&needle, max_snippet_chars);
@@ -221,7 +346,51 @@ impl DocSite {
         ranked
     }
 
-    /// Looks up a page by its canonical route path (normalizing trailing slashes and `.html`).
+    /// Strips `#fragment`, `?query`, trailing slashes, and a case-insensitive `.html` suffix safely.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw route path candidate.
+    ///
+    /// # Returns
+    ///
+    /// - `(String, Option<String>)` - Tuple `(normalized, without_index_suffix)` where both start with `/`.
+    fn normalize_lookup_route(route: &str) -> (String, Option<String>) {
+        let no_frag: &str = route.split('#').next().unwrap_or(route);
+        let no_query: &str = no_frag.split('?').next().unwrap_or(no_frag).trim();
+        let trimmed: &str = no_query.trim_end_matches('/');
+        let html_bytes: &[u8] = DOCS_EXT_HTML.as_bytes();
+        let bytes: &[u8] = trimmed.as_bytes();
+        let without_html: &str = if bytes.len() >= html_bytes.len()
+            && bytes[bytes.len() - html_bytes.len()..].eq_ignore_ascii_case(html_bytes)
+        {
+            &trimmed[..bytes.len() - html_bytes.len()]
+        } else {
+            trimmed
+        };
+        let cleaned: &str = without_html.trim_end_matches('/');
+        let normalized: String = if cleaned.is_empty() {
+            "/".to_string()
+        } else if cleaned.starts_with('/') {
+            cleaned.to_string()
+        } else {
+            format!("/{cleaned}")
+        };
+        let idx_bytes: &[u8] = DOCS_INDEX_SUFFIX.as_bytes();
+        let norm_bytes: &[u8] = normalized.as_bytes();
+        let without_index: Option<String> = if normalized.eq_ignore_ascii_case(DOCS_INDEX_SUFFIX) {
+            Some("/".to_string())
+        } else if norm_bytes.len() > idx_bytes.len()
+            && norm_bytes[norm_bytes.len() - idx_bytes.len()..].eq_ignore_ascii_case(idx_bytes)
+        {
+            Some(normalized[..norm_bytes.len() - idx_bytes.len()].to_string())
+        } else {
+            None
+        };
+        (normalized, without_index)
+    }
+
+    /// Looks up a page by its canonical route path (normalizing trailing slashes, `.html`, `/index`, and ASCII/Unicode case).
     ///
     /// # Arguments
     ///
@@ -240,25 +409,39 @@ impl DocSite {
         {
             return Some(exact);
         }
-        let cleaned: &str = route
-            .split('#')
-            .next()
-            .unwrap_or(route)
-            .split('?')
-            .next()
-            .unwrap_or(route)
-            .trim_end_matches('/')
-            .trim_end_matches(DOCS_EXT_HTML);
-        let normalized: String = if cleaned.is_empty() {
-            "/".to_string()
-        } else if cleaned.starts_with('/') {
-            cleaned.to_string()
-        } else {
-            format!("/{cleaned}")
-        };
-        self.get_pages()
+        let (normalized, without_index): (String, Option<String>) =
+            Self::normalize_lookup_route(route);
+        if let Some(found) = self
+            .get_pages()
             .iter()
             .find(|page: &&DocPage| page.get_route() == &normalized)
+        {
+            return Some(found);
+        }
+        if let Some(ref stripped) = without_index
+            && let Some(found) = self
+                .get_pages()
+                .iter()
+                .find(|page: &&DocPage| page.get_route() == stripped)
+        {
+            return Some(found);
+        }
+        let norm_lower: String = normalized.to_lowercase();
+        if let Some(found) = self
+            .get_pages()
+            .iter()
+            .find(|page: &&DocPage| page.get_route().to_lowercase() == norm_lower)
+        {
+            return Some(found);
+        }
+        if let Some(stripped) = without_index {
+            let stripped_lower: String = stripped.to_lowercase();
+            return self
+                .get_pages()
+                .iter()
+                .find(|page: &&DocPage| page.get_route().to_lowercase() == stripped_lower);
+        }
+        None
     }
 
     /// Decodes percent-encoded UTF-8 escape sequences (`%XX`) in a Markdown link path or anchor fragment.
@@ -343,7 +526,7 @@ impl DocSite {
         stack
     }
 
-    /// Strips a case-insensitive `.md` or `.html` filename extension from `segment`.
+    /// Strips a case-insensitive `.md` or `.html` filename extension from `segment` without slicing inside UTF-8 code points.
     ///
     /// # Arguments
     ///
@@ -353,17 +536,48 @@ impl DocSite {
     ///
     /// - `&str` - Segment stem without Markdown or HTML extension.
     fn strip_doc_ext(segment: &str) -> &str {
-        if segment.len() > DOCS_EXT_MD.len()
-            && segment[segment.len() - DOCS_EXT_MD.len()..].eq_ignore_ascii_case(DOCS_EXT_MD)
+        let bytes: &[u8] = segment.as_bytes();
+        let md_bytes: &[u8] = DOCS_EXT_MD.as_bytes();
+        let html_bytes: &[u8] = DOCS_EXT_HTML.as_bytes();
+        if bytes.len() > md_bytes.len()
+            && bytes[bytes.len() - md_bytes.len()..].eq_ignore_ascii_case(md_bytes)
         {
-            &segment[..segment.len() - DOCS_EXT_MD.len()]
-        } else if segment.len() > DOCS_EXT_HTML.len()
-            && segment[segment.len() - DOCS_EXT_HTML.len()..].eq_ignore_ascii_case(DOCS_EXT_HTML)
+            &segment[..bytes.len() - md_bytes.len()]
+        } else if bytes.len() > html_bytes.len()
+            && bytes[bytes.len() - html_bytes.len()..].eq_ignore_ascii_case(html_bytes)
         {
-            &segment[..segment.len() - DOCS_EXT_HTML.len()]
+            &segment[..bytes.len() - html_bytes.len()]
         } else {
             segment
         }
+    }
+
+    /// Returns `true` when `raw` starts with an RFC 3986 URI scheme (`scheme:` before `/`, `?`, or `#`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Trimmed href candidate.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `raw` begins with an explicit URI scheme.
+    fn has_uri_scheme(raw: &str) -> bool {
+        let bytes: &[u8] = raw.as_bytes();
+        if bytes.is_empty() || !bytes[0].is_ascii_alphabetic() {
+            return false;
+        }
+        for &byte in &bytes[1..] {
+            if byte == b':' {
+                return true;
+            }
+            if byte == b'/' || byte == b'?' || byte == b'#' {
+                return false;
+            }
+            if !(byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'-' || byte == b'.') {
+                return false;
+            }
+        }
+        false
     }
 
     /// Converts normalized filesystem path segments into a canonical slugified documentation route.
@@ -455,12 +669,19 @@ impl DocSite {
     /// - `Option<&DocPage>` - Target documentation page if `href` resolves within this site.
     #[must_use]
     pub fn resolve_doc_link(&self, current_route: &str, href: &str) -> Option<&DocPage> {
-        let raw_no_frag: &str = href.trim().split('#').next().unwrap_or("").trim();
+        let raw_trimmed: &str = href.trim();
+        if raw_trimmed.starts_with("//") || Self::has_uri_scheme(raw_trimmed) {
+            return None;
+        }
+        let raw_no_frag: &str = raw_trimmed.split('#').next().unwrap_or("").trim();
         let raw_path: &str = raw_no_frag.split('?').next().unwrap_or("").trim();
         if raw_path.is_empty() {
             return self.find_by_route(current_route);
         }
         let decoded: String = Self::decode_percent_utf8(raw_path).replace('\\', "/");
+        if decoded.starts_with("//") || Self::has_uri_scheme(decoded.as_str()) {
+            return None;
+        }
         if decoded.starts_with('/') {
             if let Some(exact) = self.find_by_route(decoded.as_str()) {
                 return Some(exact);
@@ -491,6 +712,13 @@ impl DocSite {
         if let Some(page) = self.find_by_route(canonical_rel.as_str()) {
             return Some(page);
         }
+        let explicit_relative: bool = decoded == "."
+            || decoded == ".."
+            || decoded.starts_with("./")
+            || decoded.starts_with("../");
+        if explicit_relative {
+            return None;
+        }
         if let Some(exact) = self.find_by_route(decoded.as_str()) {
             return Some(exact);
         }
@@ -503,7 +731,7 @@ impl DocSite {
         self.find_by_route(root_canonical.as_str())
     }
 
-    /// Builds compact full-text search index entries for every page in this site.
+    /// Builds compact full-text search index entries for every unlocked page in this site.
     ///
     /// # Arguments
     ///
@@ -516,6 +744,7 @@ impl DocSite {
     pub fn search_entries(&self) -> Vec<SearchIndexEntry> {
         self.get_pages()
             .iter()
+            .filter(|page: &&DocPage| page.try_get_password().is_none())
             .map(|page: &DocPage| {
                 let headings: Vec<String> = page
                     .get_toc()
@@ -523,8 +752,9 @@ impl DocSite {
                     .map(|item: &DocTocItem| item.get_title().clone())
                     .collect();
                 let mut excerpt: String = String::new();
+                let mut excerpt_chars: usize = 0;
                 for block in page.get_blocks().iter() {
-                    if excerpt.len() >= 360 {
+                    if excerpt_chars >= 360 {
                         break;
                     }
                     match block {
@@ -533,22 +763,34 @@ impl DocSite {
                         | DocBlock::BlockQuote(text) => {
                             if !excerpt.is_empty() {
                                 excerpt.push(' ');
+                                excerpt_chars += 1;
                             }
                             excerpt.push_str(text);
+                            excerpt_chars += text.chars().count();
                         }
                         DocBlock::Table { headers, rows } => {
                             for height_val in headers.iter() {
+                                if excerpt_chars >= 360 {
+                                    break;
+                                }
                                 if !excerpt.is_empty() {
                                     excerpt.push(' ');
+                                    excerpt_chars += 1;
                                 }
                                 excerpt.push_str(height_val);
+                                excerpt_chars += height_val.chars().count();
                             }
                             for red_val in rows.iter().take(3) {
                                 for cell in red_val.iter() {
+                                    if excerpt_chars >= 360 {
+                                        break;
+                                    }
                                     if !excerpt.is_empty() {
                                         excerpt.push(' ');
+                                        excerpt_chars += 1;
                                     }
                                     excerpt.push_str(cell);
+                                    excerpt_chars += cell.chars().count();
                                 }
                             }
                         }
@@ -556,8 +798,10 @@ impl DocSite {
                             if !alt.is_empty() {
                                 if !excerpt.is_empty() {
                                     excerpt.push(' ');
+                                    excerpt_chars += 1;
                                 }
                                 excerpt.push_str(alt);
+                                excerpt_chars += alt.chars().count();
                             }
                         }
                         DocBlock::Heading { .. }
@@ -566,7 +810,16 @@ impl DocSite {
                     }
                 }
                 if excerpt.is_empty() && !page.get_markdown_body().trim().is_empty() {
-                    excerpt.push_str(page.get_markdown_body().trim());
+                    let plain: String =
+                        DocPage::markdown_to_plain_text(page.get_markdown_body(), true);
+                    if plain.is_empty() {
+                        excerpt.push_str(&DocPage::markdown_to_plain_text(
+                            page.get_markdown_body(),
+                            false,
+                        ));
+                    } else {
+                        excerpt.push_str(&plain);
+                    }
                 }
                 let trimmed: String = excerpt.chars().take(360).collect();
                 SearchIndexEntry::new(
@@ -802,6 +1055,29 @@ impl DocPage {
         self.get_markdown_body().as_str()
     }
 
+    /// Estimates whitespace-delimited and CJK word counts for a single text slice.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source text slice.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Estimated word count combining Latin whitespace tokens and CJK glyphs.
+    fn count_text_words(text: &str) -> usize {
+        let ws_words: usize = text.split_whitespace().count();
+        let cjk_chars: usize = text
+            .chars()
+            .filter(|char_value: &char| {
+                let cp: u32 = *char_value as u32;
+                (0x4E00..=0x9FFF).contains(&cp)
+                    || (0x3040..=0x30FF).contains(&cp)
+                    || (0xAC00..=0xD7AF).contains(&cp)
+            })
+            .count();
+        ws_words.saturating_add(cjk_chars / 2)
+    }
+
     /// Estimates the word count of this document across prose and Markdown source.
     ///
     /// # Arguments
@@ -815,17 +1091,7 @@ impl DocPage {
     pub fn word_count(&self) -> usize {
         let body: &str = self.get_markdown_body().as_str();
         if !body.trim().is_empty() {
-            let ws_words: usize = body.split_whitespace().count();
-            let cjk_chars: usize = body
-                .chars()
-                .filter(|char_value: &char| {
-                    let cp: u32 = *char_value as u32;
-                    (0x4E00..=0x9FFF).contains(&cp)
-                        || (0x3040..=0x30FF).contains(&cp)
-                        || (0xAC00..=0xD7AF).contains(&cp)
-                })
-                .count();
-            return ws_words.saturating_add(cjk_chars / 2).max(1);
+            return Self::count_text_words(body).max(1);
         }
         let mut words: usize = 0;
         for block in self.get_blocks().iter() {
@@ -834,23 +1100,23 @@ impl DocPage {
                 | DocBlock::Paragraph(text)
                 | DocBlock::ListItem(text)
                 | DocBlock::BlockQuote(text) => {
-                    words += text.split_whitespace().count();
+                    words = words.saturating_add(Self::count_text_words(text));
                 }
                 DocBlock::Code { code, .. } => {
-                    words += code.split_whitespace().count() / 2;
+                    words = words.saturating_add(code.split_whitespace().count() / 2);
                 }
                 DocBlock::Table { headers, rows } => {
                     for height_val in headers.iter() {
-                        words += height_val.split_whitespace().count();
+                        words = words.saturating_add(Self::count_text_words(height_val));
                     }
                     for red_val in rows.iter() {
                         for cell in red_val.iter() {
-                            words += cell.split_whitespace().count();
+                            words = words.saturating_add(Self::count_text_words(cell));
                         }
                     }
                 }
                 DocBlock::Image { alt, .. } => {
-                    words += alt.split_whitespace().count();
+                    words = words.saturating_add(Self::count_text_words(alt));
                 }
                 DocBlock::HorizontalRule => {}
             }
@@ -873,38 +1139,219 @@ impl DocPage {
         words.div_ceil(DOCS_WORDS_PER_MINUTE).max(1)
     }
 
-    /// Computes a relevance rank for `needle` (already lowercased), where lower values represent stronger matches.
+    /// Normalizes a search query by collapsing internal whitespace and Unicode case-folding.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw search query string.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Trimmed, single-spaced, lowercase Unicode search string.
+    pub(crate) fn normalize_search_query(query: &str) -> String {
+        query
+            .split_whitespace()
+            .collect::<Vec<&str>>()
+            .join(" ")
+            .to_lowercase()
+    }
+
+    /// Extracts plain searchable text from raw Markdown source by stripping formatting syntax and link URLs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw Markdown body source.
+    /// - `bool` - When `true`, omits headings and code blocks for concise excerpts.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Whitespace-normalized plain text.
+    pub(crate) fn markdown_to_plain_text(md: &str, skip_headings_and_code: bool) -> String {
+        let opts: Options = Options::ENABLE_TABLES
+            | Options::ENABLE_FOOTNOTES
+            | Options::ENABLE_STRIKETHROUGH
+            | Options::ENABLE_TASKLISTS
+            | Options::ENABLE_HEADING_ATTRIBUTES
+            | Options::ENABLE_MATH
+            | Options::ENABLE_GFM
+            | Options::ENABLE_DEFINITION_LIST
+            | Options::ENABLE_SUPERSCRIPT
+            | Options::ENABLE_SUBSCRIPT;
+        let parser: Parser<'_> = Parser::new_ext(md, opts);
+        let mut out: String = String::with_capacity(md.len().min(1024));
+        let mut skip_depth: usize = 0;
+        for event in parser {
+            match event {
+                pulldown_cmark::Event::Start(Tag::Heading { .. })
+                | pulldown_cmark::Event::Start(Tag::CodeBlock(_))
+                    if skip_headings_and_code =>
+                {
+                    skip_depth += 1;
+                }
+                pulldown_cmark::Event::End(TagEnd::Heading(_))
+                | pulldown_cmark::Event::End(TagEnd::CodeBlock)
+                    if skip_headings_and_code =>
+                {
+                    skip_depth = skip_depth.saturating_sub(1);
+                }
+                pulldown_cmark::Event::Text(text)
+                | pulldown_cmark::Event::Code(text)
+                | pulldown_cmark::Event::InlineMath(text)
+                | pulldown_cmark::Event::DisplayMath(text)
+                    if skip_depth == 0 =>
+                {
+                    out.push_str(&text);
+                }
+                pulldown_cmark::Event::SoftBreak
+                | pulldown_cmark::Event::HardBreak
+                | pulldown_cmark::Event::End(TagEnd::Paragraph)
+                | pulldown_cmark::Event::End(TagEnd::Heading(_))
+                | pulldown_cmark::Event::End(TagEnd::Item)
+                | pulldown_cmark::Event::End(TagEnd::TableCell)
+                | pulldown_cmark::Event::End(TagEnd::CodeBlock)
+                | pulldown_cmark::Event::End(TagEnd::DefinitionListTitle)
+                | pulldown_cmark::Event::End(TagEnd::DefinitionListDefinition)
+                    if skip_depth == 0 && !out.is_empty() && !out.ends_with(' ') =>
+                {
+                    out.push(' ');
+                }
+                _ => {}
+            }
+        }
+        out.split_whitespace().collect::<Vec<&str>>().join(" ")
+    }
+
+    /// Computes a relevance rank for `needle`, where lower values represent stronger matches.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Documentation page reference.
-    /// - `&str` - Lowercased search query.
+    /// - `&str` - Search query text (case-folded and whitespace-normalized internally).
     ///
     /// # Returns
     ///
     /// - `Option<u8>` - `0` title exact, `1` title prefix, `2` title contains, `3` route contains, `4` summary contains, `5` body/block match, or `None` when unmatched.
     #[must_use]
     pub fn search_rank(&self, needle: &str) -> Option<u8> {
-        let title_lower: String = self.get_title().to_ascii_lowercase();
-        if title_lower == needle {
+        let normalized: String = Self::normalize_search_query(needle);
+        if normalized.is_empty() {
+            return None;
+        }
+        let title_lower: String = self.get_title().to_lowercase();
+        if title_lower == normalized {
             return Some(0);
         }
-        if title_lower.starts_with(needle) {
+        if title_lower.starts_with(&normalized) {
             return Some(1);
         }
-        if title_lower.contains(needle) {
+        if title_lower.contains(&normalized) {
             return Some(2);
         }
-        if self.get_route().to_ascii_lowercase().contains(needle) {
+        let route_lower: String = self.get_route().to_lowercase();
+        if route_lower.contains(&normalized) {
             return Some(3);
         }
-        if self.get_summary().to_ascii_lowercase().contains(needle) {
+        let summary_lower: String = self.get_summary().to_lowercase();
+        if summary_lower.contains(&normalized) {
             return Some(4);
         }
-        if self.matches_body_query(needle) {
+        if self.matches_body_query(&normalized) {
+            return Some(5);
+        }
+        let tokens: Vec<&str> = normalized.split(' ').collect();
+        if tokens.len() <= 1 {
+            return None;
+        }
+        if tokens.iter().all(|tok: &&str| title_lower.contains(*tok)) {
+            return Some(2);
+        }
+        if tokens.iter().all(|tok: &&str| route_lower.contains(*tok)) {
+            return Some(3);
+        }
+        if tokens.iter().all(|tok: &&str| summary_lower.contains(*tok)) {
+            return Some(4);
+        }
+        let body_lower: String = self.searchable_body_lower();
+        let toc_lower: String = self
+            .get_toc()
+            .iter()
+            .map(|item: &DocTocItem| item.get_title().to_lowercase())
+            .collect::<Vec<String>>()
+            .join(" ");
+        if tokens.iter().all(|tok: &&str| {
+            title_lower.contains(*tok)
+                || route_lower.contains(*tok)
+                || summary_lower.contains(*tok)
+                || toc_lower.contains(*tok)
+                || body_lower.contains(*tok)
+        }) {
             return Some(5);
         }
         None
+    }
+
+    /// Concatenates lowercased searchable body text from parsed blocks or plain-text Markdown fallback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation page reference.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Single-spaced lowercase searchable body text.
+    fn searchable_body_lower(&self) -> String {
+        if self.get_blocks().is_empty() {
+            if self.get_markdown_body().is_empty() {
+                return String::new();
+            }
+            return Self::markdown_to_plain_text(self.get_markdown_body(), false).to_lowercase();
+        }
+        let mut out: String = String::new();
+        for block in self.get_blocks().iter() {
+            match block {
+                DocBlock::Heading { text, .. }
+                | DocBlock::Paragraph(text)
+                | DocBlock::ListItem(text)
+                | DocBlock::BlockQuote(text) => {
+                    if !out.is_empty() {
+                        out.push(' ');
+                    }
+                    out.push_str(&text.to_lowercase());
+                }
+                DocBlock::Code { code, .. } => {
+                    if !out.is_empty() {
+                        out.push(' ');
+                    }
+                    out.push_str(&code.to_lowercase());
+                }
+                DocBlock::Image { alt, .. } => {
+                    if !alt.is_empty() {
+                        if !out.is_empty() {
+                            out.push(' ');
+                        }
+                        out.push_str(&alt.to_lowercase());
+                    }
+                }
+                DocBlock::Table { headers, rows } => {
+                    for header in headers.iter() {
+                        if !out.is_empty() {
+                            out.push(' ');
+                        }
+                        out.push_str(&header.to_lowercase());
+                    }
+                    for row in rows.iter() {
+                        for cell in row.iter() {
+                            if !out.is_empty() {
+                                out.push(' ');
+                            }
+                            out.push_str(&cell.to_lowercase());
+                        }
+                    }
+                }
+                DocBlock::HorizontalRule => {}
+            }
+        }
+        out.split_whitespace().collect::<Vec<&str>>().join(" ")
     }
 
     /// Returns whether this page's markdown body or parsed content blocks contain `needle` (already lowercased).
@@ -919,43 +1366,55 @@ impl DocPage {
     /// - `bool` - Whether any body or block text matches.
     #[must_use]
     fn matches_body_query(&self, needle: &str) -> bool {
-        if !self.get_markdown_body().is_empty()
-            && self
-                .get_markdown_body()
-                .to_ascii_lowercase()
-                .contains(needle)
-        {
-            return true;
+        if self.get_blocks().is_empty() {
+            if self.get_markdown_body().is_empty() {
+                return false;
+            }
+            return Self::markdown_to_plain_text(self.get_markdown_body(), false)
+                .to_lowercase()
+                .contains(needle);
         }
-        self.get_blocks()
+        let in_blocks: bool = self
+            .get_blocks()
             .iter()
             .any(|block: &DocBlock| match block {
-                DocBlock::Heading { text, .. } => text.to_ascii_lowercase().contains(needle),
-                DocBlock::Paragraph(text)
+                DocBlock::Heading { text, .. }
+                | DocBlock::Paragraph(text)
                 | DocBlock::ListItem(text)
-                | DocBlock::BlockQuote(text) => text.to_ascii_lowercase().contains(needle),
-                DocBlock::Code { code, .. } => code.to_ascii_lowercase().contains(needle),
-                DocBlock::Image { alt, .. } => alt.to_ascii_lowercase().contains(needle),
+                | DocBlock::BlockQuote(text) => text
+                    .split_whitespace()
+                    .collect::<Vec<&str>>()
+                    .join(" ")
+                    .to_lowercase()
+                    .contains(needle),
+                DocBlock::Code { code, .. } => code.to_lowercase().contains(needle),
+                DocBlock::Image { alt, .. } => alt.to_lowercase().contains(needle),
                 DocBlock::Table { headers, rows } => {
-                    let in_headers: bool = headers.iter().any(|height_val: &String| {
-                        height_val.to_ascii_lowercase().contains(needle)
-                    });
+                    let in_headers: bool = headers
+                        .iter()
+                        .any(|height_val: &String| height_val.to_lowercase().contains(needle));
                     let in_rows: bool = rows.iter().any(|row: &Vec<String>| {
                         row.iter()
-                            .any(|cell: &String| cell.to_ascii_lowercase().contains(needle))
+                            .any(|cell: &String| cell.to_lowercase().contains(needle))
                     });
                     in_headers || in_rows
                 }
                 DocBlock::HorizontalRule => false,
-            })
+            });
+        if in_blocks {
+            return true;
+        }
+        self.get_toc()
+            .iter()
+            .any(|item: &DocTocItem| item.get_title().to_lowercase().contains(needle))
     }
 
-    /// Returns `true` if `needle` (already lowercased) matches the title, route, summary, or any block.
+    /// Returns `true` if `needle` matches the title, route, summary, or any block.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Documentation page reference.
-    /// - `&str` - Lowercased search query.
+    /// - `&str` - Search query text.
     ///
     /// # Returns
     ///
@@ -963,6 +1422,65 @@ impl DocPage {
     #[must_use]
     pub fn matches_query(&self, needle: &str) -> bool {
         self.search_rank(needle).is_some()
+    }
+
+    /// Searches page summary, blocks, and plain-text Markdown fallback for one pre-normalized needle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation page reference.
+    /// - `&str` - Normalized lowercase needle.
+    /// - `usize` - Maximum character length for the returned snippet window.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - First matching contextual snippet window.
+    fn find_snippet_for_needle(&self, needle: &str, limit: usize) -> Option<String> {
+        if let Some(hit) = Self::window_snippet(self.get_summary(), needle, limit) {
+            return Some(hit);
+        }
+        for block in self.get_blocks().iter() {
+            match block {
+                DocBlock::Heading { text, .. }
+                | DocBlock::Paragraph(text)
+                | DocBlock::ListItem(text)
+                | DocBlock::BlockQuote(text) => {
+                    if let Some(hit) = Self::window_snippet(text, needle, limit) {
+                        return Some(hit);
+                    }
+                }
+                DocBlock::Code { code, .. } => {
+                    if let Some(hit) = Self::window_snippet(code, needle, limit) {
+                        return Some(hit);
+                    }
+                }
+                DocBlock::Image { alt, .. } => {
+                    if let Some(hit) = Self::window_snippet(alt, needle, limit) {
+                        return Some(hit);
+                    }
+                }
+                DocBlock::Table { headers, rows } => {
+                    for header in headers.iter() {
+                        if let Some(hit) = Self::window_snippet(header, needle, limit) {
+                            return Some(hit);
+                        }
+                    }
+                    for row in rows.iter() {
+                        for cell in row.iter() {
+                            if let Some(hit) = Self::window_snippet(cell, needle, limit) {
+                                return Some(hit);
+                            }
+                        }
+                    }
+                }
+                DocBlock::HorizontalRule => {}
+            }
+        }
+        if !self.get_markdown_body().trim().is_empty() {
+            let plain: String = Self::markdown_to_plain_text(self.get_markdown_body(), false);
+            return Self::window_snippet(&plain, needle, limit);
+        }
+        None
     }
 
     /// Extracts a single-line, Unicode-safe contextual excerpt centered around the first match of `query` in summary or content blocks.
@@ -978,55 +1496,28 @@ impl DocPage {
     /// - `Option<String>` - Trimmed contextual match excerpt with leading/trailing ellipses when windowed, or `None` if no snippet source matches.
     #[must_use]
     pub fn search_snippet(&self, query: &str, max_chars: usize) -> Option<String> {
-        let needle: String = query.trim().to_ascii_lowercase();
+        let needle: String = Self::normalize_search_query(query);
         if needle.is_empty() {
             return None;
         }
         let limit: usize = max_chars.max(16);
-        if let Some(hit) = Self::window_snippet(self.get_summary(), &needle, limit) {
+        if let Some(hit) = self.find_snippet_for_needle(&needle, limit) {
             return Some(hit);
         }
-        for block in self.get_blocks().iter() {
-            match block {
-                DocBlock::Heading { text, .. }
-                | DocBlock::Paragraph(text)
-                | DocBlock::ListItem(text)
-                | DocBlock::BlockQuote(text) => {
-                    if let Some(hit) = Self::window_snippet(text, &needle, limit) {
-                        return Some(hit);
-                    }
-                }
-                DocBlock::Code { code, .. } => {
-                    if let Some(hit) = Self::window_snippet(code, &needle, limit) {
-                        return Some(hit);
-                    }
-                }
-                DocBlock::Image { alt, .. } => {
-                    if let Some(hit) = Self::window_snippet(alt, &needle, limit) {
-                        return Some(hit);
-                    }
-                }
-                DocBlock::Table { headers, rows } => {
-                    for header in headers.iter() {
-                        if let Some(hit) = Self::window_snippet(header, &needle, limit) {
-                            return Some(hit);
-                        }
-                    }
-                    for row in rows.iter() {
-                        for cell in row.iter() {
-                            if let Some(hit) = Self::window_snippet(cell, &needle, limit) {
-                                return Some(hit);
-                            }
-                        }
-                    }
-                }
-                DocBlock::HorizontalRule => {}
+        let mut tokens: Vec<&str> = needle.split(' ').collect();
+        if tokens.len() <= 1 {
+            return None;
+        }
+        tokens.sort_by_key(|tok: &&str| Reverse(tok.chars().count()));
+        for tok in tokens.into_iter() {
+            if let Some(hit) = self.find_snippet_for_needle(tok, limit) {
+                return Some(hit);
             }
         }
-        Self::window_snippet(self.get_markdown_body(), &needle, limit)
+        None
     }
 
-    /// Normalizes whitespace in `source` and extracts a char-boundary-safe excerpt around the first case-insensitive match of `needle`.
+    /// Normalizes whitespace in `source` and extracts a char-boundary-safe excerpt around the first Unicode case-insensitive match of `needle`.
     ///
     /// # Arguments
     ///
@@ -1043,10 +1534,24 @@ impl DocPage {
         if collapsed.is_empty() {
             return None;
         }
-        let lower: String = collapsed.to_ascii_lowercase();
-        let match_byte: usize = lower.find(needle)?;
         let chars: Vec<char> = collapsed.chars().collect();
-        let match_char: usize = lower[..match_byte].chars().count();
+        let mut lower: String = String::with_capacity(collapsed.len());
+        let mut byte_to_orig_char: Vec<(usize, usize)> = Vec::with_capacity(chars.len());
+        for (orig_idx, &ch) in chars.iter().enumerate() {
+            byte_to_orig_char.push((lower.len(), orig_idx));
+            for lower_ch in ch.to_lowercase() {
+                lower.push(lower_ch);
+            }
+        }
+        let match_byte: usize = lower.find(needle)?;
+        let match_char: usize = match byte_to_orig_char
+            .binary_search_by_key(&match_byte, |&(byte_pos, _): &(usize, usize)| byte_pos)
+        {
+            Ok(pos) => byte_to_orig_char[pos].1,
+            Err(pos) => byte_to_orig_char
+                .get(pos.saturating_sub(1))
+                .map_or(0, |&(_, char_idx): &(usize, usize)| char_idx),
+        };
         let needle_chars: usize = needle.chars().count();
         if chars.len() <= max_chars {
             return Some(collapsed);
@@ -1104,6 +1609,7 @@ impl DocCatalogNode {
     #[must_use]
     pub fn click_target_route(&self) -> Option<&str> {
         if self.get_has_own_content()
+            && (!self.get_is_dir() || !self.get_index_disabled())
             && let Some(red_val) = self.try_get_route().as_deref()
         {
             return Some(red_val);
@@ -1111,10 +1617,7 @@ impl DocCatalogNode {
         if !self.get_is_dir() {
             return self.try_get_route().as_deref();
         }
-        if !self.get_index_disabled() {
-            return self.try_get_first_child_route().as_deref();
-        }
-        None
+        self.try_get_first_child_route().as_deref()
     }
 
     /// Recursively sorts child nodes by numeric `order`, directory/file priority, title, and key, and populates `first_child_route`.
@@ -1179,7 +1682,32 @@ impl DocCatalogNode {
         let _: &mut Self = self.set_first_child_route(first_descendant);
     }
 
-    /// Finds a catalog node matching canonical route or relative directory key inside this subtree.
+    /// Normalizes a slash-separated directory key or route path by slugifying each segment.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw directory key or route path.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Slash-joined canonical slugified path without leading or trailing slashes.
+    pub(crate) fn slugify_key_path(raw: &str) -> String {
+        raw.trim_matches('/')
+            .split('/')
+            .filter(|seg: &&str| !seg.is_empty())
+            .map(|seg: &str| {
+                let slugged: String = slugify(seg);
+                if slugged.is_empty() {
+                    seg.to_ascii_lowercase()
+                } else {
+                    slugged
+                }
+            })
+            .collect::<Vec<String>>()
+            .join("/")
+    }
+
+    /// Finds a catalog node matching canonical route or relative directory key (exact, case-insensitive, or slugified) inside this subtree.
     ///
     /// # Arguments
     ///
@@ -1192,9 +1720,19 @@ impl DocCatalogNode {
     #[must_use]
     pub fn find_by_route_or_key(&self, route: &str) -> Option<&Self> {
         let trimmed: &str = route.trim_matches('/');
-        if self.try_get_route().as_deref() == Some(route)
-            || (!trimmed.is_empty() && self.get_key().trim_matches('/') == trimmed)
-        {
+        let slugged_route: String = Self::slugify_key_path(trimmed);
+        let node_key_trimmed: &str = self.get_key().trim_matches('/');
+        let route_matched: bool = self.try_get_route().as_deref() == Some(route)
+            || self
+                .try_get_route()
+                .as_deref()
+                .is_some_and(|node_route: &str| node_route.eq_ignore_ascii_case(route));
+        let key_matched: bool = !trimmed.is_empty()
+            && (node_key_trimmed == trimmed
+                || node_key_trimmed.eq_ignore_ascii_case(trimmed)
+                || (!slugged_route.is_empty()
+                    && Self::slugify_key_path(node_key_trimmed) == slugged_route));
+        if route_matched || key_matched {
             return Some(self);
         }
         for child in self.get_children().iter() {
@@ -1218,6 +1756,7 @@ impl DocCatalogNode {
         out: &mut Vec<String>,
     ) {
         if self.get_has_own_content()
+            && (!self.get_is_dir() || !self.get_index_disabled())
             && let Some(red_val) = self.try_get_route().as_deref()
             && seen.insert(red_val.to_string())
         {
@@ -1341,7 +1880,7 @@ impl DocSite {
                 continue;
             }
             if page.get_is_dir_index() {
-                let dir_key: String = page.directory_path();
+                let dir_key: String = DocCatalogNode::slugify_key_path(&page.directory_path());
                 if !dir_key.is_empty() {
                     let _: Option<&DocPage> = dir_index_pages.insert(dir_key, page);
                 }
@@ -1372,17 +1911,21 @@ impl DocSite {
                     acc_key.push('/');
                 }
                 acc_key.push_str(seg);
+                let acc_slug: String = DocCatalogNode::slugify_key_path(&acc_key);
                 let pos_opt: Option<usize> =
                     cur_node
                         .get_children()
                         .iter()
                         .position(|char_item: &DocCatalogNode| {
-                            char_item.get_is_dir() && char_item.get_key() == &acc_key
+                            char_item.get_is_dir()
+                                && (char_item.get_key() == &acc_key
+                                    || DocCatalogNode::slugify_key_path(char_item.get_key())
+                                        == acc_slug)
                         });
                 let idx: usize = match pos_opt {
                     Some(item_index) => item_index,
                     None => {
-                        let meta_opt: Option<&&DocPage> = dir_index_pages.get(&acc_key);
+                        let meta_opt: Option<&&DocPage> = dir_index_pages.get(&acc_slug);
                         let (title, route, has_content, idx_dis, exp_pref, coll, order, locked): (
                             String,
                             Option<String>,
@@ -1465,12 +2008,16 @@ impl DocSite {
                         acc_key.push('/');
                     }
                     acc_key.push_str(seg);
+                    let acc_slug: String = DocCatalogNode::slugify_key_path(&acc_key);
                     if let Some(pos) =
                         parent
                             .children
                             .iter()
                             .position(|char_item: &DocCatalogNode| {
-                                char_item.get_is_dir() && char_item.get_key() == &acc_key
+                                char_item.get_is_dir()
+                                    && (char_item.get_key() == &acc_key
+                                        || DocCatalogNode::slugify_key_path(char_item.get_key())
+                                            == acc_slug)
                             })
                     {
                         parent = &mut parent.children[pos];
@@ -1516,32 +2063,28 @@ impl DocSite {
     /// - `Option<String>` - Resolved readable document route when found in the site or catalog tree.
     #[must_use]
     pub fn resolve_readable_route(&self, route: &str) -> Option<String> {
-        let normalized: String = {
-            let text_value: &str = route.trim().trim_end_matches('/');
-            if text_value.is_empty() {
-                "/".to_string()
-            } else if text_value.starts_with('/') {
-                text_value.to_string()
-            } else {
-                format!("/{text_value}")
-            }
-        };
+        let (normalized, without_index): (String, Option<String>) =
+            Self::normalize_lookup_route(route);
         let tree: Vec<DocCatalogNode> = self.catalog_tree();
-        for root in tree.iter() {
-            if let Some(node) = root.find_by_route_or_key(&normalized) {
-                if !node.get_is_dir() || (node.get_has_own_content() && !node.get_index_disabled())
-                {
-                    if let Some(red_val) = node.try_get_route().as_deref() {
-                        return Some(red_val.to_string());
+        let candidates: [Option<&str>; 2] = [Some(normalized.as_str()), without_index.as_deref()];
+        for candidate in candidates.into_iter().flatten() {
+            for root in tree.iter() {
+                if let Some(node) = root.find_by_route_or_key(candidate) {
+                    if !node.get_is_dir()
+                        || (node.get_has_own_content() && !node.get_index_disabled())
+                    {
+                        if let Some(red_val) = node.try_get_route().as_deref() {
+                            return Some(red_val.to_string());
+                        }
+                    } else if let Some(first) = node.try_get_first_child_route().as_deref() {
+                        return Some(first.to_string());
+                    } else if let Some(radius_val) = node.try_get_route().as_deref() {
+                        return Some(radius_val.to_string());
                     }
-                } else if let Some(first) = node.try_get_first_child_route().as_deref() {
-                    return Some(first.to_string());
-                } else if let Some(radius_val) = node.try_get_route().as_deref() {
-                    return Some(radius_val.to_string());
                 }
             }
         }
-        self.find_by_route(&normalized)
+        self.find_by_route(route)
             .map(|point_val: &DocPage| point_val.get_route().clone())
     }
 
@@ -1605,12 +2148,20 @@ impl DocSite {
             .split('/')
             .next()
             .filter(|seg: &&str| !seg.is_empty());
+        let first_seg_slug: Option<String> = first_seg
+            .map(DocCatalogNode::slugify_key_path)
+            .filter(|seg: &String| !seg.is_empty());
         for node in catalog.iter() {
             if !node.get_is_dir() {
                 continue;
             }
-            let seg_matched: bool =
-                first_seg.is_some_and(|seg: &str| seg == node.get_key().as_str());
+            let node_key_slug: String = DocCatalogNode::slugify_key_path(node.get_key());
+            let seg_matched: bool = first_seg.is_some_and(|seg: &str| {
+                seg.eq_ignore_ascii_case(node.get_key().as_str())
+                    || first_seg_slug
+                        .as_deref()
+                        .is_some_and(|slug: &str| slug == node_key_slug.as_str())
+            });
             if node.contains_route(route) || seg_matched {
                 let mut out: Vec<String> = Vec::new();
                 let mut seen: HashSet<String> = HashSet::new();
@@ -1636,7 +2187,7 @@ impl DocSite {
                 standalone.push(r.to_string());
             }
         }
-        if standalone.len() <= 1 {
+        if standalone.len() <= 1 || !standalone.iter().any(|r: &String| r == route) {
             Vec::new()
         } else {
             standalone

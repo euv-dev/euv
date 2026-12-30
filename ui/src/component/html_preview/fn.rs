@@ -2391,25 +2391,27 @@ fn render_pre_element(
         .unwrap_or_else(|| rctx.tokens.get_palette().readable_foreground_on(bg));
     let box_style: Style = style! {
         Flex::Direction(FlexDirection::Column)
+        Flex::AlignItems(AlignItems::Start)
         Width::Size(Length::Percent(100.0))
         Width::Min(Length::Number(0.0))
+        Height::Max(Length::Number(HTML_PREVIEW_PRE_MAX_HEIGHT))
         Space::Padding(css.padding.unwrap_or(Edges::all(SPACE_SM)))
         Paint::Background(bg)
         Paint::Border(Border::new(1.0, palette.get_border()))
         Paint::Radius(Length::Number(css.border_radius.unwrap_or(geometry.get_radius_md())))
-        Layout::Overflow(Overflow::Hidden)
+        Layout::Overflow(Overflow::Scroll)
     };
-    let box_id: NodeId = tree.create_view(box_style);
+    let box_id: NodeId = tree.create_scroll_view(box_style);
     tree.append_child(parent, box_id);
     if !trimmed.is_empty() && rctx.try_reserve_node() {
         let code_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Width::Min(Length::Number(0.0))
+            Width::Min(Length::Percent(100.0))
+            Flex::Shrink(FlexFactor::None)
             Text::Family(FontFamily::Monospace)
             Text::Size(Length::Number(css.font_size.unwrap_or(HTML_PREVIEW_CODE_FONT_SIZE)))
             Text::LineHeight(LineHeight::Number(HTML_PREVIEW_LINE_HEIGHT))
             Text::Color(fg)
-            Text::Overflow(TextOverflow::Wrap)
+            Text::Overflow(TextOverflow::Clip)
         };
         let txt_id: NodeId = tree.create_text(trimmed.to_string(), code_style);
         tree.append_child(box_id, txt_id);
@@ -2443,21 +2445,9 @@ fn render_table_element(
     }
     let palette: ThemePalette = rctx.tokens.get_palette();
     let geometry: ThemeGeometry = rctx.tokens.get_geometry();
-    let table_style: Style = style! {
-        Flex::Direction(FlexDirection::Column)
-        Width::Size(Length::Percent(100.0))
-        Width::Min(Length::Number(0.0))
-        Paint::Background(css.background.unwrap_or(palette.get_background()))
-        Paint::Border(Border::new(1.0, palette.get_border()))
-        Paint::Radius(Length::Number(css.border_radius.unwrap_or(geometry.get_radius_md())))
-        Layout::Overflow(Overflow::Hidden)
-    };
-    let table_id: NodeId = tree.create_view(table_style);
-    tree.append_child(parent, table_id);
-    for (row_idx, (tr_elem, in_thead)) in rows.into_iter().enumerate() {
-        if !rctx.try_reserve_node() {
-            return;
-        }
+    let mut row_cells_list: Vec<(Vec<&HtmlElement>, bool)> = Vec::with_capacity(rows.len());
+    let mut col_widths: Vec<f32> = Vec::new();
+    for (tr_elem, in_thead) in rows.into_iter() {
         let mut cells: Vec<&HtmlElement> = Vec::new();
         for child in tr_elem.children.iter() {
             if let HtmlNode::Element(cell_elem) = child
@@ -2469,8 +2459,56 @@ fn render_table_element(
         if cells.is_empty() {
             continue;
         }
+        for (col_idx, cell_elem) in cells.iter().enumerate() {
+            let mut plain: String = String::new();
+            collect_plain_text(cell_elem.children.as_slice(), false, &mut plain, depth);
+            let char_len: usize = plain.trim().chars().count();
+            let est_w: f32 = ((char_len as f32) * 7.5 + 24.0)
+                .clamp(HTML_PREVIEW_TABLE_MIN_COL_W, HTML_PREVIEW_TABLE_MAX_COL_W);
+            if col_idx >= col_widths.len() {
+                col_widths.push(est_w);
+            } else {
+                col_widths[col_idx] = col_widths[col_idx].max(est_w);
+            }
+        }
         let is_header_row: bool =
             in_thead || cells.iter().all(|cell: &&HtmlElement| cell.tag == "th");
+        row_cells_list.push((cells, is_header_row));
+    }
+    if row_cells_list.is_empty() {
+        return;
+    }
+    let col_dividers_w: f32 = col_widths.len().saturating_sub(1) as f32;
+    let total_min_w: f32 = col_widths.iter().copied().sum::<f32>() + col_dividers_w;
+    let safe_total_w: f32 = (total_min_w - col_dividers_w).max(1.0);
+    let scroll_style: Style = style! {
+        Flex::Direction(FlexDirection::Column)
+        Flex::AlignItems(AlignItems::Start)
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Height::Max(Length::Number(HTML_PREVIEW_TABLE_MAX_HEIGHT))
+        Paint::Background(css.background.unwrap_or(palette.get_background()))
+        Paint::Border(Border::new(1.0, palette.get_border()))
+        Paint::Radius(Length::Number(css.border_radius.unwrap_or(geometry.get_radius_md())))
+        Layout::Overflow(Overflow::Scroll)
+    };
+    let scroll_id: NodeId = tree.create_scroll_view(scroll_style);
+    tree.append_child(parent, scroll_id);
+    if !rctx.try_reserve_node() {
+        return;
+    }
+    let table_style: Style = style! {
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(total_min_w))
+        Flex::Shrink(FlexFactor::None)
+    };
+    let table_id: NodeId = tree.create_view(table_style);
+    tree.append_child(scroll_id, table_id);
+    for (row_idx, (cells, is_header_row)) in row_cells_list.into_iter().enumerate() {
+        if !rctx.try_reserve_node() {
+            return;
+        }
         if row_idx > 0 && rctx.try_reserve_node() {
             let div_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
@@ -2491,7 +2529,8 @@ fn render_table_element(
         let row_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Width::Size(Length::Percent(100.0))
-            Width::Min(Length::Number(0.0))
+            Width::Min(Length::Number(total_min_w))
+            Flex::Shrink(FlexFactor::None)
             Flex::AlignItems(AlignItems::Stretch)
             Paint::Background(row_bg)
             Layout::Overflow(Overflow::Hidden)
@@ -2516,11 +2555,17 @@ fn render_table_element(
             if is_header_row || cell_elem.tag == "th" {
                 cell_ts.weight = cell_css.font_weight.unwrap_or(FontWeight::SemiBold);
             }
+            let cw: f32 = col_widths
+                .get(col_idx)
+                .copied()
+                .unwrap_or(HTML_PREVIEW_TABLE_MIN_COL_W);
+            let pct: f32 = (cw / safe_total_w) * 100.0;
             let cell_style: Style = style! {
                 Flex::Direction(FlexDirection::Column)
                 Flex::Grow(FlexFactor::One)
-                Flex::Shrink(FlexFactor::One)
-                Width::Min(Length::Number(0.0))
+                Flex::Shrink(FlexFactor::None)
+                Width::Size(Length::Percent(pct))
+                Width::Min(Length::Number(cw))
                 Space::Padding(cell_css.padding.unwrap_or(Edges::symmetric(SPACE_XS, SPACE_SM)))
                 Layout::Overflow(Overflow::Hidden)
             };

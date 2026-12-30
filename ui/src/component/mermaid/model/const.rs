@@ -48,6 +48,8 @@ pub(crate) const MERMAID_ZOOM_MIN: f32 = 0.5;
 pub(crate) const MERMAID_ZOOM_MAX: f32 = 2.5;
 /// Zoom factor step applied per fullscreen zoom button click.
 pub(crate) const MERMAID_ZOOM_STEP: f32 = 0.25;
+/// Default maximum logical viewport height in pixels for inline scrollable `EuvMermaid` diagrams.
+pub(crate) const MERMAID_INLINE_MAX_HEIGHT: f32 = 420.0;
 /// Keyword identifying a Mermaid flowchart header.
 pub(crate) const MERMAID_KW_FLOWCHART: &str = "flowchart";
 /// Keyword identifying a Mermaid graph header.

@@ -20,3 +20,4 @@ pub(crate) const DOCS_DEFAULT_PREV_LABEL: &str = "Previous";
 pub(crate) const DOCS_DEFAULT_NEXT_LABEL: &str = "Next";
 pub(crate) const DOCS_EXT_MD: &str = ".md";
 pub(crate) const DOCS_EXT_HTML: &str = ".html";
+pub(crate) const DOCS_INDEX_SUFFIX: &str = "/index";

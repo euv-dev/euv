@@ -545,3 +545,576 @@ fn static_home_uses_collapsible_directory_tree_and_balanced_card_rows() {
         assert_eq!(actual_row_counts, expected_row_counts);
     }
 }
+
+#[test]
+fn static_xss_hardening_escapes_hmr_base_raw_html_links_and_fallback_images() {
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let src_dir: PathBuf = env::temp_dir().join(format!("euv_docs_xss_src_{stamp}"));
+    let out_dir: PathBuf = env::temp_dir().join(format!("euv_docs_xss_out_{stamp}"));
+    let _: io::Result<()> = fs::remove_dir_all(&src_dir);
+    let _: io::Result<()> = fs::remove_dir_all(&out_dir);
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::write(
+        src_dir.join("README.md"),
+        "---\ntitle: Security Check\n---\n\n<svg/onload=alert(1)>\n\n<style>body{display:none}</style>\n\n<base href=\"https://evil.invalid/\">\n\n<meta http-equiv=\"refresh\" content=\"0;url=https://evil.invalid/\">\n\n<math><mtext>x</mtext></math>\n\n<form action=\"https://evil.invalid\"><input></form>\n\n<img/onerror=alert(1)>\n\n<div\"onclick=alert(1)>q</div>\n\n<a href=\"&#x6a;avascript:alert(1)\">ent</a>\n\n<a href=\"java&#x09;script:alert(1)\">tab</a>\n\n<a href=\"data:text/html,<script>alert(1)</script>\">rawdata</a>\n\n[DataLink](data:text/html,<script>alert(1)</script>)\n\n[CtrlJs](&#x01;javascript:alert(1))\n",
+    )
+    .unwrap();
+    let mut opts: DocsBuildOptions = DocsBuildOptions::default();
+    opts.set_base_url("/docs/</script><img onerror=1>".to_string())
+        .set_hmr_endpoint(Some(
+            "/__euv_hmr?a=1&b=2&x=');</script><script>alert(1)//".to_string(),
+        ));
+    let _: GeneratedSiteReport = build_docs_bundle(&src_dir, &out_dir, &opts).unwrap();
+    let html: String = fs::read_to_string(out_dir.join("index.html")).unwrap();
+    let _: io::Result<()> = fs::remove_dir_all(&src_dir);
+    let _: io::Result<()> = fs::remove_dir_all(&out_dir);
+    assert!(
+        html.contains("new EventSource(\"/__euv_hmr?a=1&b=2&x=');<\\/script><script>alert(1)//\")")
+    );
+    assert!(!html.contains("a=1&amp;b=2"));
+    assert!(html.contains("window.__EUV_DOCS_BASE__=\"/docs/<\\/script><img onerror=1>\""));
+    assert!(!html.contains("<svg/onload="));
+    assert!(!html.contains("<style>body{display:none}</style>"));
+    assert!(!html.contains("<base href="));
+    assert!(!html.contains("<meta http-equiv=\"refresh\""));
+    assert!(!html.contains("<math>"));
+    assert!(!html.contains("<form action="));
+    assert!(!html.contains("<img/onerror="));
+    assert!(!html.contains("<div\"onclick="));
+    assert!(!html.contains("href=\"&#x6a;avascript:"));
+    assert!(!html.contains("href=\"java&#x09;script:"));
+    assert!(!html.contains("href=\"data:text/html"));
+    assert!(html.contains("<a href=\"#\">DataLink</a>"));
+    assert!(html.contains("<a href=\"#\">CtrlJs</a>"));
+    let fallback_page: DocPage = DocPage::new(
+        "/guide/fb".to_string(),
+        "Fallback".to_string(),
+        1,
+        "Guide".to_string(),
+        String::new(),
+        vec![
+            DocBlock::Image {
+                alt: "Bad".to_string(),
+                src: "javascript:alert(1)".to_string(),
+            },
+            DocBlock::Image {
+                alt: "Good".to_string(),
+                src: "./pic.png".to_string(),
+            },
+        ],
+        Vec::new(),
+    );
+    let fb_site: DocSite = DocSite::new(
+        "FB".to_string(),
+        "Desc".to_string(),
+        vec![fallback_page.clone()],
+    );
+    let fb_html: String =
+        DocsBuildOptions::render_page_html(&fb_site, &fallback_page, "2026-12-29T00:00:00Z");
+    assert!(!fb_html.contains("javascript:alert(1)"));
+    assert!(fb_html.contains("src=\"/guide/pic.png\""));
+}
+
+#[test]
+fn static_password_protected_pages_redact_content_and_exclude_sitemap() {
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let src_dir: PathBuf = env::temp_dir().join(format!("euv_docs_pw_static_src_{stamp}"));
+    let out_dir: PathBuf = env::temp_dir().join(format!("euv_docs_pw_static_out_{stamp}"));
+    let _: io::Result<()> = fs::remove_dir_all(&src_dir);
+    let _: io::Result<()> = fs::remove_dir_all(&out_dir);
+    fs::create_dir_all(src_dir.join("secret")).unwrap();
+    fs::write(
+        src_dir.join("README.md"),
+        "---\nhome: true\ntitle: Public Site\n---\n# Public Site\n\nPublic intro.\n",
+    )
+    .unwrap();
+    fs::write(
+        src_dir.join("secret/vault.md"),
+        "---\ntitle: Secret Vault\ndescription: SecretLeadLine\npassword: my-secret-pass\n---\n# Secret Vault\n\n## HiddenSectionHeading\n\nTopSecretPayloadValue.\n",
+    )
+    .unwrap();
+    let _: GeneratedSiteReport =
+        build_docs_bundle(&src_dir, &out_dir, &DocsBuildOptions::default()).unwrap();
+    let vault_html: String = fs::read_to_string(out_dir.join("secret/vault/index.html")).unwrap();
+    let sitemap: String = fs::read_to_string(out_dir.join("sitemap.xml")).unwrap();
+    let dir_html: String = fs::read_to_string(out_dir.join("directory/index.html")).unwrap();
+    let _: io::Result<()> = fs::remove_dir_all(&src_dir);
+    let _: io::Result<()> = fs::remove_dir_all(&out_dir);
+    assert!(!sitemap.contains("/secret/vault"));
+    assert!(!vault_html.contains("TopSecretPayloadValue"));
+    assert!(!vault_html.contains("SecretLeadLine"));
+    assert!(!vault_html.contains("HiddenSectionHeading"));
+    assert!(!vault_html.contains("my-secret-pass"));
+    assert!(vault_html.contains("locked-notice"));
+    assert!(!dir_html.contains("SecretLeadLine"));
+    assert!(!dir_html.contains("TopSecretPayloadValue"));
+}
+
+#[test]
+fn static_mixed_case_dirs_keep_sidebar_and_slugify_colocated_media() {
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let src_dir: PathBuf = env::temp_dir().join(format!("euv_docs_mixed_dir_src_{stamp}"));
+    let out_dir: PathBuf = env::temp_dir().join(format!("euv_docs_mixed_dir_out_{stamp}"));
+    let _: io::Result<()> = fs::remove_dir_all(&src_dir);
+    let _: io::Result<()> = fs::remove_dir_all(&out_dir);
+    fs::create_dir_all(src_dir.join("API_Guide")).unwrap();
+    fs::create_dir_all(src_dir.join("Other_Proj")).unwrap();
+    fs::write(
+        src_dir.join("README.md"),
+        "---\nhome: true\ntitle: Root\n---\n",
+    )
+    .unwrap();
+    fs::write(
+        src_dir.join("API_Guide/README.md"),
+        "---\ntitle: API Overview\norder: 1\n---\n# API Overview\n\nIntro.\n",
+    )
+    .unwrap();
+    fs::write(
+        src_dir.join("API_Guide/Auth_Flow.md"),
+        "---\ntitle: Auth Flow\norder: 2\n---\n# Auth Flow\n\n![Flow](./diagram.svg)\n",
+    )
+    .unwrap();
+    fs::write(src_dir.join("API_Guide/diagram.svg"), "<svg></svg>").unwrap();
+    fs::write(
+        src_dir.join("Other_Proj/page.md"),
+        "---\ntitle: Other Page\n---\n# Other Page\n",
+    )
+    .unwrap();
+    let _: GeneratedSiteReport =
+        build_docs_bundle(&src_dir, &out_dir, &DocsBuildOptions::default()).unwrap();
+    let auth_html: String =
+        fs::read_to_string(out_dir.join("api-guide/auth-flow/index.html")).unwrap();
+    let slugged_media_exists: bool = out_dir.join("api-guide/diagram.svg").is_file();
+    let _: io::Result<()> = fs::remove_dir_all(&src_dir);
+    let _: io::Result<()> = fs::remove_dir_all(&out_dir);
+    assert!(auth_html.contains("<aside id=\"euv-sidebar\""));
+    assert!(auth_html.contains("API Overview"));
+    assert!(auth_html.contains("Auth Flow"));
+    assert!(!auth_html.contains(">Other Page</a>"));
+    assert!(auth_html.contains("src=\"/api-guide/diagram.svg\""));
+    assert!(slugged_media_exists);
+}
+
+#[test]
+fn static_client_script_fixes_search_queue_retry_toc_scrollspy_slash_and_dir_badge() {
+    let script: &str = HTML_SCRIPT_BODY;
+    assert!(script.contains("idxCallbacks"));
+    assert!(script.contains("idx=null;idxLoading=false"));
+    assert!(!script.contains("idx=[];idxLoading=false"));
+    assert!(script.contains("tocHeadings"));
+    assert!(script.contains("activeId"));
+    assert!(script.contains("isContentEditable"));
+    assert!(script.contains("dir-badge"));
+}
+
+#[test]
+fn static_markdown_options_headings_mark_and_custom_containers_work_accurately() {
+    let md: &str = "---\ntitle: Overview\n---\n\n## Overview\n\nSmart check: -- and \"quotes\".\n\n## Rich [Link](/guide/next) ![Icon](./ic.png) $x^2$ H~2~O 2^10^ [^fn1] ==mark== :rocket:\n\nCode expr: if x == 1 and y == 2 then ==real mark== end.\n\n::: important Key Rule\nSee [RefLink][r1].\n:::\n\n::: caution Watch Out\nBe careful.\n:::\n\n::: details Outer Box\n::: tip Inner Tip\nNested content.\n:::\n:::\n\n````markdown\n```rust\n::: tip NotACallout\n```\n````\n\nInline ```code``` before callout:\n\n::: note After Inline\nVisible note.\n:::\n\n[r1]: https://example.com/ref\n[^fn1]: Footnote text.\n";
+    let page: DocPage = DocPage::parse_markdown("/guide/overview", "Guide", md);
+    let site: DocSite = DocSite::new("Docs".to_string(), "Desc".to_string(), vec![page.clone()]);
+    let html: String = DocsBuildOptions::render_page_html(&site, &page, "2026-12-29T00:00:00Z");
+    assert!(html.contains("<h2 id=\"overview\">Overview"));
+    assert!(html.contains("-- and &quot;quotes&quot;."));
+    assert!(!html.contains('\u{2013}'));
+    assert!(!html.contains('\u{201c}'));
+    assert!(html.contains("href=\"/guide/next/\">Link</a>"));
+    assert!(html.contains("src=\"/guide/ic.png\""));
+    assert!(html.contains("class=\"math-inline\""));
+    assert!(html.contains("<sub>2</sub>"));
+    assert!(html.contains("<sup>10</sup>"));
+    assert!(html.contains("href=\"#fn-fn1\""));
+    assert!(html.contains("<mark>mark</mark>"));
+    assert!(html.contains("🚀"));
+    assert!(!html.contains("<mark> 1 and y </mark>"));
+    assert!(html.contains("<mark>real mark</mark>"));
+    assert!(html.contains("callout-important"));
+    assert!(html.contains("href=\"https://example.com/ref\""));
+    assert!(html.contains("callout-caution"));
+    assert!(html.contains("<details class=\"callout callout-details\"><summary>Outer Box</summary><div class=\"callout callout-tip\">"));
+    assert!(!html.contains("callout-title\">NotACallout"));
+    assert!(html.contains("callout-note"));
+    assert!(html.contains("Visible note."));
+}
+
+#[test]
+fn static_routing_base_url_public_404_nojekyll_rebuild_and_directory_collision() {
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root: PathBuf = env::temp_dir().join(format!("euv_docs_routing_p17_{stamp}"));
+    let src_dir: PathBuf = root.join("src");
+    let out_dir: PathBuf = root.join("out");
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+    fs::create_dir_all(src_dir.join("guide")).unwrap();
+    fs::create_dir_all(src_dir.join("public/nested")).unwrap();
+    fs::write(src_dir.join("public/robots.txt"), "User-agent: *\n").unwrap();
+    fs::write(src_dir.join("public/nested/info.txt"), "ok").unwrap();
+    fs::write(
+        src_dir.join("guide/start.md"),
+        "---\ntitle: Start\norder: 1\n---\n# Start\n\n[Diag](./pipeline-diagram.svg) [Spec](../spec.pdf) [Ver](./v1.0) [CN](./%E6%8C%87%E5%8D%97.Md)\n",
+    )
+    .unwrap();
+    fs::write(
+        src_dir.join("guide/指南.md"),
+        "---\ntitle: 指南\norder: 2\n---\n# 指南\n\nBody.\n",
+    )
+    .unwrap();
+    fs::write(
+        src_dir.join("directory.md"),
+        "---\ntitle: Custom Directory\n---\n# Custom Directory\n\nUserAuthoredDirectoryMarker.\n",
+    )
+    .unwrap();
+    let mut opts_norm: DocsBuildOptions = DocsBuildOptions::default();
+    opts_norm.set_base_url("docs".to_string());
+    let _: GeneratedSiteReport = build_docs_bundle(&src_dir, &out_dir, &opts_norm).unwrap();
+    assert!(out_dir.join("robots.txt").is_file());
+    assert!(out_dir.join("nested/info.txt").is_file());
+    assert!(!out_dir.join("public/robots.txt").exists());
+    assert!(out_dir.join("404.html").is_file());
+    assert!(out_dir.join(".nojekyll").is_file());
+    let start_html: String = fs::read_to_string(out_dir.join("guide/start/index.html")).unwrap();
+    assert!(start_html.contains("href=\"/docs/guide/pipeline-diagram.svg\""));
+    assert!(start_html.contains("href=\"/docs/spec.pdf\""));
+    assert!(start_html.contains("href=\"/docs/guide/v1.0\""));
+    assert!(start_html.contains("href=\"/docs/guide/指南/\""));
+    let custom_dir_html: String = fs::read_to_string(out_dir.join("directory/index.html")).unwrap();
+    assert!(custom_dir_html.contains("UserAuthoredDirectoryMarker"));
+    let first_index: String = fs::read_to_string(out_dir.join("index.html")).unwrap();
+    assert!(first_index.contains("Start") || first_index.contains("Custom Directory"));
+    fs::write(
+        src_dir.join("guide/start.md"),
+        "---\ntitle: Start\norder: 1\n---\n# Start\n\nRefreshedRebuildMarker.\n",
+    )
+    .unwrap();
+    fs::remove_file(src_dir.join("directory.md")).unwrap();
+    let mut opts_rel: DocsBuildOptions = DocsBuildOptions::default();
+    opts_rel.set_base_url("./".to_string());
+    let _: GeneratedSiteReport = build_docs_bundle(&src_dir, &out_dir, &opts_rel).unwrap();
+    let refreshed_index: String = fs::read_to_string(out_dir.join("index.html")).unwrap();
+    assert!(refreshed_index.contains("RefreshedRebuildMarker"));
+    let nested_rel_html: String =
+        fs::read_to_string(out_dir.join("guide/start/index.html")).unwrap();
+    assert!(nested_rel_html.contains("href=\"../../\""));
+    assert!(nested_rel_html.contains("href=\"../../guide/指南/\""));
+    assert!(nested_rel_html.contains("window.__EUV_DOCS_BASE__=\"../..\""));
+    let dir_rel_html: String = fs::read_to_string(out_dir.join("directory/index.html")).unwrap();
+    assert!(dir_rel_html.contains("href=\"../\""));
+    assert!(dir_rel_html.contains("window.__EUV_DOCS_BASE__=\"..\""));
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn static_site_metadata_localization_hide_sidebar_general_nav_and_pager() {
+    let mut root_page: DocPage = DocPage::parse_markdown(
+        "/",
+        "General",
+        "---\nhome: true\ntitle: Portal\n---\n# Portal\n",
+    );
+    root_page.set_source_meta("README.md".to_string(), true);
+    let mut appreciate: DocPage = DocPage::parse_markdown(
+        "/appreciate",
+        "General",
+        "---\ntitle: Appreciate\norder: 2\n---\n# Appreciate\n\nThanks.\n",
+    );
+    appreciate.set_source_meta("appreciate.md".to_string(), false);
+    let mut hidden_page: DocPage = DocPage::parse_markdown(
+        "/guide/hidden",
+        "Guide",
+        "---\ntitle: Hidden Page\nsidebar: false\norder: 1\n---\n# Hidden Page\n\nHidden.\n",
+    );
+    hidden_page.set_source_meta("guide/hidden.md".to_string(), false);
+    let mut page_a: DocPage = DocPage::parse_markdown(
+        "/guide/a",
+        "Guide",
+        "---\ntitle: Page A\norder: 2\n---\n# Page A\n\n## Intro\n\nAlpha.\n",
+    );
+    page_a.set_source_meta("guide/a.md".to_string(), false);
+    let mut page_b: DocPage = DocPage::parse_markdown(
+        "/guide/b",
+        "Guide",
+        "---\ntitle: Page B\norder: 3\n---\n# Page B\n\nBeta.\n",
+    );
+    page_b.set_source_meta("guide/b.md".to_string(), false);
+    let mut site: DocSite = DocSite::new(
+        "Acme Docs".to_string(),
+        "Tag".to_string(),
+        vec![
+            root_page.clone(),
+            appreciate.clone(),
+            hidden_page.clone(),
+            page_a.clone(),
+            page_b.clone(),
+        ],
+    );
+    site.set_lang("zh-CN".to_string())
+        .set_logo("/img/acme.svg".to_string())
+        .set_toc_label("本页目录".to_string())
+        .set_prev_label("上一篇".to_string())
+        .set_next_label("下一篇".to_string())
+        .set_footer("MIT © Acme".to_string())
+        .set_footer_items(vec![DocFooterItem::new(
+            "ICP-12345".to_string(),
+            "https://beian.miit.gov.cn/".to_string(),
+            String::new(),
+            String::new(),
+        )])
+        .set_navbar(vec![DocNavbarItem::new(
+            "Blog".to_string(),
+            "https://example.com/blog".to_string(),
+        )])
+        .set_locales(vec![
+            DocLocaleConfig {
+                prefix: "/".to_string(),
+                dir: "zh".to_string(),
+                lang: "zh-CN".to_string(),
+                label: "简体中文".to_string(),
+                ..DocLocaleConfig::default()
+            },
+            DocLocaleConfig {
+                prefix: "/en/".to_string(),
+                dir: "en".to_string(),
+                lang: "en-US".to_string(),
+                label: "English".to_string(),
+                ..DocLocaleConfig::default()
+            },
+        ]);
+    let page_a_html: String =
+        DocsBuildOptions::render_page_html(&site, &page_a, "2026-12-29T00:00:00Z");
+    assert!(page_a_html.contains("<html lang=\"zh-CN\">"));
+    assert!(page_a_html.contains("href=\"/img/acme.svg\""));
+    assert!(page_a_html.contains("<img class=\"brand-logo\" src=\"/img/acme.svg\""));
+    assert!(!page_a_html.contains("devhub.vip"));
+    assert!(page_a_html.contains("<summary>本页目录</summary>"));
+    assert!(page_a_html.contains("<div class=\"toc-title\">本页目录</div>"));
+    assert!(page_a_html.contains("<div class=\"pager-label\">下一篇</div>"));
+    assert!(page_a_html.contains("MIT © Acme"));
+    assert!(page_a_html.contains("ICP-12345"));
+    assert!(page_a_html.contains("https://example.com/blog"));
+    assert!(page_a_html.contains("English"));
+    assert!(!page_a_html.contains(">Hidden Page</a>"));
+    let hidden_html: String =
+        DocsBuildOptions::render_page_html(&site, &hidden_page, "2026-12-29T00:00:00Z");
+    assert!(!hidden_html.contains("<aside id=\"euv-sidebar\""));
+    let home_html: String =
+        DocsBuildOptions::render_page_html(&site, &root_page, "2026-12-29T00:00:00Z");
+    assert!(home_html.contains("href=\"/appreciate/\">Appreciate</a>"));
+    let page_b_html: String =
+        DocsBuildOptions::render_page_html(&site, &page_b, "2026-12-29T00:00:00Z");
+    assert!(page_b_html.contains("<div class=\"pager-label\">上一篇</div>"));
+    let mut count_home: DocPage = DocPage::parse_markdown(
+        "/",
+        "Home",
+        "---\nhome: true\ntitle: Count Home\n---\n# Count Home\n",
+    );
+    count_home.set_source_meta("README.md".to_string(), true);
+    let mut disabled_readme: DocPage = DocPage::parse_markdown(
+        "/sec",
+        "Sec",
+        "---\ntitle: Sec\nindex: false\n---\n# Sec\n\nOverview.\n",
+    );
+    disabled_readme.set_source_meta("sec/README.md".to_string(), true);
+    let mut child_page: DocPage = DocPage::parse_markdown(
+        "/sec/item",
+        "Sec",
+        "---\ntitle: Item\n---\n# Item\n\nBody.\n",
+    );
+    child_page.set_source_meta("sec/item.md".to_string(), false);
+    let count_site: DocSite = DocSite::new(
+        "Count".to_string(),
+        "Desc".to_string(),
+        vec![count_home.clone(), disabled_readme, child_page],
+    );
+    let count_html: String =
+        DocsBuildOptions::render_page_html(&count_site, &count_home, "2026-12-29T00:00:00Z");
+    assert!(count_html.contains("<span class=\"dir-badge\">1</span>"));
+}
+
+#[test]
+fn static_mermaid_echarts_svg_and_css_display_fixes() {
+    let md: &str = "# Diagrams\n\n```mermaid\nflowchart LR\n  A[Start] --> A\n  A --> B[End]\n```\n\n```mermaid\nflowchart LR\n  X --> Y\n```\n\n```mermaid\npie title Many\n\"S1\" : 100\n\"S2\" : 0\n\"S3\" : -10\n```\n\n```mermaid\npie title Twelve\n\"A1\" : 10\n\"A2\" : 10\n\"A3\" : 10\n\"A4\" : 10\n\"A5\" : 10\n\"A6\" : 10\n\"A7\" : 10\n\"A8\" : 10\n\"A9\" : 10\n\"A10\" : 10\n\"A11\" : 10\n\"A12\" : 10\n```\n\n```echart\ntype: bar\ntitle: Multi Bar\nlabels: [Q1, Q2]\nseries: Alpha = [-20, 40]\nseries: Beta = [10, 30]\n```\n\n```mermaid\nxychart-beta\ntitle Fractional\nx-axis [A, B]\ny-axis \"score\" 0 --> 1\nbar [0.25, 0.75]\n```\n\n```mermaid\nsequenceDiagram\n  participant A\n  participant B\n  B->>B: VeryLongRightmostSelfCallLabel\n```\n\n```mermaid\ngitGraph\n  commit id: \"c1\" tag: \"v2026.12-release-candidate\"\n```\n";
+    let page: DocPage = DocPage::parse_markdown("/diag", "Guide", md);
+    let site: DocSite = DocSite::new("Docs".to_string(), "Desc".to_string(), vec![page.clone()]);
+    let html: String = DocsBuildOptions::render_page_html(&site, &page, "2026-12-29T00:00:00Z");
+    assert!(html.contains("id=\"euv-m-arrow-1\""));
+    assert!(html.contains("id=\"euv-m-arrow-2\""));
+    assert!(html.contains("url(#euv-m-arrow-1)"));
+    assert!(html.contains("url(#euv-m-arrow-2)"));
+    assert!(html.contains("<path d=\"M "));
+    assert!(html.contains("<circle cx=\"112.0\" cy=\""));
+    assert!(!html.contains("y=\"-"));
+    assert!(html.contains("-20"));
+    assert!(html.contains("Alpha"));
+    assert!(html.contains("Beta"));
+    assert!(html.contains("0.25"));
+    assert!(html.contains("0.75"));
+    assert!(!html.contains("width=\"46\" height=\"15\""));
+    let css: &str = HTML_STYLES_AND_HEAD_END;
+    let code_rule: &str = css_block(css, ".content code").expect("inline code rule");
+    assert_eq!(css_property(code_rule, "display"), Some("inline"));
+    assert_eq!(css_property(code_rule, "text-align"), Some("left"));
+    let dir_sub_rule: &str = css_block(css, ".dir-sub").expect("dir-sub rule");
+    assert_eq!(css_property(dir_sub_rule, "grid-column"), Some("1 / -1"));
+    let mobile_topbar: &str = css_media_block_containing(css, "(max-width:767px)", ".brand-name")
+        .expect("mobile topbar media");
+    let brand_name: &str = css_block(mobile_topbar, ".brand-name").expect("mobile brand-name");
+    assert_eq!(
+        css_property(brand_name, "max-width"),
+        Some("min(46vw,180px)")
+    );
+}
+
+#[test]
+fn static_generator_covers_nav_footer_locked_locales_entities_headings_and_assets() {
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d: Duration| d.as_nanos())
+        .unwrap_or(0);
+    let src_dir: PathBuf = env::temp_dir().join(format!("euv_docs_static_cov_src_{stamp}"));
+    let out_dir: PathBuf = env::temp_dir().join(format!("euv_docs_static_cov_out_{stamp}"));
+    let _: io::Result<()> = fs::remove_dir_all(&src_dir);
+    let _: io::Result<()> = fs::remove_dir_all(&out_dir);
+    fs::create_dir_all(src_dir.join("public/nested")).unwrap();
+    fs::create_dir_all(src_dir.join("assets")).unwrap();
+    fs::create_dir_all(src_dir.join("GuideDir")).unwrap();
+    fs::write(src_dir.join("public/nested/hello.txt"), "public-file").unwrap();
+    fs::write(src_dir.join("assets/banner.png"), b"png-bytes").unwrap();
+    fs::write(src_dir.join("GuideDir/pic.png"), b"colocated-png").unwrap();
+    fs::write(src_dir.join("GuideDir/spec.pdf"), b"pdf-bytes").unwrap();
+    fs::write(
+        src_dir.join("README.md"),
+        "---\nhome: true\ntitle: Cov Home\nsite:\n  title: CovDocs\n  logo: ./assets/banner.png\n---\n# Cov Home\n",
+    )
+    .unwrap();
+    fs::write(
+        src_dir.join("GuideDir/rich.md"),
+        "---\ntitle: Rich Headings\n---\n# Rich Headings\n\n## ![alt text](pic.png \"pic title\") [Ext](https://example.com \"ext title\") x^2^ y~i~ ==mark== [^fn1]\n\n![soft\nbreak](pic.png \"setext title\")\n---\n\n[Spec](spec.pdf) and [Bad](&#X6A;&#97;vascript&colon;&tab;&newline;alert(1)) and [Ent](https://example.com/?a=1&amp;b=&lt;&gt;&quot;&apos;&nbsp;&unknown;&&#99999999;)\n\n~~~rust\nlet x: usize = 1;\n~~~\n\n[^fn1]: Footnote body.\n",
+    )
+    .unwrap();
+    let mut build_opts: DocsBuildOptions = DocsBuildOptions::default();
+    let _: &mut DocsBuildOptions = build_opts.set_base_url("docs/".to_string());
+    let _: GeneratedSiteReport = build_docs_bundle(&src_dir, &out_dir, &build_opts).unwrap();
+    assert!(out_dir.join("nested/hello.txt").is_file());
+    assert!(out_dir.join("assets/banner.png").is_file());
+    let rich_html: String = fs::read_to_string(out_dir.join("guidedir/rich.html")).unwrap();
+    assert!(rich_html.contains("title=\"pic title\""));
+    assert!(rich_html.contains("title=\"ext title\""));
+    assert!(rich_html.contains("<sup>2</sup>"));
+    assert!(rich_html.contains("<sub>i</sub>"));
+    assert!(rich_html.contains("<mark>mark</mark>"));
+    assert!(rich_html.contains("href=\"#\""));
+    let _: io::Result<()> = fs::remove_dir_all(&src_dir);
+    let _: io::Result<()> = fs::remove_dir_all(&out_dir);
+    let mut locked_page: DocPage = DocPage::parse_markdown(
+        "/secret",
+        "Secret",
+        "---\ntitle: Secret\npassword: topsecret\n---\n# Secret\n\nHidden body.\n",
+    );
+    locked_page.set_source_meta("secret.md".to_string(), false);
+    for (lang, expected_lock, logo_val, footer_link) in [
+        (
+            "zh-CN",
+            STATIC_LOCK_TITLE_ZH,
+            "javascript:alert(1)",
+            "https://example.com/legal",
+        ),
+        ("ja-JP", STATIC_LOCK_TITLE_JA, "vbscript:run", "/guide"),
+        ("ko-KR", STATIC_LOCK_TITLE_KO, "data:text/html,<svg/>", ""),
+        (
+            "en-US",
+            STATIC_LOCK_TITLE_EN,
+            "https://cdn.example.com/logo.png",
+            "/about",
+        ),
+    ] {
+        let mut site: DocSite = DocSite::new(
+            "Acme".to_string(),
+            "Desc".to_string(),
+            vec![locked_page.clone()],
+        );
+        site.set_lang(lang.to_string());
+        site.set_logo(logo_val.to_string());
+        site.set_footer("Copyright Acme".to_string());
+        site.set_footer_link(footer_link.to_string());
+        site.set_navbar(vec![
+            DocNavbarItem::new(" ".to_string(), "/ignored".to_string()),
+            DocNavbarItem::new("BadJs".to_string(), "javascript:alert(1)".to_string()),
+            DocNavbarItem::new("BadVb".to_string(), "vbscript:x".to_string()),
+            DocNavbarItem::new("BadData".to_string(), "data:text/html,x".to_string()),
+            DocNavbarItem::new("Anchor".to_string(), "#top".to_string()),
+            DocNavbarItem::new("Mail".to_string(), "mailto:hi@example.com".to_string()),
+            DocNavbarItem::new("Guide".to_string(), "/guide".to_string()),
+            DocNavbarItem::new("Manual".to_string(), "/assets/manual.pdf".to_string()),
+            DocNavbarItem::new("Rel".to_string(), "rel.html".to_string()),
+        ]);
+        site.set_footer_items(vec![
+            DocFooterItem::new(" ".to_string(), String::new(), String::new(), String::new()),
+            DocFooterItem::new(
+                "ExtItem".to_string(),
+                "https://example.com/ext".to_string(),
+                "/img/badge.png".to_string(),
+                "Badge".to_string(),
+            ),
+            DocFooterItem::new(
+                "IntItem".to_string(),
+                "/privacy".to_string(),
+                "javascript:alert(1)".to_string(),
+                "Bad".to_string(),
+            ),
+            DocFooterItem::new(
+                "PlainItem".to_string(),
+                String::new(),
+                "/img/plain.png".to_string(),
+                "Plain".to_string(),
+            ),
+        ]);
+        site.set_locales(vec![
+            DocLocaleConfig {
+                prefix: String::new(),
+                dir: "en".to_string(),
+                lang: "en-US".to_string(),
+                label: String::new(),
+                ..DocLocaleConfig::default()
+            },
+            DocLocaleConfig {
+                prefix: "/ja/".to_string(),
+                dir: "ja".to_string(),
+                lang: "ja-JP".to_string(),
+                label: "日本語".to_string(),
+                ..DocLocaleConfig::default()
+            },
+        ]);
+        site.set_locale_prefix("/sub/".to_string());
+        let html: String =
+            DocsBuildOptions::render_page_html(&site, &locked_page, "2026-12-30T00:00:00Z");
+        assert!(html.contains(expected_lock));
+        assert!(!html.contains("Hidden body."));
+        assert!(html.contains("ExtItem"));
+        assert!(html.contains("IntItem"));
+        assert!(html.contains("PlainItem"));
+    }
+}
+
+#[test]
+fn static_mermaid_covers_all_flow_sequence_and_class_relationship_markers() {
+    let md: &str = "# Mermaid Coverage\n\n```mermaid\nflowchart LR\n  A <--> B\n  B o--o C\n  C x--x D\n  D --- E\n  E --o F\n  F --x G\n  G -.-> H\n  H ==> I\n```\n\n```mermaid\nsequenceDiagram\n  autonumber\n  participant A\n  participant B\n  A-xB: cross\n  A--xB: dashcross\n  A->B: open\n  A-->B: dashopen\n```\n\n```mermaid\nclassDiagram\n  class Service {\n    <<interface>>\n    +run()\n  }\n  A *-- B : comp\n  B o-- C : aggr\n  C -- D : link\n  D --> E : assoc\n  E ..> F : dep\n  F <|-- G : inh\n  G <|.. H : real\n```\n";
+    let page: DocPage = DocPage::parse_markdown("/mermaid-all", "Guide", md);
+    let site: DocSite = DocSite::new("Docs".to_string(), "Desc".to_string(), vec![page.clone()]);
+    let html: String = DocsBuildOptions::render_page_html(&site, &page, "2026-12-30T00:00:00Z");
+    assert!(html.contains("euv-m-circle-"));
+    assert!(html.contains("euv-m-cross-"));
+    assert!(html.contains("euv-m-comp-"));
+    assert!(html.contains("euv-m-aggr-"));
+    assert!(html.contains("euv-m-inherit-"));
+    assert!(html.contains("1. cross"));
+    assert!(html.contains("interface"));
+}

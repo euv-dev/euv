@@ -1330,6 +1330,7 @@ fn find_loose_style_keys_in_markdown_view_blocks(text: &str) -> Vec<String> {
         let bbytes: &[u8] = block.as_bytes();
         let blen: usize = bbytes.len();
         let mut style_stack: Vec<bool> = Vec::new();
+        let mut component_stack: Vec<bool> = Vec::new();
         let mut item_index: usize = 0;
         let mut prev_tok: String = String::new();
         let mut prev2_tok: String = String::new();
@@ -1359,7 +1360,12 @@ fn find_loose_style_keys_in_markdown_view_blocks(text: &str) -> Vec<String> {
             }
             if byte_val == b'{' {
                 let is_style: bool = prev2_tok == "style" && (prev_tok == ":" || prev_tok == "!");
+                let is_component: bool = prev_tok
+                    .chars()
+                    .next()
+                    .is_some_and(|ch: char| ch.is_ascii_uppercase());
                 style_stack.push(is_style);
+                component_stack.push(is_component);
                 prev2_tok = prev_tok;
                 prev_tok = "{".to_string();
                 item_index += 1;
@@ -1367,6 +1373,7 @@ fn find_loose_style_keys_in_markdown_view_blocks(text: &str) -> Vec<String> {
             }
             if byte_val == b'}' {
                 let _: Option<bool> = style_stack.pop();
+                let _: Option<bool> = component_stack.pop();
                 prev2_tok = prev_tok;
                 prev_tok = "}".to_string();
                 item_index += 1;
@@ -1388,7 +1395,9 @@ fn find_loose_style_keys_in_markdown_view_blocks(text: &str) -> Vec<String> {
                 let is_prop_colon: bool = probe < blen
                     && bbytes[probe] == b':'
                     && (probe + 1 >= blen || bbytes[probe + 1] != b':');
+                let in_component_props: bool = component_stack.last().copied().unwrap_or(false);
                 if is_prop_colon
+                    && !in_component_props
                     && !style_stack.iter().any(|flag_value: &bool| *flag_value)
                     && STYLE_KEYS.contains(&ident)
                 {

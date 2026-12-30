@@ -268,9 +268,10 @@ fn clean_urls_false_emits_resolvable_html_paths_for_every_internal_link() {
     let mut html_files: Vec<PathBuf> = Vec::new();
     collect_html_files(&out_dir, &out_dir, &mut html_files);
     html_files.sort();
-    assert_eq!(html_files.len(), 6);
+    assert_eq!(html_files.len(), 7);
     for required in [
         "index.html",
+        "404.html",
         "directory.html",
         "guide/start.html",
         "guide/next.html",
@@ -333,7 +334,7 @@ fn clean_urls_false_search_index_sitemap_and_mobile_drawer_use_emitted_html_path
     }
     let sitemap: String = fs::read_to_string(out_dir.join(SITEMAP_XML_NAME)).expect("read sitemap");
     let locations: Vec<String> = extract_xml_elements(&sitemap, "loc");
-    assert_eq!(locations.len(), 5);
+    assert_eq!(locations.len(), 6);
     for location in locations {
         assert!(
             location.ends_with(HTML_EXT),
@@ -360,6 +361,45 @@ fn clean_urls_false_search_index_sitemap_and_mobile_drawer_use_emitted_html_path
     let directory_html: String =
         fs::read_to_string(out_dir.join("directory.html")).expect("read directory drawer");
     assert!(directory_html.contains("href=\"/docs/guide/start.html\">Start</a>"));
+    let _: io::Result<()> = fs::remove_dir_all(&src_dir);
+    let _: io::Result<()> = fs::remove_dir_all(&out_dir);
+}
+
+#[test]
+fn static_search_index_excludes_password_protected_pages() {
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed: Duration| elapsed.as_nanos())
+        .unwrap_or(0);
+    let src_dir: PathBuf = env::temp_dir().join(format!("euv_docs_pw_idx_src_{stamp}"));
+    let out_dir: PathBuf = env::temp_dir().join(format!("euv_docs_pw_idx_out_{stamp}"));
+    let _: io::Result<()> = fs::remove_dir_all(&src_dir);
+    let _: io::Result<()> = fs::remove_dir_all(&out_dir);
+    fs::create_dir_all(src_dir.join("private")).unwrap();
+    fs::write(
+        src_dir.join("README.md"),
+        "---\nhome: true\ntitle: Public Home\n---\n# Public Home\n\nVisible content.\n",
+    )
+    .unwrap();
+    fs::write(
+        src_dir.join("private/README.md"),
+        "---\ntitle: Private Area\npassword: hidden-key\n---\n# Private Area\n\nTopSecretFolderBody.\n",
+    )
+    .unwrap();
+    fs::write(
+        src_dir.join("private/note.md"),
+        "---\ntitle: Private Note\n---\n# Private Note\n\nTopSecretInheritedBody.\n",
+    )
+    .unwrap();
+    let _: GeneratedSiteReport =
+        build_docs_bundle(&src_dir, &out_dir, &DocsBuildOptions::default()).unwrap();
+    let search_index: String =
+        fs::read_to_string(out_dir.join(INDEX_JSON_NAME)).expect("read search index");
+    assert!(search_index.contains("Public Home"));
+    assert!(!search_index.contains("Private Area"));
+    assert!(!search_index.contains("Private Note"));
+    assert!(!search_index.contains("TopSecretFolderBody"));
+    assert!(!search_index.contains("TopSecretInheritedBody"));
     let _: io::Result<()> = fs::remove_dir_all(&src_dir);
     let _: io::Result<()> = fs::remove_dir_all(&out_dir);
 }

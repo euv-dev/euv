@@ -2637,3 +2637,1006 @@ fn scroll_outside_component_bounds_never_scrolls_dropdown_modal_or_sibling_list(
     assert!((read_scroll_offset(&app, dropdown_list).get_y() - inside_y).abs() <= 0.01);
     assert!(read_scroll_offset(&app, right_list).get_y().abs() <= 0.01);
 }
+
+#[test]
+fn non_fullscreen_touch_and_stylus_free_2d_panning_for_2d_and_split_axis_containers() {
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(1000, 700).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("headless app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let box_2d_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let split_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let split_h_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let page_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let page_code_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let b2_out: Rc<Cell<NodeId>> = Rc::clone(&box_2d_cell);
+    let sv_out: Rc<Cell<NodeId>> = Rc::clone(&split_v_cell);
+    let sh_out: Rc<Cell<NodeId>> = Rc::clone(&split_h_cell);
+    let pv_out: Rc<Cell<NodeId>> = Rc::clone(&page_v_cell);
+    let pc_out: Rc<Cell<NodeId>> = Rc::clone(&page_code_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .row()
+                .width(Length::Number(1000.0))
+                .height(Length::Number(700.0))
+                .gap(20.0),
+        );
+        let box_2d: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(320.0))
+                .height(Length::Number(320.0)),
+        );
+        let body_2d: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(1200.0))
+                .height(Length::Number(1200.0))
+                .flex_shrink(0.0)
+                .background(Color::hex(0x334155)),
+        );
+        ctx.append(box_2d, body_2d);
+        let split_v: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(320.0))
+                .height(Length::Number(320.0)),
+        );
+        let mut body_row_st: Style = Style::default().row().width(Length::Percent(100.0));
+        let _: &mut LayoutStyle = body_row_st
+            .get_mut_layout()
+            .set_flex_shrink(0.0)
+            .set_align_items(AlignItems::Stretch);
+        let body_row: NodeId = ctx.view(body_row_st);
+        let gutter: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(48.0))
+                .height(Length::Number(1400.0))
+                .flex_shrink(0.0)
+                .background(Color::hex(0x1E293B)),
+        );
+        let mut split_h_st: Style = Style::default().column();
+        let _: &mut LayoutStyle = split_h_st
+            .get_mut_layout()
+            .set_flex_grow(1.0)
+            .set_flex_shrink(1.0)
+            .set_min_width(Length::Number(0.0))
+            .set_align_items(AlignItems::Start);
+        let split_h: NodeId = ctx.scroll_view(split_h_st);
+        let split_code: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(1200.0))
+                .height(Length::Number(1400.0))
+                .flex_shrink(0.0)
+                .background(Color::hex(0x0F172A)),
+        );
+        ctx.append(split_h, split_code);
+        ctx.append_many(body_row, &[gutter, split_h]);
+        ctx.append(split_v, body_row);
+        let page_v: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(320.0))
+                .height(Length::Number(320.0)),
+        );
+        let page_code: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(320.0))
+                .height(Length::Number(140.0)),
+        );
+        let wide_inline: NodeId = ctx.view(
+            Style::default()
+                .min_width(Length::Number(1000.0))
+                .height(Length::Number(120.0))
+                .flex_shrink(0.0)
+                .background(Color::hex(0x475569)),
+        );
+        ctx.append(page_code, wide_inline);
+        let filler: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(320.0))
+                .height(Length::Number(1200.0))
+                .flex_shrink(0.0),
+        );
+        ctx.append_many(page_v, &[page_code, filler]);
+        ctx.append_many(root, &[box_2d, split_v, page_v]);
+        b2_out.set(box_2d);
+        sv_out.set(split_v);
+        sh_out.set(split_h);
+        pv_out.set(page_v);
+        pc_out.set(page_code);
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("initial layout");
+    let box_2d: NodeId = box_2d_cell.get();
+    let split_v: NodeId = split_v_cell.get();
+    let split_h: NodeId = split_h_cell.get();
+    let page_v: NodeId = page_v_cell.get();
+    let page_code: NodeId = page_code_cell.get();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, 220.0, 220.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(1, 170.0, 150.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(1, 110.0, 70.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(1, 110.0, 70.0),
+    ));
+    let off_2d_v: Point = read_scroll_offset(&app, box_2d);
+    assert!(
+        off_2d_v.get_x() > 40.0 && off_2d_v.get_y() > 60.0,
+        "non-fullscreen 2D touch vertical-leaning diagonal must pan both axes: {off_2d_v:?}"
+    );
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(box_2d, Point::default());
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(2, 240.0, 220.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(2, 160.0, 165.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(2, 80.0, 105.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(2, 80.0, 105.0),
+    ));
+    let off_2d_h: Point = read_scroll_offset(&app, box_2d);
+    assert!(
+        off_2d_h.get_x() > 60.0 && off_2d_h.get_y() > 40.0,
+        "non-fullscreen 2D touch horizontal-leaning diagonal must pan both axes: {off_2d_h:?}"
+    );
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(box_2d, Point::default());
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            3,
+            PointerDevice::Stylus,
+            Point::new(220.0, 220.0),
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            3,
+            PointerDevice::Stylus,
+            Point::new(170.0, 150.0),
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            3,
+            PointerDevice::Stylus,
+            Point::new(110.0, 70.0),
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            3,
+            PointerDevice::Stylus,
+            Point::new(110.0, 70.0),
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let off_stylus: Point = read_scroll_offset(&app, box_2d);
+    assert!(
+        off_stylus.get_x() > 40.0 && off_stylus.get_y() > 60.0,
+        "non-fullscreen 2D stylus diagonal must pan both axes: {off_stylus:?}"
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(4, 560.0, 220.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(4, 510.0, 150.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(4, 450.0, 70.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(4, 450.0, 70.0),
+    ));
+    let sv_off_1: Point = read_scroll_offset(&app, split_v);
+    let sh_off_1: Point = read_scroll_offset(&app, split_h);
+    assert!(
+        sv_off_1.get_y() > 60.0 && sh_off_1.get_x() > 40.0,
+        "non-fullscreen split-axis V+H touch vertical-leaning diagonal must pan both axes: v={sv_off_1:?} h={sh_off_1:?}"
+    );
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(split_v, Point::default());
+            tree.set_scroll_offset(split_h, Point::default());
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(5, 580.0, 220.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(5, 500.0, 165.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(5, 420.0, 105.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(5, 420.0, 105.0),
+    ));
+    let sv_off_2: Point = read_scroll_offset(&app, split_v);
+    let sh_off_2: Point = read_scroll_offset(&app, split_h);
+    assert!(
+        sh_off_2.get_x() > 60.0 && sv_off_2.get_y() > 40.0,
+        "non-fullscreen split-axis V+H touch horizontal-leaning diagonal must pan both axes: v={sv_off_2:?} h={sh_off_2:?}"
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(6, 840.0, 100.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(6, 834.0, 60.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(6, 810.0, 20.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(6, 810.0, 20.0),
+    ));
+    let pv_off: Point = read_scroll_offset(&app, page_v);
+    let pc_off: Point = read_scroll_offset(&app, page_code);
+    assert!(
+        pv_off.get_y() > 40.0 && pc_off.get_x().abs() <= 0.01,
+        "multi-child vertical page touch scroll must keep inline H-only code block locked: page={pv_off:?} code={pc_off:?}"
+    );
+}
+
+#[test]
+fn two_dimensional_horizontal_scrollbar_min_thumb_width_matches_render_hit_test_and_drag() {
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
+            .with_refresh_rate_hz(60.0);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(1440, 900).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::with_platform(cfg, Box::new(backend)).expect("macos app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let sc_2d_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sc_h_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let s2_out: Rc<Cell<NodeId>> = Rc::clone(&sc_2d_cell);
+    let sh_out: Rc<Cell<NodeId>> = Rc::clone(&sc_h_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .row()
+                .width(Length::Number(1440.0))
+                .height(Length::Number(900.0))
+                .gap(40.0),
+        );
+        let sc_2d: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(200.0))
+                .height(Length::Number(200.0)),
+        );
+        let body_2d: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(10000.0))
+                .height(Length::Number(4000.0))
+                .flex_shrink(0.0),
+        );
+        ctx.append(sc_2d, body_2d);
+        let sc_h_only: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(200.0))
+                .height(Length::Number(200.0)),
+        );
+        let body_h: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(10000.0))
+                .height(Length::Number(160.0))
+                .flex_shrink(0.0),
+        );
+        ctx.append(sc_h_only, body_h);
+        ctx.append_many(root, &[sc_2d, sc_h_only]);
+        s2_out.set(sc_2d);
+        sh_out.set(sc_h_only);
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let sc_2d: NodeId = sc_2d_cell.get();
+    let sc_h_only: NodeId = sc_h_cell.get();
+    let b_2d: Rect = app
+        .get_scene()
+        .node_screen_bounds(sc_2d)
+        .expect("2d bounds");
+    let b_h: Rect = app
+        .get_scene()
+        .node_screen_bounds(sc_h_only)
+        .expect("h bounds");
+    let mut dl: DisplayList = DisplayList::default();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(
+                tree,
+                Size::new(1440.0, 900.0),
+                1.0,
+                Color::hex(0xFFFFFF),
+                &mut dl,
+            );
+        },
+        (),
+    );
+    let h_thumb_2d: Rect = dl
+        .get_commands()
+        .iter()
+        .find_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::FillRoundedRect { rect, .. }
+                if rect.get_height() <= 6.5
+                    && rect.get_width() >= 16.0
+                    && rect.get_width() <= 40.0
+                    && rect.get_y() >= b_2d.bottom() - 12.0
+                    && rect.get_x() >= b_2d.get_x()
+                    && rect.right() <= b_2d.right() =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        })
+        .expect("rendered 2D horizontal thumb");
+    let h_thumb_only: Rect = dl
+        .get_commands()
+        .iter()
+        .find_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::FillRoundedRect { rect, .. }
+                if rect.get_height() <= 6.5
+                    && rect.get_width() >= 16.0
+                    && rect.get_width() <= 40.0
+                    && rect.get_y() >= b_h.bottom() - 12.0
+                    && rect.get_x() >= b_h.get_x()
+                    && rect.right() <= b_h.right() =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        })
+        .expect("rendered H-only horizontal thumb");
+    assert!(
+        (h_thumb_2d.get_width() - 20.0).abs() <= 0.5,
+        "2D horizontal min thumb width must be 20dp to match hit-test/drag: got {:?}",
+        h_thumb_2d
+    );
+    assert!(
+        (h_thumb_only.get_width() - 24.0).abs() <= 0.5,
+        "H-only horizontal min thumb width must remain 24dp: got {:?}",
+        h_thumb_only
+    );
+    let grab_x: f32 = h_thumb_2d.right() - 1.0;
+    let grab_y: f32 = b_2d.bottom() - 2.0;
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(grab_x, grab_y),
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    assert_eq!(app.active_gesture(), ActiveGesture::ScrollbarDrag(sc_2d));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("hold frame 1");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("hold frame 2");
+    assert!(
+        read_scroll_offset(&app, sc_2d).get_x().abs() <= 0.001,
+        "clicking inside rendered 2D horizontal thumb right edge must grab thumb with 0.0px jump, never trigger track glide"
+    );
+    let drag_dx: f32 = 84.0;
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(grab_x + drag_dx, grab_y),
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    let after_drag_x: f32 = read_scroll_offset(&app, sc_2d).get_x();
+    let expected_x: f32 = (drag_dx / (188.0 - h_thumb_2d.get_width())) * 9800.0;
+    assert!(
+        (after_drag_x - expected_x).abs() <= 10.0,
+        "2D horizontal thumb drag must match rendered thumb travel 1:1: expected={expected_x} got={after_drag_x}"
+    );
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(grab_x + drag_dx, grab_y),
+    ));
+    let h_grab_x: f32 = h_thumb_only.right() - 1.0;
+    let h_grab_y: f32 = b_h.bottom() - 3.0;
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(h_grab_x, h_grab_y),
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    assert_eq!(
+        app.active_gesture(),
+        ActiveGesture::ScrollbarDrag(sc_h_only)
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("h-only hold 1");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("h-only hold 2");
+    assert!(
+        read_scroll_offset(&app, sc_h_only).get_x().abs() <= 0.001,
+        "H-only thumb right-edge grab must match 24dp rendered thumb with 0.0px jump"
+    );
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(h_grab_x, h_grab_y),
+    ));
+}
+
+#[test]
+fn split_axis_diagonal_trackpad_scrolls_both_axes_and_reserves_bottom_right_corner_inset() {
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
+            .with_refresh_rate_hz(60.0);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(1440, 900).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::with_platform(cfg, Box::new(backend)).expect("macos app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let scroll_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let code_h_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sv_out: Rc<Cell<NodeId>> = Rc::clone(&scroll_v_cell);
+    let ch_out: Rc<Cell<NodeId>> = Rc::clone(&code_h_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let scroll_v: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(500.0))
+                .height(Length::Number(300.0)),
+        );
+        let mut body_row_st: Style = Style::default().row().width(Length::Percent(100.0));
+        let _: &mut LayoutStyle = body_row_st
+            .get_mut_layout()
+            .set_flex_shrink(0.0)
+            .set_align_items(AlignItems::Stretch);
+        let body_row: NodeId = ctx.view(body_row_st);
+        let gutter: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(56.0))
+                .height(Length::Number(2000.0))
+                .flex_shrink(0.0)
+                .background(Color::hex(0x1E293B)),
+        );
+        let mut code_h_st: Style = Style::default().column();
+        let _: &mut LayoutStyle = code_h_st
+            .get_mut_layout()
+            .set_flex_grow(1.0)
+            .set_flex_shrink(1.0)
+            .set_min_width(Length::Number(0.0))
+            .set_align_items(AlignItems::Start);
+        let code_h: NodeId = ctx.scroll_view(code_h_st);
+        let code_body: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(1800.0))
+                .height(Length::Number(2000.0))
+                .flex_shrink(0.0)
+                .background(Color::hex(0x0F172A)),
+        );
+        ctx.append(code_h, code_body);
+        ctx.append_many(body_row, &[gutter, code_h]);
+        ctx.append(scroll_v, body_row);
+        sv_out.set(scroll_v);
+        ch_out.set(code_h);
+        scroll_v
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("initial layout");
+    let scroll_v: NodeId = scroll_v_cell.get();
+    let code_h: NodeId = code_h_cell.get();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(280.0, 150.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("hover settle");
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(20.5, 22.5)));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("diag trackpad 1");
+    let off_v_1: Point = read_scroll_offset(&app, scroll_v);
+    let off_h_1: Point = read_scroll_offset(&app, code_h);
+    assert!(
+        off_v_1.get_y() > 10.0 && off_h_1.get_x() > 10.0,
+        "split-axis diagonal trackpad (20.5, 22.5) must scroll both Y and X together: v={off_v_1:?} h={off_h_1:?}"
+    );
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(22.5, 20.5)));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("diag trackpad 2");
+    let off_v_2: Point = read_scroll_offset(&app, scroll_v);
+    let off_h_2: Point = read_scroll_offset(&app, code_h);
+    assert!(
+        off_v_2.get_y() > off_v_1.get_y() + 10.0 && off_h_2.get_x() > off_h_1.get_x() + 10.0,
+        "split-axis diagonal trackpad (22.5, 20.5) must scroll both X and Y together: before=({off_v_1:?},{off_h_1:?}) after=({off_v_2:?},{off_h_2:?})"
+    );
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(scroll_v, Point::new(0.0, 1700.0));
+            tree.set_scroll_offset(code_h, Point::new(1356.0, 0.0));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().expect("scrolled to corner");
+    let v_bounds: Rect = app
+        .get_scene()
+        .node_screen_bounds(scroll_v)
+        .expect("v bounds");
+    let mut dl: DisplayList = DisplayList::default();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(
+                tree,
+                Size::new(1440.0, 900.0),
+                1.0,
+                Color::hex(0xFFFFFF),
+                &mut dl,
+            );
+        },
+        (),
+    );
+    let v_thumb: Rect = dl
+        .get_commands()
+        .iter()
+        .find_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::FillRoundedRect { rect, .. }
+                if rect.get_width() <= 6.5
+                    && rect.get_height() >= 18.0
+                    && rect.get_x() >= v_bounds.right() - 10.0
+                    && rect.right() <= v_bounds.right() =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        })
+        .expect("vertical scrollbar thumb");
+    let h_thumb: Rect = dl
+        .get_commands()
+        .iter()
+        .find_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::FillRoundedRect { rect, color, .. }
+                if rect.get_height() <= 7.5
+                    && rect.get_width() >= 18.0
+                    && color.get_alpha() >= 100
+                    && rect.get_y() >= v_bounds.bottom() - 12.0
+                    && rect.bottom() <= v_bounds.bottom() =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        })
+        .expect("child horizontal scrollbar thumb");
+    assert!(
+        h_thumb.right() <= v_thumb.get_x() - 2.0,
+        "child horizontal scrollbar thumb must reserve bottom-right corner clearance away from vertical ancestor thumb: h_thumb={h_thumb:?} v_thumb={v_thumb:?}"
+    );
+    let h_before_x: f32 = read_scroll_offset(&app, code_h).get_x();
+    let h_grab_x: f32 = h_thumb.right() - 1.0;
+    let h_grab_y: f32 = v_bounds.bottom() - 3.0;
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(h_grab_x, h_grab_y),
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    assert_eq!(app.active_gesture(), ActiveGesture::ScrollbarDrag(code_h));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("corner hold 1");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("corner hold 2");
+    assert!(
+        (read_scroll_offset(&app, code_h).get_x() - h_before_x).abs() <= 0.01,
+        "grabbing right edge of corner-inset child horizontal thumb must hit thumb with 0.0px jump"
+    );
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(h_grab_x, h_grab_y),
+    ));
+}
+
+#[test]
+fn split_axis_partner_discovery_handles_direct_nested_hidden_non_interactive_and_unpaired() {
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(600, 420).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("split axis variants app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let direct_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let direct_h_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let nested_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let nested_h_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let hidden_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let none_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let solo_h_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let dv_out: Rc<Cell<NodeId>> = Rc::clone(&direct_v_cell);
+    let dh_out: Rc<Cell<NodeId>> = Rc::clone(&direct_h_cell);
+    let nv_out: Rc<Cell<NodeId>> = Rc::clone(&nested_v_cell);
+    let nh_out: Rc<Cell<NodeId>> = Rc::clone(&nested_h_cell);
+    let hv_out: Rc<Cell<NodeId>> = Rc::clone(&hidden_v_cell);
+    let ev_out: Rc<Cell<NodeId>> = Rc::clone(&none_v_cell);
+    let sh_out: Rc<Cell<NodeId>> = Rc::clone(&solo_h_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(600.0))
+                .height(Length::Number(420.0)),
+        );
+        let row1: NodeId = ctx.view(
+            Style::default()
+                .row()
+                .width(Length::Number(600.0))
+                .height(Length::Number(140.0)),
+        );
+        let direct_v: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(180.0))
+                .height(Length::Number(140.0)),
+        );
+        let direct_h: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(180.0))
+                .height(Length::Number(600.0))
+                .flex_shrink(0.0),
+        );
+        let direct_wide: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(800.0))
+                .height(Length::Number(600.0))
+                .flex_shrink(0.0),
+        );
+        ctx.append(direct_h, direct_wide);
+        ctx.append(direct_v, direct_h);
+        let nested_v: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(180.0))
+                .height(Length::Number(140.0)),
+        );
+        let outer_row: NodeId = ctx.view(
+            Style::default()
+                .row()
+                .width(Length::Number(180.0))
+                .height(Length::Number(600.0))
+                .flex_shrink(0.0),
+        );
+        let mut hid_grand_st: Style = Style::default()
+            .width(Length::Number(10.0))
+            .height(Length::Number(600.0));
+        let _: &mut LayoutStyle = hid_grand_st.get_mut_layout().set_display(Display::None);
+        let hid_grand: NodeId = ctx.view(hid_grand_st);
+        let mut none_grand_st: Style = Style::default()
+            .width(Length::Number(10.0))
+            .height(Length::Number(600.0));
+        let _: &mut PaintStyle = none_grand_st
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::None);
+        let none_grand: NodeId = ctx.view(none_grand_st);
+        let inner_row: NodeId = ctx.view(
+            Style::default()
+                .row()
+                .width(Length::Number(170.0))
+                .height(Length::Number(600.0))
+                .flex_shrink(0.0),
+        );
+        let mut hid_leaf_st: Style = Style::default()
+            .width(Length::Number(10.0))
+            .height(Length::Number(600.0));
+        let _: &mut LayoutStyle = hid_leaf_st.get_mut_layout().set_display(Display::None);
+        let hid_leaf: NodeId = ctx.view(hid_leaf_st);
+        let mut none_leaf_st: Style = Style::default()
+            .width(Length::Number(10.0))
+            .height(Length::Number(600.0));
+        let _: &mut PaintStyle = none_leaf_st
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::None);
+        let none_leaf: NodeId = ctx.view(none_leaf_st);
+        let nested_h: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(160.0))
+                .height(Length::Number(600.0))
+                .flex_shrink(0.0),
+        );
+        let nested_wide: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(900.0))
+                .height(Length::Number(600.0))
+                .flex_shrink(0.0),
+        );
+        ctx.append(nested_h, nested_wide);
+        ctx.append_many(inner_row, &[hid_leaf, none_leaf, nested_h]);
+        ctx.append_many(outer_row, &[hid_grand, none_grand, inner_row]);
+        ctx.append(nested_v, outer_row);
+        let solo_h: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(180.0))
+                .height(Length::Number(140.0))
+                .stop_scroll_propagation(true),
+        );
+        let solo_wide: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(700.0))
+                .height(Length::Number(100.0))
+                .flex_shrink(0.0),
+        );
+        ctx.append(solo_h, solo_wide);
+        ctx.append_many(row1, &[direct_v, nested_v, solo_h]);
+        let row2: NodeId = ctx.view(
+            Style::default()
+                .row()
+                .width(Length::Number(600.0))
+                .height(Length::Number(140.0)),
+        );
+        let hidden_v: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(180.0))
+                .height(Length::Number(140.0)),
+        );
+        let mut hidden_child_st: Style = Style::default()
+            .width(Length::Number(180.0))
+            .height(Length::Number(600.0));
+        let _: &mut LayoutStyle = hidden_child_st.get_mut_layout().set_display(Display::None);
+        let hidden_child: NodeId = ctx.view(hidden_child_st);
+        ctx.append(hidden_v, hidden_child);
+        let none_v: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(180.0))
+                .height(Length::Number(140.0)),
+        );
+        let mut none_child_st: Style = Style::default()
+            .width(Length::Number(180.0))
+            .height(Length::Number(600.0))
+            .flex_shrink(0.0);
+        let _: &mut PaintStyle = none_child_st
+            .get_mut_paint()
+            .set_pointer_events(PointerEvents::None);
+        let none_child: NodeId = ctx.view(none_child_st);
+        ctx.append(none_v, none_child);
+        ctx.append_many(row2, &[hidden_v, none_v]);
+        ctx.append_many(root, &[row1, row2]);
+        dv_out.set(direct_v);
+        dh_out.set(direct_h);
+        nv_out.set(nested_v);
+        nh_out.set(nested_h);
+        hv_out.set(hidden_v);
+        ev_out.set(none_v);
+        sh_out.set(solo_h);
+        root
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("layout variants");
+    let direct_v: NodeId = direct_v_cell.get();
+    let direct_h: NodeId = direct_h_cell.get();
+    let nested_v: NodeId = nested_v_cell.get();
+    let nested_h: NodeId = nested_h_cell.get();
+    let none_v: NodeId = none_v_cell.get();
+    let solo_h: NodeId = solo_h_cell.get();
+    assert_ne!(hidden_v_cell.get(), NodeId::default());
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, 90.0, 90.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(1, 30.0, 30.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(1, 30.0, 30.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("direct 2d");
+    assert!(read_scroll_offset(&app, direct_v).get_y() > 20.0);
+    assert!(read_scroll_offset(&app, direct_h).get_x() > 20.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(2, 270.0, 90.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(2, 210.0, 30.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(2, 210.0, 30.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("nested 2d");
+    assert!(read_scroll_offset(&app, nested_v).get_y() > 20.0);
+    assert!(read_scroll_offset(&app, nested_h).get_x() > 20.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(3, 450.0, 90.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(3, 390.0, 40.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(3, 390.0, 40.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("solo h");
+    assert!(read_scroll_offset(&app, solo_h).get_x() > 20.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(4, 270.0, 210.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(4, 220.0, 160.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(4, 220.0, 160.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("none child v");
+    assert!(read_scroll_offset(&app, none_v).get_y() > 15.0);
+}
+
+#[test]
+fn unfocused_keydown_routes_to_active_modal_portal_and_blocks_root_leak() {
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 300).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("modal keydown app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let root_hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let modal_hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let modal_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let rh: Rc<Cell<u32>> = Rc::clone(&root_hits);
+    let mh: Rc<Cell<u32>> = Rc::clone(&modal_hits);
+    let mc: Rc<Cell<NodeId>> = Rc::clone(&modal_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(400.0))
+                .height(Length::Number(300.0)),
+        );
+        let rh_cb: Rc<Cell<u32>> = Rc::clone(&rh);
+        ctx.on_key(root, move |_: &Event| {
+            rh_cb.set(rh_cb.get() + 1);
+        });
+        let mut portal_st: Style = Style::default()
+            .column()
+            .width(Length::Number(400.0))
+            .height(Length::Number(300.0));
+        let _: &mut LayoutStyle = portal_st
+            .get_mut_layout()
+            .set_position(Position::Fixed)
+            .set_z_index(1200);
+        let portal: NodeId = ctx.portal(portal_st);
+        let modal_box: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(300.0))
+                .height(Length::Number(200.0)),
+        );
+        let mut a11y: A11yProps = A11yProps::new(A11yRole::Dialog, "Modal".to_string());
+        a11y.set_modal(true);
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(modal_box) {
+                    let _: &mut SceneNode = node.set_a11y(Some(a11y));
+                }
+            },
+            (),
+        );
+        let mh_cb: Rc<Cell<u32>> = Rc::clone(&mh);
+        ctx.on_key(modal_box, move |_: &Event| {
+            mh_cb.set(mh_cb.get() + 1);
+        });
+        ctx.append(portal, modal_box);
+        ctx.append(root, portal);
+        mc.set(modal_box);
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("modal frame");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowDown, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("modal key frame");
+    assert_eq!(modal_hits.get(), 1);
+    assert_eq!(root_hits.get(), 0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(modal_cell.get()) {
+                node.get_mut_handlers().set_on_key_down(None);
+            }
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowDown, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("portal boundary key frame");
+    assert_eq!(modal_hits.get(), 1);
+    assert_eq!(root_hits.get(), 0);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(
+            KeyCode::Character('k'),
+            *Modifiers::default().set_ctrl(true),
+            false,
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("ctrl+k global shortcut frame");
+    assert_eq!(root_hits.get(), 1);
+}

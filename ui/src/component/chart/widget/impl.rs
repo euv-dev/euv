@@ -385,6 +385,13 @@ impl EuvEChart {
         let has_header: bool = init_has_title || show_toolbox;
         let inline_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
         let inline_scroll_paint: Rc<Cell<NodeId>> = Rc::clone(&inline_scroll_cell);
+        let inline_canvas_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let inline_canvas_paint: Rc<Cell<NodeId>> = Rc::clone(&inline_canvas_cell);
+        let inline_base_min: Rc<Cell<Size>> = Rc::new(Cell::new(min_content_sz));
+        let inline_base_min_paint: Rc<Cell<Size>> = Rc::clone(&inline_base_min);
+        let inline_zoom_sig: Signal<f32> = Signal::new(1.0);
+        let lazy_sized_cell: Rc<Cell<bool>> = Rc::new(Cell::new(option_loader.is_none()));
+        let lazy_sized_paint: Rc<Cell<bool>> = Rc::clone(&lazy_sized_cell);
         let scene_inline_paint: SceneHandle = ctx.get_scene().clone();
         let paint_opt_rc: Rc<LazyChartOption> = Rc::clone(&static_opt_rc);
         let paint_res: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(&last_render);
@@ -477,6 +484,25 @@ impl EuvEChart {
                 Some(sig) => sig.get_untracked(),
                 None => paint_opt_rc.resolve_clone(),
             };
+            if !lazy_sized_paint.replace(true) {
+                let resolved_min: Size = compute_chart_min_content_size(&opt_snapshot);
+                inline_base_min_paint.set(resolved_min);
+                let cv_id: NodeId = inline_canvas_paint.get();
+                let sc_id: NodeId = inline_scroll_paint.get();
+                if cv_id != NodeId::default() {
+                    let cur_zoom: f32 = inline_zoom_sig.get_untracked();
+                    scene_inline_paint.mutate(move |tree: &mut SceneTree| {
+                        apply_inline_chart_canvas_size_in_tree(
+                            tree,
+                            cv_id,
+                            sc_id,
+                            resolved_min,
+                            height,
+                            cur_zoom,
+                        );
+                    });
+                }
+            }
             let canvas_opt: EuvChartOption = opt_snapshot.without_title();
             let mut scratch: DisplayList = DisplayList::default();
             scratch.reset(display_list.get_viewport(), scale_factor);
@@ -727,10 +753,87 @@ impl EuvEChart {
             vec![wrapper]
         };
         let mut toolbox_nodes: Vec<NodeId> = Vec::new();
+        let mut inline_zoom_group_opt: Option<NodeId> = None;
+        let mut inline_zoom_reset_txt_opt: Option<NodeId> = None;
         if show_toolbox && let Some(tb) = toolbox_cfg.as_ref() {
+            let on_inline_zoom_out = move |_: &Event| {
+                let _: bool = {
+                    if let Some(mut updated_value) = inline_zoom_sig.try_get_untracked() {
+                        updated_value = (updated_value - ECHART_ZOOM_STEP)
+                            .clamp(ECHART_ZOOM_MIN, ECHART_ZOOM_MAX);
+                        inline_zoom_sig.set(updated_value)
+                    } else {
+                        false
+                    }
+                };
+            };
+            let on_inline_zoom_in = move |_: &Event| {
+                let _: bool = {
+                    if let Some(mut updated_value) = inline_zoom_sig.try_get_untracked() {
+                        updated_value = (updated_value + ECHART_ZOOM_STEP)
+                            .clamp(ECHART_ZOOM_MIN, ECHART_ZOOM_MAX);
+                        inline_zoom_sig.set(updated_value)
+                    } else {
+                        false
+                    }
+                };
+            };
+            let inline_scroll_reset: Rc<Cell<NodeId>> = Rc::clone(&inline_scroll_cell);
+            let scene_inline_reset: WeakSceneHandle = ctx.get_scene().downgrade();
+            let on_inline_zoom_reset = move |_: &Event| {
+                let _: bool = inline_zoom_sig.set_if_changed(1.0);
+                let sc_id: NodeId = inline_scroll_reset.get();
+                scene_inline_reset.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.set_scroll_offset(sc_id, Point::default());
+                    },
+                    (),
+                );
+            };
+            let (in_zoom_out, _): (NodeId, NodeId) =
+                EuvFullscreenButton::mount_toolbar_label_button(
+                    base_tokens,
+                    ECHART_ZOOM_MINUS,
+                    ECHART_BUTTON_ZOOM_OUT,
+                    (false, true),
+                    on_inline_zoom_out,
+                );
+            let (in_zoom_reset, in_zoom_reset_txt): (NodeId, NodeId) =
+                EuvFullscreenButton::mount_toolbar_label_button(
+                    base_tokens,
+                    ECHART_ZOOM_INIT_LABEL,
+                    ECHART_BUTTON_ZOOM_RESET,
+                    (true, false),
+                    on_inline_zoom_reset,
+                );
+            let (in_zoom_in, _): (NodeId, NodeId) = EuvFullscreenButton::mount_toolbar_label_button(
+                base_tokens,
+                ECHART_ZOOM_PLUS,
+                ECHART_BUTTON_ZOOM_IN,
+                (false, true),
+                on_inline_zoom_in,
+            );
+            let zoom_group_st: Style = style! {
+                Flex::Shrink(FlexFactor::None)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+            };
+            let zoom_group: NodeId = view! {
+                row {
+                    style: zoom_group_st
+                    { in_zoom_out }
+                    { in_zoom_reset }
+                    { in_zoom_in }
+                }
+            };
+            inline_zoom_group_opt = Some(zoom_group);
+            inline_zoom_reset_txt_opt = Some(in_zoom_reset_txt);
+            toolbox_nodes.push(zoom_group);
             if tb.get_restore() {
                 let r_opt: Rc<LazyChartOption> = Rc::clone(&static_opt_rc);
                 let z_cb: Option<Rc<dyn Fn(f32, f32)>> = on_zoom_change.clone();
+                let restore_scroll_cell: Rc<Cell<NodeId>> = Rc::clone(&inline_scroll_cell);
+                let restore_scene: WeakSceneHandle = ctx.get_scene().downgrade();
                 let on_restore = move |_: &Event| {
                     let cur_opt: EuvChartOption = match opt_sig_opt {
                         Some(sig) => sig.get_untracked(),
@@ -739,6 +842,14 @@ impl EuvEChart {
                     let restored: EuvChartState = EuvChartState::from_option(&cur_opt);
                     let s_pct: f32 = restored.get_zoom_start_pct();
                     let e_pct: f32 = restored.get_zoom_end_pct();
+                    let _: bool = inline_zoom_sig.set_if_changed(1.0);
+                    let sc_id: NodeId = restore_scroll_cell.get();
+                    restore_scene.with_write(
+                        |tree: &mut SceneTree| {
+                            tree.set_scroll_offset(sc_id, Point::default());
+                        },
+                        (),
+                    );
                     let _: bool = hover_pos_sig.set_if_changed(None);
                     let _: bool = state_sig.set(restored);
                     if let Some(callback_fn) = z_cb.as_ref() {
@@ -1466,6 +1577,7 @@ impl EuvEChart {
             }
         };
         inline_scroll_cell.set(chart_scroll);
+        inline_canvas_cell.set(chart_canvas);
         let scene_inline_scroll: WeakSceneHandle = ctx.get_scene().downgrade();
         ctx.on_scroll(chart_scroll, move |_: &Event| {
             scene_inline_scroll.mark_dirty(chart_canvas, DIRTY_PAINT);
@@ -1650,8 +1762,36 @@ impl EuvEChart {
                     (),
                 );
             });
+            let scene_inline_zoom: SceneHandle = scene_dirty.clone();
+            let base_min_zoom: Rc<Cell<Size>> = Rc::clone(&inline_base_min);
+            let mounted_inline_zoom: Cell<bool> = Cell::new(false);
+            let _: Effect = Effect::new(move || {
+                let cur_z: f32 = inline_zoom_sig.get();
+                if !mounted_inline_zoom.replace(true) {
+                    return;
+                }
+                let pct_label: String = format!("{}%", (cur_z * 100.0).round() as u32);
+                let cur_min: Size = base_min_zoom.get();
+                scene_inline_zoom.with_write(
+                    |tree: &mut SceneTree| {
+                        apply_inline_chart_canvas_size_in_tree(
+                            tree,
+                            chart_canvas,
+                            chart_scroll,
+                            cur_min,
+                            height,
+                            cur_z,
+                        );
+                        if let Some(txt_id) = inline_zoom_reset_txt_opt {
+                            tree.set_text(txt_id, pct_label);
+                        }
+                    },
+                    (),
+                );
+            });
             if let Some(sig) = opt_sig_opt {
                 let scene_opt: SceneHandle = scene_dirty.clone();
+                let base_min_opt: Rc<Cell<Size>> = Rc::clone(&inline_base_min);
                 let mounted_opt_effect: Cell<bool> = Cell::new(false);
                 let _: Effect = Effect::new(move || {
                     let cur_opt: EuvChartOption = sig.get();
@@ -1659,6 +1799,7 @@ impl EuvEChart {
                         return;
                     }
                     let next_min: Size = compute_chart_min_content_size(&cur_opt);
+                    base_min_opt.set(next_min);
                     let next_show_tb: bool =
                         cur_opt.toolbox_opt().is_some_and(EuvChartToolbox::get_show);
                     let (next_title, next_sub, next_align, next_has_title): (
@@ -1727,22 +1868,14 @@ impl EuvEChart {
                                     .set_align(next_align);
                             }
                             tree.set_text(subtext_txt_node, next_sub);
-                            if let Some(item_count_cur) = tree.get_node_mut(chart_canvas) {
-                                let next_eff_h: f32 = match height {
-                                    Length::Number(explicit_h)
-                                        if next_min.get_height() <= 240.0 =>
-                                    {
-                                        next_min.get_height().min(explicit_h.max(120.0))
-                                    }
-                                    _ => next_min.get_height(),
-                                };
-                                item_count_cur
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_min_width(Length::Number(next_min.get_width()))
-                                    .set_min_height(Length::Number(next_eff_h));
-                            }
-                            tree.mark_dirty(chart_canvas, dirty_l | DIRTY_PAINT);
+                            apply_inline_chart_canvas_size_in_tree(
+                                tree,
+                                chart_canvas,
+                                chart_scroll,
+                                next_min,
+                                height,
+                                inline_zoom_sig.get_untracked(),
+                            );
                         },
                         (),
                     );
@@ -1817,6 +1950,20 @@ impl EuvEChart {
                     return;
                 }
                 if is_open {
+                    if let Some(zoom_grp) = inline_zoom_group_opt {
+                        scene_fs.with_write(
+                            |tree: &mut SceneTree| {
+                                if let Some(gn) = tree.get_node_mut(zoom_grp) {
+                                    let _: &mut LayoutStyle = gn
+                                        .get_mut_style()
+                                        .get_mut_layout()
+                                        .set_display(Display::None);
+                                    tree.mark_dirty(zoom_grp, DIRTY_LAYOUT | DIRTY_PAINT);
+                                }
+                            },
+                            (),
+                        );
+                    }
                     in_enter_guard.set(true);
                     saw_global_reset.set(false);
                     saw_ctx_reset.set(false);
@@ -1877,6 +2024,20 @@ impl EuvEChart {
                     in_enter_guard.set(false);
                     Context::notify_frame_needed();
                 } else {
+                    if let Some(zoom_grp) = inline_zoom_group_opt {
+                        scene_fs.with_write(
+                            |tree: &mut SceneTree| {
+                                if let Some(gn) = tree.get_node_mut(zoom_grp) {
+                                    let _: &mut LayoutStyle = gn
+                                        .get_mut_style()
+                                        .get_mut_layout()
+                                        .set_display(Display::Flex);
+                                    tree.mark_dirty(zoom_grp, DIRTY_LAYOUT | DIRTY_PAINT);
+                                }
+                            },
+                            (),
+                        );
+                    }
                     in_enter_guard.set(false);
                     if fs_acquired.replace(false) {
                         exit_fullscreen();

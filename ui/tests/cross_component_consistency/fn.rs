@@ -2317,25 +2317,26 @@ fn scroll_area_and_app_drop_release_scene_handle_without_rc_cycle() {
     let ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
     let sentinel: Rc<u8> = Rc::new(1);
     let weak_sentinel: Weak<u8> = Rc::downgrade(&sentinel);
-    let (area, scroll_handler): (NodeId, EventHandler) = Context::with(ctx.clone(), || {
+    let area: NodeId = Context::with(ctx.clone(), || {
         let child: NodeId = view! { text { "Scroll Item" } };
         let mut child_ctx: Context = Context::current();
         child_ctx.on_click(child, move |_: &Event| {
             let _: u8 = *sentinel;
         });
         let scroll_id: NodeId = EuvScrollArea::new(tokens).child(child).mount();
-        let handler: EventHandler = child_ctx.get_scene().with_read(
+        let has_scroll_handler: bool = child_ctx.get_scene().with_read(
             |tree: &SceneTree| {
                 tree.get_node(scroll_id)
                     .and_then(|node: &SceneNode| {
                         node.get_handlers()
                             .handler_for(&EventKind::Scroll(Point::default()))
                     })
-                    .unwrap()
+                    .is_some()
             },
-            Rc::new(RefCell::new(|_: &Event| {})),
+            true,
         );
-        (scroll_id, handler)
+        assert!(!has_scroll_handler);
+        scroll_id
     });
     assert_eq!(scene.strong_count(), 2);
     scene.with_write(
@@ -2344,10 +2345,7 @@ fn scroll_area_and_app_drop_release_scene_handle_without_rc_cycle() {
         },
         (),
     );
-    if let Ok(mut cb) = scroll_handler.try_borrow_mut() {
-        cb(&Event::new(area, EventKind::Scroll(Point::default())));
-    }
-    let clamped: Point = scene.with_read(
+    let preserved: Point = scene.with_read(
         |tree: &SceneTree| {
             tree.get_node(area)
                 .map(|node: &SceneNode| node.get_layout_box().get_scroll_offset())
@@ -2355,15 +2353,12 @@ fn scroll_area_and_app_drop_release_scene_handle_without_rc_cycle() {
         },
         Point::default(),
     );
-    assert!((clamped.get_x() - 0.0).abs() <= 0.01);
+    assert!((preserved.get_x() - 42.0).abs() <= 0.01);
+    assert!((preserved.get_y() - 90.0).abs() <= 0.01);
     drop(ctx);
     drop(scene);
     assert!(weak_scene.upgrade().is_none());
     assert!(weak_sentinel.upgrade().is_none());
-    if let Ok(mut cb) = scroll_handler.try_borrow_mut() {
-        cb(&Event::new(area, EventKind::Scroll(Point::default())));
-    }
-    drop(scroll_handler);
     ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);

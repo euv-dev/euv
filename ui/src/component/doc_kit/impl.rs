@@ -400,6 +400,22 @@ impl EuvDocPager {
         self
     }
 
+    /// Overrides the viewport width breakpoint (in logical pixels) below which pager cards stack vertically.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source documentation pager.
+    /// - `f32` - Minimum viewport width in logical pixels for the side-by-side 2-column layout.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated documentation pager.
+    #[must_use]
+    pub fn stack_breakpoint(mut self, breakpoint: f32) -> Self {
+        self.set_stack_breakpoint(Some(breakpoint));
+        self
+    }
+
     /// Resolves `(card_bg, border_color, title_fg, meta_fg)` for a documentation pager card.
     ///
     /// # Arguments
@@ -687,7 +703,10 @@ impl EuvDocPager {
         let tokens: ThemeTokens = self.get_tokens();
         let active_route: Signal<String> = self.get_active_route();
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
-        let init_wide: bool = vp_sig.get_untracked().get_width() >= DOC_PAGER_WIDE_BREAKPOINT;
+        let breakpoint: f32 = self
+            .get_stack_breakpoint()
+            .unwrap_or(DOC_PAGER_WIDE_BREAKPOINT);
+        let init_wide: bool = vp_sig.get_untracked().get_width() >= breakpoint;
         let Self {
             prev,
             next,
@@ -787,7 +806,7 @@ impl EuvDocPager {
         let prev_wide: Cell<bool> = Cell::new(init_wide);
         let (bp_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
-                let is_wide: bool = vp_sig.get().get_width() >= DOC_PAGER_WIDE_BREAKPOINT;
+                let is_wide: bool = vp_sig.get().get_width() >= breakpoint;
                 let was_wide: bool = prev_wide.replace(is_wide);
                 if is_wide == was_wide {
                     return;
@@ -797,7 +816,10 @@ impl EuvDocPager {
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         if let Some(item_count) = tree.get_node_mut(root) {
                             let lay: &mut LayoutStyle = item_count.get_mut_style().get_mut_layout();
+                            let next_gap: f32 = if is_wide { SPACE_MD } else { SPACE_SM };
                             lay.set_grid_columns(if is_wide { 2 } else { 1 });
+                            lay.set_row_gap(next_gap);
+                            lay.set_column_gap(next_gap);
                             tree.mark_dirty(root, dirty_l | DIRTY_PAINT);
                         }
                         for &spacer_id in spacer_slots.iter() {

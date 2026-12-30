@@ -1,6 +1,6 @@
 ---
 title: Blender 3D Pipeline, Hardware PBR & Asset Streaming
-order: 5
+order: 6
 section: guide
 tagline: Pure-Rust .blend/.glb/.euv3d v2 import, hardware GPU EuvViewport3D PBR rendering, zero-copy .euvpak mmap VFS, and frame-budgeted progressive mipmap streaming.
 ---
@@ -33,8 +33,8 @@ euv blender inspect assets/character.blend
 # Cook .blend or .glb into a quantized .euv3d v2 package with LOD0..LOD3 & meshlets
 euv blender cook assets/character.blend --output dist/character.euv3d
 
-# Pack textures (with contiguous mip-tails) and cooked meshes into a 64B-aligned .euvpak VFS bundle
-euv blender pack dist/assets/ --output dist/world.euvpak
+# Pack cooked scenes and texture files (with contiguous mip-tails) into a 64B-aligned .euvpak VFS bundle
+euv blender pack dist/character.euv3d assets/albedo.ktx2 --output dist/world.euvpak
 
 # Stream live scene deltas from a local studio session over SSE
 euv blender live-sync --port 9877

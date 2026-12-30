@@ -53,6 +53,26 @@ impl EuvJsonTree {
         self
     }
 
+    /// Caps the maximum logical rows viewport height in pixels for vertical scrolling.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Maximum logical viewport height in pixels (clamped to `>= 48.0`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated JSON tree.
+    #[must_use]
+    pub fn max_height(mut self, height_px: f32) -> Self {
+        let sanitized: Option<f32> = if height_px.is_finite() && height_px > 0.0 {
+            Some(height_px.max(48.0))
+        } else {
+            None
+        };
+        let _: &mut Self = self.set_max_height(sanitized);
+        self
+    }
+
     /// Registers a callback invoked when the user copies a node JSONPath or value.
     ///
     /// # Arguments
@@ -102,11 +122,15 @@ impl EuvJsonTree {
         let Self {
             source,
             title,
+            max_height,
             style,
             parts,
             on_copy,
             ..
         } = self;
+        let resolved_max_height: f32 = max_height
+            .unwrap_or(JSON_VIRTUAL_DEFAULT_VIEWPORT_HEIGHT)
+            .max(48.0);
         let root_ov: Option<Style> = parts.root_override(*style);
         let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
         let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
@@ -246,7 +270,9 @@ impl EuvJsonTree {
         };
         let rows_host_st: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Height::Max(Length::Number(resolved_max_height))
             Flex::Direction(FlexDirection::Column)
+            Flex::AlignItems(AlignItems::Start)
             Space::Gap(Length::Number(0.0))
             Space::Padding(Edges::symmetric(SPACE_XS, 0.0))
             Layout::Overflow(Overflow::Scroll)
@@ -356,7 +382,7 @@ impl EuvJsonTree {
                         style: divider_st
                     }
                 }
-                column {
+                scroll {
                     node_ref: rows_host
                     style: rows_host_st
                     role: A11yRole::Tree
@@ -366,6 +392,9 @@ impl EuvJsonTree {
         let handle_scroll_read: SceneHandle = ctx.get_scene().clone();
         ctx.on_scroll(rows_host, move |ui_event: &Event| {
             if let EventKind::Scroll(delta) = ui_event.get_kind() {
+                if delta.get_y().abs() <= 0.0001 {
+                    return;
+                }
                 let total_rows: usize = flat_rows_memo.get().len();
                 if total_rows <= JSON_VIRTUAL_THRESHOLD {
                     return;
@@ -374,14 +403,14 @@ impl EuvJsonTree {
                     |tree: &SceneTree| -> f32 {
                         tree.node_screen_bounds(rows_host)
                             .map(|r: Rect| r.get_height())
-                            .unwrap_or(JSON_VIRTUAL_DEFAULT_VIEWPORT_HEIGHT)
+                            .unwrap_or(resolved_max_height)
                     },
-                    JSON_VIRTUAL_DEFAULT_VIEWPORT_HEIGHT,
+                    resolved_max_height,
                 );
                 let eff_vh: f32 = if vh > JSON_ROW_HEIGHT {
                     vh
                 } else {
-                    JSON_VIRTUAL_DEFAULT_VIEWPORT_HEIGHT
+                    resolved_max_height
                 };
                 let max_scroll: f32 = ((total_rows as f32) * JSON_ROW_HEIGHT - eff_vh).max(0.0);
                 let next_scroll: f32 =
@@ -400,9 +429,9 @@ impl EuvJsonTree {
                 |tree: &SceneTree| -> f32 {
                     tree.node_screen_bounds(rows_host)
                         .map(|r: Rect| r.get_height())
-                        .unwrap_or(JSON_VIRTUAL_DEFAULT_VIEWPORT_HEIGHT)
+                        .unwrap_or(resolved_max_height)
                 },
-                JSON_VIRTUAL_DEFAULT_VIEWPORT_HEIGHT,
+                resolved_max_height,
             );
             compute_json_virtual_window(total_rows, cur_scroll, vh)
         });
@@ -609,26 +638,24 @@ impl EuvJsonTree {
                                         pal.readable_foreground_with(tag_accent, tag_bg)
                                     };
                                 let row_st: Style = style! {
-                                    Width::Size(Length::Percent(100.0))
+                                    Width::Min(Length::Percent(100.0))
                                     Height::Size(Length::Number(JSON_ROW_HEIGHT))
+                                    Flex::Shrink(FlexFactor::None)
                                     Flex::Direction(FlexDirection::Row)
                                     Flex::AlignItems(AlignItems::Center)
                                     Flex::JustifyContent(JustifyContent::SpaceBetween)
                                     Space::Gap(Length::Number(SPACE_SM))
                                     Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
                                     Paint::Background(eva_bg)
-                                    Layout::Overflow(Overflow::Hidden)
                                 }
                                 .with_overrides(row_ov);
                                 let left_st: Style = style! {
                                     Flex::Grow(FlexFactor::One)
-                                    Flex::Shrink(FlexFactor::One)
-                                    Width::Min(Length::Number(0.0))
+                                    Flex::Shrink(FlexFactor::None)
                                     Flex::AlignSelf(AlignSelf::Stretch)
                                     Flex::Direction(FlexDirection::Row)
                                     Flex::AlignItems(AlignItems::Center)
                                     Space::Gap(Length::Number(SPACE_XS))
-                                    Layout::Overflow(Overflow::Hidden)
                                 };
                                 let guide_slot_st: Style = style! {
                                     Width::Size(Length::Number(JSON_INDENT_STEP))
@@ -696,25 +723,21 @@ impl EuvJsonTree {
                                     Text::Overflow(TextOverflow::Clip)
                                 };
                                 let key_st: Style = style! {
-                                    Flex::Shrink(FlexFactor::One)
-                                    Width::Min(Length::Number(0.0))
+                                    Flex::Shrink(FlexFactor::None)
                                     Flex::AlignSelf(AlignSelf::Center)
                                     Text::Family(FontFamily::Monospace)
                                     Text::Size(Length::Number(12.0))
                                     Text::Weight(FontWeight::SemiBold)
                                     Text::Color(safe_key_fg)
-                                    Layout::Overflow(Overflow::Hidden)
-                                    Text::Overflow(TextOverflow::Ellipsis)
+                                    Text::Overflow(TextOverflow::Clip)
                                 };
                                 let val_st: Style = style! {
-                                    Flex::Shrink(FlexFactor::One)
-                                    Width::Min(Length::Number(0.0))
+                                    Flex::Shrink(FlexFactor::None)
                                     Flex::AlignSelf(AlignSelf::Center)
                                     Text::Family(FontFamily::Monospace)
                                     Text::Size(Length::Number(12.0))
                                     Text::Color(val_fg)
-                                    Layout::Overflow(Overflow::Hidden)
-                                    Text::Overflow(TextOverflow::Ellipsis)
+                                    Text::Overflow(TextOverflow::Clip)
                                 };
                                 let actions_st: Style = style! {
                                     Flex::Direction(FlexDirection::Row)

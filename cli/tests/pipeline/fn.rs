@@ -389,9 +389,13 @@ fn pipeline_cli_wires_dev_flags_hook_docs_static_override_and_check_deny_warning
     fs::create_dir_all(&docs_src).unwrap();
     fs::write(
         docs_src.join("README.md"),
-        "---\nsite:\n  title: Multi Docs\n  locales:\n    - dir: en\n      prefix: /\n      lang: en\n      label: English\n---\n\n# Hello Docs\n",
+        "---\nsite:\n  title: Multi Docs\nlocales:\n  - dir: en\n    prefix: /\n    lang: en\n    label: English\n---\n\n# Hello Docs\n",
     )
     .unwrap();
+    assert!(
+        DocSiteConfig::load(&docs_src)
+            .is_some_and(|cfg: DocSiteConfig| !cfg.get_locales().is_empty())
+    );
     let docs_cli: Cli = Cli::try_parse_from([
         "euv",
         "docs",
@@ -448,5 +452,294 @@ fn pipeline_cli_wires_dev_flags_hook_docs_static_override_and_check_deny_warning
             ..
         }
     ));
+    drop(fs::remove_dir_all(&base));
+}
+
+#[test]
+fn docs_toml_config_loading_precedence_and_scaffolded_template_work() {
+    let base: PathBuf =
+        env::temp_dir().join(format!("euv_cli_docs_toml_and_scaffold_{}", process::id()));
+    drop(fs::remove_dir_all(&base));
+    let proj: PathBuf = base.join("custom-proj");
+    let custom_src: PathBuf = proj.join("custom-docs");
+    let custom_out: PathBuf = proj.join("custom-out");
+    fs::create_dir_all(custom_src.join("guide")).unwrap();
+    fs::write(
+        proj.join("euv.toml"),
+        "[docs]\nsrc = \"custom-docs\"\nout = \"custom-out\"\ntitle = \"Toml Docs Title\"\nbase = \"/toml-base\"\nwasm = false\n",
+    )
+    .unwrap();
+    fs::write(
+        proj.join("README.md"),
+        "# Repo Root Readme\n\nIgnored by docs.src.\n",
+    )
+    .unwrap();
+    fs::write(
+        custom_src.join("README.md"),
+        "# Custom Home\n\nInside custom-docs.\n",
+    )
+    .unwrap();
+    fs::write(
+        custom_src.join("guide/intro.md"),
+        "# Intro\n\nGuide body.\n",
+    )
+    .unwrap();
+    let build_from_toml: Cli =
+        Cli::try_parse_from(["euv", "docs", "build", proj.to_str().unwrap()]).unwrap();
+    let toml_json: String = Cli::execute(&build_from_toml).unwrap();
+    assert!(toml_json.contains("\"page_count\": 2"));
+    assert!(custom_out.join("index.html").is_file());
+    let toml_index_html: String = fs::read_to_string(custom_out.join("index.html")).unwrap();
+    assert!(toml_index_html.contains("Toml Docs Title"));
+    assert!(toml_index_html.contains("/toml-base/guide/intro/"));
+    assert!(!toml_index_html.contains("Repo Root Readme"));
+    let override_out: PathBuf = base.join("override-out");
+    let build_override: Cli = Cli::try_parse_from([
+        "euv",
+        "docs",
+        "build",
+        proj.to_str().unwrap(),
+        "--out",
+        override_out.to_str().unwrap(),
+        "--title",
+        "Cli Override Title",
+        "--base",
+        "/cli-base",
+    ])
+    .unwrap();
+    let _: String = Cli::execute(&build_override).unwrap();
+    let override_html: String = fs::read_to_string(override_out.join("index.html")).unwrap();
+    assert!(override_html.contains("Cli Override Title"));
+    assert!(override_html.contains("/cli-base/guide/intro/"));
+    assert!(!override_html.contains("/toml-base/"));
+    let clear_base_out: PathBuf = base.join("clear-base-out");
+    let build_clear_base: Cli = Cli::try_parse_from([
+        "euv",
+        "docs",
+        "build",
+        proj.to_str().unwrap(),
+        "--out",
+        clear_base_out.to_str().unwrap(),
+        "--base",
+        "",
+    ])
+    .unwrap();
+    let _: String = Cli::execute(&build_clear_base).unwrap();
+    let clear_base_html: String = fs::read_to_string(clear_base_out.join("index.html")).unwrap();
+    assert!(!clear_base_html.contains("/toml-base/"));
+    let alt_src: PathBuf = proj.join("alt-docs");
+    let alt_out: PathBuf = base.join("alt-out");
+    fs::create_dir_all(&alt_src).unwrap();
+    fs::write(alt_src.join("README.md"), "# Alt Docs\n\nALT_SRC_MARKER\n").unwrap();
+    let build_alt_src: Cli = Cli::try_parse_from([
+        "euv",
+        "docs",
+        "build",
+        alt_src.to_str().unwrap(),
+        "--out",
+        alt_out.to_str().unwrap(),
+    ])
+    .unwrap();
+    let alt_json: String = Cli::execute(&build_alt_src).unwrap();
+    assert!(alt_json.contains("\"page_count\": 1"));
+    let alt_html: String = fs::read_to_string(alt_out.join("index.html")).unwrap();
+    assert!(alt_html.contains("ALT_SRC_MARKER"));
+    assert!(!alt_html.contains("Inside custom-docs."));
+    let dev_plan_toml: Cli = Cli::try_parse_from([
+        "euv",
+        "dev",
+        "--target",
+        "docs",
+        "--path",
+        proj.to_str().unwrap(),
+        "--plan",
+    ])
+    .unwrap();
+    let dev_plan_json: String = Cli::execute(&dev_plan_toml).unwrap();
+    let dev_plan_cfg: DevServerConfig = from_str::<DevServerConfig>(&dev_plan_json).unwrap();
+    assert_eq!(dev_plan_cfg.get_src_dir(), &custom_src);
+    assert_eq!(dev_plan_cfg.get_out_dir(), &custom_out);
+    assert_eq!(
+        dev_plan_cfg.try_get_title().as_deref(),
+        Some("Toml Docs Title")
+    );
+    assert_eq!(dev_plan_cfg.get_base_url(), "/toml-base");
+    assert!(!dev_plan_cfg.get_spa_fallback());
+    let scaffold_opts: ScaffoldOptions = ScaffoldOptions::new(
+        "my-docs".to_string(),
+        base.clone(),
+        ProjectTemplateArg::Docs,
+    );
+    let _: ScaffoldReport = scaffold_with_options(&scaffold_opts).unwrap();
+    let scaffold_root: PathBuf = base.join("my-docs");
+    let scaffold_build_static: Cli = Cli::try_parse_from([
+        "euv",
+        "docs",
+        "build",
+        scaffold_root.to_str().unwrap(),
+        "--static-html",
+    ])
+    .unwrap();
+    let scaffold_static_json: String = Cli::execute(&scaffold_build_static).unwrap();
+    assert!(scaffold_static_json.contains("\"page_count\": 3"));
+    assert!(scaffold_root.join("dist/docs/index.html").is_file());
+    let scaffold_home_html: String =
+        fs::read_to_string(scaffold_root.join("dist/docs/index.html")).unwrap();
+    assert!(scaffold_home_html.contains("my-docs"));
+    let scaffold_direct_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "docs",
+        scaffold_root.to_str().unwrap(),
+        "--static-html",
+    ])
+    .unwrap();
+    let scaffold_direct_json: String = Cli::execute(&scaffold_direct_cli).unwrap();
+    assert!(scaffold_direct_json.contains("\"page_count\": 3"));
+    let scaffold_wasm_build_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "docs",
+        "build",
+        scaffold_root.to_str().unwrap(),
+        "--locale",
+        "__nonexistent_locale__",
+    ])
+    .unwrap();
+    let wasm_build_err: io::Error = Cli::execute(&scaffold_wasm_build_cli).unwrap_err();
+    assert_eq!(wasm_build_err.kind(), ErrorKind::InvalidInput);
+    let scaffold_wasm_dev_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "docs",
+        "dev",
+        scaffold_root.to_str().unwrap(),
+        "--wasm",
+        "--locale",
+        "__nonexistent_locale__",
+        "--release",
+        "--port",
+        "0",
+        "--once",
+    ])
+    .unwrap();
+    let wasm_dev_err: io::Error = Cli::execute(&scaffold_wasm_dev_cli).unwrap_err();
+    assert_eq!(wasm_dev_err.kind(), ErrorKind::InvalidInput);
+    let scaffold_wasm_watch_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "docs",
+        scaffold_root.to_str().unwrap(),
+        "--watch",
+        "--wasm",
+        "--locale",
+        "__nonexistent_locale__",
+        "--port",
+        "0",
+        "--once",
+    ])
+    .unwrap();
+    let wasm_watch_err: io::Error = Cli::execute(&scaffold_wasm_watch_cli).unwrap_err();
+    assert_eq!(wasm_watch_err.kind(), ErrorKind::InvalidInput);
+    let dev_wasm_plan_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "dev",
+        "--target",
+        "docs",
+        "--path",
+        scaffold_root.to_str().unwrap(),
+        "--plan",
+    ])
+    .unwrap();
+    let dev_wasm_plan_json: String = Cli::execute(&dev_wasm_plan_cli).unwrap();
+    let dev_wasm_cfg: DevServerConfig = from_str::<DevServerConfig>(&dev_wasm_plan_json).unwrap();
+    assert_eq!(dev_wasm_cfg.get_src_dir(), &scaffold_root.join("docs"));
+    assert_eq!(dev_wasm_cfg.get_out_dir(), &scaffold_root.join("dist/docs"));
+    assert!(dev_wasm_cfg.get_spa_fallback());
+    let dev_static_plan_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "dev",
+        "--target",
+        "docs",
+        "--path",
+        scaffold_root.to_str().unwrap(),
+        "--static-html",
+        "--plan",
+    ])
+    .unwrap();
+    let dev_static_plan_json: String = Cli::execute(&dev_static_plan_cli).unwrap();
+    let dev_static_cfg: DevServerConfig =
+        from_str::<DevServerConfig>(&dev_static_plan_json).unwrap();
+    assert!(!dev_static_cfg.get_spa_fallback());
+    drop(fs::remove_dir_all(&base));
+}
+
+#[test]
+fn docs_parent_and_subcommand_flags_merge_without_silent_discard() {
+    let base: PathBuf = env::temp_dir().join(format!("euv_cli_docs_flag_merge_{}", process::id()));
+    drop(fs::remove_dir_all(&base));
+    let src: PathBuf = base.join("src");
+    let out_parent: PathBuf = base.join("out-parent");
+    let out_override: PathBuf = base.join("out-override");
+    let out_dev: PathBuf = base.join("out-dev");
+    fs::create_dir_all(src.join("guide")).unwrap();
+    fs::write(src.join("README.md"), "# Home\n\nRoot content.\n").unwrap();
+    fs::write(src.join("guide/page.md"), "# Page\n\nGuide page.\n").unwrap();
+    let parent_flags_build: Cli = Cli::try_parse_from([
+        "euv",
+        "docs",
+        "--base",
+        "/euv",
+        "--out",
+        out_parent.to_str().unwrap(),
+        "--title",
+        "Parent Flag Title",
+        "--static-html",
+        "build",
+        src.to_str().unwrap(),
+    ])
+    .unwrap();
+    let _: String = Cli::execute(&parent_flags_build).unwrap();
+    let parent_html: String = fs::read_to_string(out_parent.join("index.html")).unwrap();
+    assert!(parent_html.contains("Parent Flag Title"));
+    assert!(parent_html.contains("/euv/guide/page/"));
+    let child_override_build: Cli = Cli::try_parse_from([
+        "euv",
+        "docs",
+        "--base",
+        "/parent",
+        "--title",
+        "Parent Kept Title",
+        "--static-html",
+        "build",
+        src.to_str().unwrap(),
+        "--base",
+        "/child",
+        "--out",
+        out_override.to_str().unwrap(),
+    ])
+    .unwrap();
+    let _: String = Cli::execute(&child_override_build).unwrap();
+    let override_html: String = fs::read_to_string(out_override.join("index.html")).unwrap();
+    assert!(override_html.contains("Parent Kept Title"));
+    assert!(override_html.contains("/child/guide/page/"));
+    assert!(!override_html.contains("/parent/"));
+    let parent_flags_dev: Cli = Cli::try_parse_from([
+        "euv",
+        "docs",
+        "--base",
+        "/euv",
+        "--port",
+        "0",
+        "--once",
+        "--static-html",
+        "dev",
+        src.to_str().unwrap(),
+        "--out",
+        out_dev.to_str().unwrap(),
+    ])
+    .unwrap();
+    let dev_json: String = Cli::execute(&parent_flags_dev).unwrap();
+    let dev_report: DevServerReport = from_str::<DevServerReport>(&dev_json).unwrap();
+    assert_eq!(dev_report.get_mode(), "docs");
+    assert!(dev_report.get_hmr_url().ends_with("/euv/__euv_hmr"));
+    let dev_html: String = fs::read_to_string(out_dev.join("index.html")).unwrap();
+    assert!(dev_html.contains("/euv/__euv_hmr"));
     drop(fs::remove_dir_all(&base));
 }

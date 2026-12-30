@@ -2206,18 +2206,21 @@ fn docs_no_toc_caps_content_and_blocks_auto_expand_vertically_with_horizontal_sc
         widest_block_w <= DOCS_ARTICLE_PROSE_MAX_WIDTH + 2.0,
         "page without right TOC must keep blocks inside the {DOCS_ARTICLE_PROSE_MAX_WIDTH:.1}px prose cap (got {widest_block_w:.1}px, outlet={outlet_bounds:?})"
     );
+    let mut two_d_scroll_target: Option<(NodeId, Rect)> = None;
     for (nid, rect, max_x, max_y) in h_scroll_list.iter() {
-        assert!(
-            *max_y <= 1.0,
-            "docs block {nid:?} must auto-expand vertically with zero vertical scroll trap (max_y={max_y:.1}, max_x={max_x:.1})"
-        );
+        if *max_x > 24.0 && *max_y > 24.0 && two_d_scroll_target.is_none() {
+            two_d_scroll_target = Some((*nid, *rect));
+        }
         let right_margin: f32 = outlet_bounds.right() - rect.right();
         let left_margin: f32 = rect.get_x() - outlet_bounds.get_x();
         assert!(
             right_margin >= SPACE_MD - 1.0 && left_margin >= SPACE_MD - 1.0,
-            "expanded no-TOC block must preserve consistent left/right padding (left={left_margin:.1}, right={right_margin:.1})"
+            "capped 2D no-TOC block must preserve consistent left/right padding (left={left_margin:.1}, right={right_margin:.1})"
         );
     }
+    let (two_d_scroll_id, two_d_rect): (NodeId, Rect) = two_d_scroll_target.unwrap_or_else(|| {
+        panic!("tall and wide docs table block must expose simultaneous vertical and horizontal scrolling (list={h_scroll_list:?})")
+    });
     let (code_scroll_id, code_rect, _, _): (NodeId, Rect, f32, f32) = h_scroll_list
         .iter()
         .copied()
@@ -2249,6 +2252,32 @@ fn docs_no_toc_caps_content_and_blocks_auto_expand_vertically_with_horizontal_sc
     assert!(
         scrolled_x > 30.0,
         "horizontal wheel over docs code block must scroll horizontally (got {scrolled_x:.1})"
+    );
+    let table_probe_y: f32 = (two_d_rect.get_y() + 40.0).min(780.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(
+            two_d_rect.get_x() + two_d_rect.get_width() * 0.5,
+            table_probe_y,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(96.0, 0.0)));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 96.0)));
+    let _: FrameStats = app.step_frame().expect("table 2d scroll frame");
+    let (table_scrolled_x, table_scrolled_y): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(two_d_scroll_id)
+                .map(|n: &SceneNode| {
+                    let off: Point = n.get_layout_box().get_scroll_offset();
+                    (off.get_x(), off.get_y())
+                })
+                .unwrap_or((0.0, 0.0))
+        },
+        (0.0, 0.0),
+    );
+    assert!(
+        table_scrolled_x > 30.0 && table_scrolled_y > 30.0,
+        "wheel over tall wide docs table must scroll both horizontally and vertically (got x={table_scrolled_x:.1}, y={table_scrolled_y:.1})"
     );
     let thumb_y: f32 = code_rect.bottom() - 5.0;
     let thumb_start_x: f32 = code_rect.get_x() + 28.0;
@@ -2877,13 +2906,18 @@ fn docs_no_toc_long_code_block_scrolls_inside_capped_prose_and_mobile() {
             "---\ntitle: Hermes Configuration\norder: 6\n---\n\n> Long YAML snapshot without headings.\n\n```yaml\n",
         );
         for idx in 1..=820_usize {
-            if idx == 700 {
+            if idx % 20 == 5 {
                 yaml_body.push_str("  PATH: \"/usr/local/bin:/opt/homebrew/bin:/very/long/path/segment/one:/very/long/path/segment/two:/very/long/path/segment/three:/very/long/path/segment/four:/very/long/path/segment/five\"\n");
             } else {
                 yaml_body.push_str(&format!("  key_{idx:04}: value_{idx:04}\n"));
             }
         }
-        yaml_body.push_str("```\n");
+        yaml_body.push_str("```\n\n");
+        for para_idx in 1..=36_usize {
+            yaml_body.push_str(&format!(
+                "Follow-up prose paragraph {para_idx:02} providing outer page vertical extent so left and right margin wheel scrolling stays verifiable alongside 2D code block scrolling.\n\n"
+            ));
+        }
         let _: io::Result<()> = fs::write(tmp_dir.join("essay/public/2026/07-12.md"), &yaml_body);
         let site: DocSite = DocSite::load(&tmp_dir).expect("load no-toc site");
         let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
@@ -2909,43 +2943,69 @@ fn docs_no_toc_long_code_block_scrolls_inside_capped_prose_and_mobile() {
     let _: FrameStats = desktop_app.step_frame().expect("desktop frame 2");
     let desktop_before: Vec<(NodeId, Rect, Size, Point)> =
         collect_visible_scroll_views(&desktop_app);
-    let has_tall_page_scroll: bool =
-        desktop_before
-            .iter()
-            .any(|entry: &(NodeId, Rect, Size, Point)| {
-                entry.1.get_width() > 1000.0
-                    && entry.1.get_height() < 800.0
-                    && entry.2.get_height() > 15_000.0
-            });
-    assert!(
-        has_tall_page_scroll,
-        "desktop outer page ScrollView must report >15000px content height, got {desktop_before:?}"
-    );
-    let code_block_capped: bool =
+    let page_scroll_id: NodeId = desktop_before
+        .iter()
+        .find(|entry: &&(NodeId, Rect, Size, Point)| {
+            entry.1.get_width() > 1000.0
+                && entry.1.get_height() < 800.0
+                && entry.2.get_height() > 1400.0
+        })
+        .map(|entry: &(NodeId, Rect, Size, Point)| entry.0)
+        .unwrap_or_else(|| {
+            panic!("desktop outer page ScrollView must report >1400px content height, got {desktop_before:?}")
+        });
+    let code_scroll_entry: (NodeId, Rect, Size, Point) = desktop_before
+        .iter()
+        .copied()
+        .find(|entry: &(NodeId, Rect, Size, Point)| {
+            entry.2.get_height() > 15_000.0
+                && entry.1.get_width() <= DOCS_ARTICLE_PROSE_MAX_WIDTH + 2.0
+                && entry.1.get_width() > 700.0
+                && entry.1.get_height() < 600.0
+        })
+        .unwrap_or_else(|| {
+            panic!("no-TOC code block must expose capped vertical scroll inside desktop prose width, got {desktop_before:?}")
+        });
+    let has_code_horiz_scroll: bool =
         desktop_before
             .iter()
             .any(|entry: &(NodeId, Rect, Size, Point)| {
                 entry.2.get_width() > 1200.0
                     && entry.1.get_width() <= DOCS_ARTICLE_PROSE_MAX_WIDTH + 2.0
-                    && entry.1.get_width() > 700.0
+                    && entry.1.get_width() > 650.0
             });
     assert!(
-        code_block_capped,
-        "no-TOC code block must scroll inside the capped desktop prose width, got {desktop_before:?}"
+        has_code_horiz_scroll,
+        "no-TOC code block must also expose horizontal overflow inside capped desktop prose width, got {desktop_before:?}"
     );
+    let code_scroll_id: NodeId = code_scroll_entry.0;
+    let code_probe_pt: Point = Point::new(
+        code_scroll_entry.1.get_x() + code_scroll_entry.1.get_width() * 0.5,
+        code_scroll_entry.1.get_y() + code_scroll_entry.1.get_height() * 0.5,
+    );
+    let scroll_y_for: fn(&App, NodeId) -> f32 = |app_ref: &App, target_id: NodeId| -> f32 {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(target_id)
+                    .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                    .unwrap_or(0.0)
+            },
+            0.0,
+        )
+    };
     let desktop_wid: WindowId = desktop_app.get_window_state().get_id();
     desktop_app.dispatch_window_event(WindowEvent::PointerMove(
         desktop_wid,
-        PointerEvent::mouse(840.0, 420.0),
+        PointerEvent::mouse(code_probe_pt.get_x(), code_probe_pt.get_y()),
     ));
     for _ in 0..4_usize {
         desktop_app.dispatch_window_event(WindowEvent::Scroll(desktop_wid, Point::new(0.0, 180.0)));
         let _: FrameStats = desktop_app.step_frame().expect("desktop code wheel");
     }
-    let after_code_y: f32 = max_scroll_y(&collect_visible_scroll_views(&desktop_app));
+    let after_code_y: f32 = scroll_y_for(&desktop_app, code_scroll_id);
     assert!(
         after_code_y > 300.0,
-        "desktop wheel over code block must scroll vertically, got {after_code_y:.2}"
+        "desktop wheel over code block must scroll code block vertically, got {after_code_y:.2}"
     );
     desktop_app.dispatch_window_event(WindowEvent::PointerMove(
         desktop_wid,
@@ -2955,10 +3015,10 @@ fn docs_no_toc_long_code_block_scrolls_inside_capped_prose_and_mobile() {
         desktop_app.dispatch_window_event(WindowEvent::Scroll(desktop_wid, Point::new(0.0, 180.0)));
         let _: FrameStats = desktop_app.step_frame().expect("desktop left margin wheel");
     }
-    let after_left_margin_y: f32 = max_scroll_y(&collect_visible_scroll_views(&desktop_app));
+    let after_left_margin_y: f32 = scroll_y_for(&desktop_app, page_scroll_id);
     assert!(
-        after_left_margin_y > after_code_y + 300.0,
-        "desktop wheel over left margin must keep scrolling vertically: before={after_code_y:.2}, after={after_left_margin_y:.2}"
+        after_left_margin_y > 300.0,
+        "desktop wheel over left margin must scroll outer page vertically, got {after_left_margin_y:.2}"
     );
     desktop_app.dispatch_window_event(WindowEvent::PointerMove(
         desktop_wid,
@@ -2970,14 +3030,28 @@ fn docs_no_toc_long_code_block_scrolls_inside_capped_prose_and_mobile() {
             .step_frame()
             .expect("desktop right margin wheel");
     }
-    let after_right_margin_y: f32 = max_scroll_y(&collect_visible_scroll_views(&desktop_app));
+    let after_right_margin_y: f32 = scroll_y_for(&desktop_app, page_scroll_id);
     assert!(
         after_right_margin_y > after_left_margin_y + 300.0,
-        "desktop wheel over right margin must keep scrolling vertically: before={after_left_margin_y:.2}, after={after_right_margin_y:.2}"
+        "desktop wheel over right margin must keep scrolling outer page vertically: before={after_left_margin_y:.2}, after={after_right_margin_y:.2}"
     );
+    desktop_app.dispatch_window_event(WindowEvent::Scroll(desktop_wid, Point::new(0.0, -360.0)));
+    let _: FrameStats = desktop_app.step_frame().expect("desktop margin wheel up");
+    let after_up_y: f32 = scroll_y_for(&desktop_app, page_scroll_id);
+    assert!(
+        after_up_y < after_right_margin_y - 100.0,
+        "desktop upward wheel over margin must scroll outer page back up: before={after_right_margin_y:.2}, after={after_up_y:.2}"
+    );
+    desktop_app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(page_scroll_id, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = desktop_app.step_frame().expect("reset outer scroll");
     desktop_app.dispatch_window_event(WindowEvent::PointerMove(
         desktop_wid,
-        PointerEvent::mouse(840.0, 420.0),
+        PointerEvent::mouse(code_probe_pt.get_x(), code_probe_pt.get_y()),
     ));
     for _ in 0..3_usize {
         desktop_app.dispatch_window_event(WindowEvent::Scroll(desktop_wid, Point::new(160.0, 0.0)));
@@ -2989,11 +3063,11 @@ fn docs_no_toc_long_code_block_scrolls_inside_capped_prose_and_mobile() {
         "desktop horizontal wheel over long YAML code block must scroll horizontally, got {after_horiz_x:.2}"
     );
     desktop_app.dispatch_window_event(WindowEvent::Scroll(desktop_wid, Point::new(0.0, -360.0)));
-    let _: FrameStats = desktop_app.step_frame().expect("desktop wheel up");
-    let after_up_y: f32 = max_scroll_y(&collect_visible_scroll_views(&desktop_app));
+    let _: FrameStats = desktop_app.step_frame().expect("desktop code wheel up");
+    let after_code_up_y: f32 = scroll_y_for(&desktop_app, code_scroll_id);
     assert!(
-        after_up_y < after_right_margin_y - 100.0,
-        "desktop upward wheel must scroll back up: before={after_right_margin_y:.2}, after={after_up_y:.2}"
+        after_code_up_y < after_code_y - 100.0,
+        "desktop upward wheel over code block must scroll back up: before={after_code_y:.2}, after={after_code_up_y:.2}"
     );
     ReactiveRuntime::reset();
     let mobile_site: DocSite = build_no_toc_site("mobile_touch_wheel");
@@ -5222,5 +5296,1288 @@ fn docs_home_balanced_card_rows_equal_widths_tree_directory_and_no_post_contact_
     }
     EuvOverlayStack::clear();
     EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn docs_password_gate_enter_unlock_ja_ko_masking_and_reactive_lock_dot() {
+    for (lang, expected_btn) in [("ja-JP", "ロック解除"), ("ko-KR", "잠금 해제")] {
+        ReactiveRuntime::reset();
+        EuvOverlayStack::clear();
+        EuvFullscreenContext::reset();
+        UiThemeState::clear_provided();
+        let locked_page: DocPage = DocPage::parse_markdown(
+            "/secret/doc",
+            "Secret",
+            "---\ntitle: Secret Entry\npassword: mypass\nsummary: TopSecretSummaryText\n---\nHidden body.\n",
+        );
+        let mut site: DocSite =
+            DocSite::new("Docs".to_string(), "Docs".to_string(), vec![locked_page]);
+        site.set_lang(lang.to_string());
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+        let state: DocsViewerState = DocsViewerState::new(
+            site,
+            Signal::new("/secret/doc".to_string()),
+            Signal::new(String::new()),
+            tokens,
+        );
+        let mut cfg: AppConfig = AppConfig::default();
+        cfg.set_window(WindowConfig::default().set_size(1280, 800).clone());
+        let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+        let mut app: App = App::new(cfg).expect("localized gate app");
+        let st_mount: DocsViewerState = state.clone();
+        let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+        let _: FrameStats = app.step_frame().expect("gate frame");
+        let texts: Vec<String> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut out: Vec<String> = Vec::new();
+                collect_texts_ordered(tree, root_id, &mut out);
+                out
+            },
+            Vec::new(),
+        );
+        assert!(
+            texts.iter().any(|t: &String| t == expected_btn),
+            "password gate for {lang} must render localized button {expected_btn}, got {texts:?}"
+        );
+    }
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
+    let mut home: DocPage =
+        DocPage::parse_markdown("/", "Home", "---\nhome: true\ntitle: Home\n---\nHi.\n");
+    home.set_source_meta("README.md".to_string(), true);
+    let mut vault_idx: DocPage = DocPage::parse_markdown(
+        "/vault",
+        "Vault",
+        "---\ntitle: Vault Index\npassword: open-sesame\nsummary: ConfidentialVaultIndexSummary\n---\nVault overview.\n",
+    );
+    vault_idx.set_source_meta("vault/README.md".to_string(), true);
+    let mut vault_child: DocPage = DocPage::parse_markdown(
+        "/vault/secret",
+        "Vault",
+        "---\ntitle: Vault Secret\npassword: open-sesame\nsummary: ConfidentialChildSummary\n---\nSecretBodyRevealed.\n",
+    );
+    vault_child.set_source_meta("vault/secret.md".to_string(), false);
+    let mut pub_idx: DocPage = DocPage::parse_markdown(
+        "/public",
+        "Public",
+        "---\ntitle: Public Section\n---\nPublic intro.\n",
+    );
+    pub_idx.set_source_meta("public/README.md".to_string(), true);
+    let mut pub_locked_child: DocPage = DocPage::parse_markdown(
+        "/public/locked-item",
+        "Public",
+        "---\ntitle: Locked Item\npassword: open-sesame\nsummary: ConfidentialSectionChildSummary\n---\nUnlockedItemBody.\n",
+    );
+    pub_locked_child.set_source_meta("public/locked-item.md".to_string(), false);
+    let site: DocSite = DocSite::new(
+        "Vault Docs".to_string(),
+        "Docs".to_string(),
+        vec![home, vault_idx, vault_child, pub_idx, pub_locked_child],
+    );
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/public".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(1280, 800).clone());
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("vault app");
+    let st_mount: DocsViewerState = state.clone();
+    let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let _: FrameStats = app.step_frame().expect("public section frame");
+    let section_texts: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            collect_texts_ordered(tree, root_id, &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    assert!(
+        !section_texts
+            .iter()
+            .any(|t: &String| t.contains("ConfidentialSectionChildSummary")),
+        "locked child summary must be masked in section index grid"
+    );
+    fn count_visible_warning_dots(app_ref: &App, subtree: NodeId) -> usize {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut stack: Vec<NodeId> = vec![subtree];
+                let mut dots: usize = 0;
+                while let Some(nid) = stack.pop() {
+                    let Some(node) = tree.get_node(nid) else {
+                        continue;
+                    };
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    let b: Rect = node.get_layout_box().get_bounds();
+                    if (b.get_width() - 6.0).abs() <= 0.5 && (b.get_height() - 6.0).abs() <= 0.5 {
+                        dots += 1;
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+                dots
+            },
+            0,
+        )
+    }
+    let sidebar_root: NodeId = state.get_sidebar_root().get();
+    assert!(
+        count_visible_warning_dots(&app, sidebar_root) >= 1,
+        "sidebar must show lock dot for locked item before unlock"
+    );
+    let _: bool = state
+        .get_active_route()
+        .set_if_changed(DOCS_DIRECTORY_ROUTE.to_string());
+    let _: FrameStats = app.step_frame().expect("directory locked frame");
+    let dir_texts: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            collect_texts_ordered(tree, root_id, &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    assert!(
+        !dir_texts
+            .iter()
+            .any(|t: &String| t.contains("ConfidentialVaultIndexSummary")),
+        "locked project summary must be masked on /directory"
+    );
+    assert!(
+        count_visible_warning_dots(&app, state.get_outlet_root().get()) >= 1,
+        "/directory must display lock indicators for locked pages"
+    );
+    let _: bool = state
+        .get_active_route()
+        .set_if_changed("/vault/secret".to_string());
+    let _: FrameStats = app.step_frame().expect("vault secret locked frame");
+    let pw_input: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if tree.is_node_visible(nid) && matches!(node.get_kind(), NodeKind::Input(_)) {
+                        return Some(nid);
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("password input must be visible");
+    let pw_rect: Rect = app
+        .get_scene()
+        .node_screen_bounds(pw_input)
+        .expect("password input bounds");
+    click_point_headless(
+        &mut app,
+        Point::new(
+            pw_rect.get_x() + pw_rect.get_width() * 0.5,
+            pw_rect.get_y() + pw_rect.get_height() * 0.5,
+        ),
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "open-sesame".to_string()));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("enter unlock frame");
+    assert!(
+        state.is_password_unlocked("open-sesame"),
+        "pressing Enter inside password gate input must unlock the page"
+    );
+    let unlocked_texts: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            collect_texts_ordered(tree, root_id, &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    assert!(
+        unlocked_texts
+            .iter()
+            .any(|t: &String| t.contains("SecretBodyRevealed")),
+        "unlocked body must render after Enter submission"
+    );
+    let _: bool = state
+        .get_active_route()
+        .set_if_changed("/public".to_string());
+    let _: FrameStats = app.step_frame().expect("public unlocked sidebar frame");
+    assert_eq!(
+        count_visible_warning_dots(&app, state.get_sidebar_root().get()),
+        0,
+        "sidebar lock dot must disappear immediately upon unlocking"
+    );
+}
+
+#[test]
+fn docs_cjk_percent_decoded_history_and_subpath_routing() {
+    let home: DocPage =
+        DocPage::parse_markdown("/", "Home", "---\nhome: true\ntitle: Home\n---\nHome.\n");
+    let start: DocPage = DocPage::parse_markdown(
+        "/guide/getting-started",
+        "Guide",
+        "---\ntitle: Getting Started\n---\n## Overview\n\nBody.\n",
+    );
+    let cjk: DocPage = DocPage::parse_markdown(
+        "/指南/快速开始",
+        "指南",
+        "---\ntitle: 快速开始\n---\n## 概述\n\n内容。\n",
+    );
+    let mut site: DocSite = DocSite::new(
+        "Subpath Docs".to_string(),
+        "Docs".to_string(),
+        vec![home, start, cjk],
+    );
+    site.set_locale_prefix("/en/".to_string());
+    let (sub_route, sub_anchor): (String, Option<String>) =
+        DocsViewerState::normalize_history_target(&site, "", "/euv/guide/getting-started");
+    assert_eq!(sub_route, "/guide/getting-started");
+    assert_eq!(sub_anchor, None);
+    let (loc_sub_route, _): (String, Option<String>) = DocsViewerState::normalize_history_target(
+        &site,
+        "",
+        "/pages/docs/en/guide/getting-started",
+    );
+    assert_eq!(loc_sub_route, "/guide/getting-started");
+    let (loc_dir_route, _): (String, Option<String>) =
+        DocsViewerState::normalize_history_target(&site, "", "/pages/docs/en/directory.html");
+    assert_eq!(loc_dir_route, DOCS_DIRECTORY_ROUTE);
+    let (cjk_route, cjk_anchor): (String, Option<String>) =
+        DocsViewerState::normalize_history_target(
+            &site,
+            "#%E6%A6%82%E8%BF%B0",
+            "/euv/%E6%8C%87%E5%8D%97/%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B",
+        );
+    assert_eq!(cjk_route, "/指南/快速开始");
+    assert_eq!(cjk_anchor.as_deref(), Some("概述"));
+    let (hash_cjk_route, hash_cjk_anchor): (String, Option<String>) =
+        DocsViewerState::normalize_history_target(
+            &site,
+            "#/%E6%8C%87%E5%8D%97/%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B#%E6%A6%82%E8%BF%B0",
+            "/pages/docs/en/",
+        );
+    assert_eq!(hash_cjk_route, "/指南/快速开始");
+    assert_eq!(hash_cjk_anchor.as_deref(), Some("概述"));
+    assert_eq!(
+        DocsViewerState::resolve_site_root_from_pathname(
+            "/pages/docs/en/guide/getting-started",
+            "/en/"
+        ),
+        "/pages/docs/"
+    );
+    assert_eq!(
+        DocsViewerState::resolve_site_root_from_pathname(
+            "/pages/docs/en/guide/getting-started.html",
+            "/en/"
+        ),
+        "/pages/docs/"
+    );
+}
+
+#[test]
+fn docs_pending_scroll_restore_works_on_no_toc_and_clears_on_route_change() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
+    let long_body: String = "Long no-TOC documentation paragraph for vertical scroll restoration testing across home and article pages. ".repeat(60);
+    let home: DocPage = DocPage::parse_markdown(
+        "/",
+        "Home",
+        &format!("---\nhome: true\ntitle: Home\n---\n{long_body}\n\n{long_body}\n"),
+    );
+    let other: DocPage = DocPage::parse_markdown(
+        "/guide/other",
+        "Guide",
+        &format!("---\ntitle: Other\n---\n## Top\n\n{long_body}\n\n## Bottom\n\n{long_body}\n"),
+    );
+    let site: DocSite = DocSite::new(
+        "Restore Docs".to_string(),
+        "Docs".to_string(),
+        vec![home, other],
+    );
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let _: bool = state
+        .get_pending_scroll_restore()
+        .set_if_changed(Some((180.0, None)));
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(1280, 500).clone());
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("restore app");
+    let st_mount: DocsViewerState = state.clone();
+    let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let _: FrameStats = app.step_frame().expect("restore frame 1");
+    state.sync_post_layout_positions(app.get_scene());
+    let _: FrameStats = app.step_frame().expect("restore frame 2");
+    let home_scroll_y: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.children_vec(state.get_outlet_root().get())
+                .into_iter()
+                .filter(|nid: &NodeId| tree.is_node_visible(*nid))
+                .filter_map(|nid: NodeId| tree.get_node(nid))
+                .filter(|n: &&SceneNode| matches!(n.get_kind(), NodeKind::ScrollView))
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .fold(0.0_f32, f32::max)
+        },
+        0.0,
+    );
+    assert!(
+        home_scroll_y >= 100.0,
+        "no-TOC Home page must restore pending_scroll_restore, got scroll_y={home_scroll_y}"
+    );
+    assert_eq!(state.get_pending_scroll_restore().get_untracked(), None);
+    let _: bool = state
+        .get_pending_scroll_restore()
+        .set_if_changed(Some((240.0, Some("bottom".to_string()))));
+    let _: bool = state
+        .get_active_route()
+        .set_if_changed("/guide/other".to_string());
+    let _: FrameStats = app.step_frame().expect("route change frame");
+    assert_eq!(
+        state.get_pending_scroll_restore().get_untracked(),
+        None,
+        "in-app route change must clear pending_scroll_restore so it never bleeds"
+    );
+}
+
+#[test]
+fn docs_toc_emoji_shortcode_and_mobile_overlay_header_scroll_alignment() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
+    let filler: String = "Detailed paragraph text pushing headings far down the mobile reading viewport for TOC scroll alignment testing. ".repeat(24);
+    let md: String = format!(
+        "---\ntitle: Emoji Guide\n---\n## :rocket: Launchpad\n\n{filler}\n\n## :sparkles: Second Target\n\n{filler}\n\n## Final Section\n\n{filler}\n"
+    );
+    let page: DocPage = DocPage::parse_markdown("/guide/emoji", "Guide", &md);
+    let site: DocSite = DocSite::new("Emoji Docs".to_string(), "Docs".to_string(), vec![page]);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/guide/emoji".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(390, 844).clone());
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::with_platform(
+        cfg,
+        Box::new(HeadlessPlatform::emulating(
+            PlatformKind::Web,
+            1.0,
+            SafeAreaInsets::default(),
+        )),
+    )
+    .expect("emoji toc app");
+    let st_mount: DocsViewerState = state.clone();
+    let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let _: FrameStats = app.step_frame().expect("emoji frame 1");
+    state.sync_post_layout_positions(app.get_scene());
+    let _: FrameStats = app.step_frame().expect("emoji frame 2");
+    let toc_label: String = state.get_site().resolved_toc_label().to_string();
+    let toc_btn: Point =
+        find_visible_a11y_point(&app, toc_label.as_str()).expect("inline TOC toggle");
+    click_point_headless(&mut app, toc_btn);
+    let second_pt: Point =
+        find_visible_a11y_point(&app, ":sparkles: Second Target").expect("emoji TOC item");
+    click_point_headless(&mut app, second_pt);
+    let _: FrameStats = app.step_frame().expect("emoji scroll settle");
+    let (heading_y, scroll_content_top, scroll_y): (f32, f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut h_y: f32 = -1.0;
+            let mut sc_top: f32 = 0.0;
+            let mut sc_off: f32 = 0.0;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                    a.get_role() == A11yRole::Heading && a.get_label().contains("Second Target")
+                }) && let Some(b) = tree.node_screen_bounds(nid)
+                {
+                    h_y = b.get_y();
+                }
+            }
+            for kid in tree.children_vec(state.get_outlet_root().get()) {
+                if tree.is_node_visible(kid)
+                    && let Some(sn) = tree.get_node(kid)
+                    && matches!(sn.get_kind(), NodeKind::ScrollView)
+                    && let Some(sb) = tree.node_screen_bounds(kid)
+                {
+                    let lb: LayoutBox = sn.get_layout_box();
+                    let top_pad: f32 =
+                        (lb.get_content_bounds().get_y() - lb.get_bounds().get_y()).max(0.0);
+                    sc_top = sb.get_y() + top_pad;
+                    sc_off = lb.get_scroll_offset().get_y();
+                }
+            }
+            (h_y, sc_top, sc_off)
+        },
+        (-1.0, 0.0, 0.0),
+    );
+    assert!(
+        scroll_y > 50.0,
+        "clicking emoji shortcode TOC item must match rendered heading and scroll, got scroll_y={scroll_y}"
+    );
+    assert!(
+        scroll_content_top >= MOBILE_HEADER_HEIGHT,
+        "mobile Web overlay header must offset scroll_content_top >= {MOBILE_HEADER_HEIGHT}, got {scroll_content_top:.1}"
+    );
+    assert!(
+        heading_y >= scroll_content_top - 1.0,
+        "mobile TOC jump must land heading below overlay topbar (heading_y={heading_y:.1} < scroll_content_top={scroll_content_top:.1})"
+    );
+}
+
+#[test]
+fn docs_mobile_drawer_active_route_closes_and_dir_icon_matches_active_contrast() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
+    let mut p0: DocPage = DocPage::parse_markdown(
+        "/",
+        "Home",
+        "---\nhome: true\ntitle: Mobile Home\n---\nWelcome.\n",
+    );
+    p0.set_source_meta("index.md".to_string(), true);
+    let mut p1: DocPage = DocPage::parse_markdown(
+        "/guide/start",
+        "Guide",
+        "---\ntitle: Active Route Item\norder: 1\n---\n## Overview\n\nBody.\n",
+    );
+    p1.set_source_meta("guide/start.md".to_string(), false);
+    let mut p2: DocPage = DocPage::parse_markdown(
+        "/guide/next",
+        "Guide",
+        "---\ntitle: Next Route Item\norder: 2\n---\n## Overview\n\nBody.\n",
+    );
+    p2.set_source_meta("guide/next.md".to_string(), false);
+    let site: DocSite = DocSite::new(
+        "Mobile Docs".to_string(),
+        "Docs".to_string(),
+        vec![p0, p1, p2],
+    );
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/guide/start".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(390, 844).clone());
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("mobile drawer app");
+    let st_mount: DocsViewerState = state.clone();
+    let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let _: FrameStats = app.step_frame().expect("mobile frame");
+    let _: bool = state.get_catalog_drawer_open().set_if_changed(true);
+    for _ in 0..12_usize {
+        let _: FrameStats = app.step_game_frame(0.016).expect("drawer settle");
+    }
+    let expected_active_fg: Color = tokens
+        .get_palette()
+        .interaction_colors(InteractionRole::OutlineSurface, true, false, false)
+        .get_fg();
+    let dir_icon_color: Option<Color> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == BTN_DIRECTORY_A11Y)
+                {
+                    for child_id in tree.children_vec(nid) {
+                        if let Some(child_node) = tree.get_node(child_id)
+                            && let Some(painter) = child_node.canvas_callback()
+                        {
+                            let mut dl: DisplayList = DisplayList::default();
+                            (painter.borrow_mut())(Rect::new(0.0, 0.0, 17.0, 17.0), &mut dl);
+                            for cmd in dl.get_commands() {
+                                match cmd {
+                                    DrawCommand::Line { color, .. }
+                                    | DrawCommand::FillRoundedRect { color, .. }
+                                    | DrawCommand::Circle { color, .. } => {
+                                        return Some(*color);
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            None
+        },
+        None,
+    );
+    assert_eq!(
+        dir_icon_color,
+        Some(expected_active_fg),
+        "mobile topbar directory icon must use active foreground contrast when drawer is open"
+    );
+    let active_row_id: NodeId = state
+        .get_catalog_row_nodes()
+        .try_borrow()
+        .ok()
+        .and_then(|map: Ref<'_, HashMap<String, NodeId>>| map.get("/guide/start").copied())
+        .expect("active catalog row id registered for /guide/start");
+    let active_row_pt: Point = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                tree.node_screen_bounds(active_row_id).map(|r: Rect| {
+                    Point::new(
+                        r.get_x() + r.get_width() * 0.5,
+                        r.get_y() + r.get_height() * 0.5,
+                    )
+                })
+            },
+            None,
+        )
+        .expect("active row screen bounds inside mobile drawer");
+    click_point_headless(&mut app, active_row_pt);
+    assert!(
+        !state.get_catalog_drawer_open().get_untracked(),
+        "tapping already-active route in mobile drawer must close drawer"
+    );
+}
+
+#[test]
+fn docs_directory_filtering_repacks_grid_preserves_standalone_counts_pages_and_updates_a11y() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
+    let mut home: DocPage =
+        DocPage::parse_markdown("/", "Home", "---\nhome: true\ntitle: Home\n---\nHome.\n");
+    home.set_source_meta("README.md".to_string(), true);
+    let mut standalone: DocPage = DocPage::parse_markdown(
+        "/about",
+        "General",
+        "---\ntitle: Standalone About\n---\nAbout.\n",
+    );
+    standalone.set_source_meta("about.md".to_string(), false);
+    let mut p_idx: DocPage = DocPage::parse_markdown(
+        "/alpha",
+        "Alpha",
+        "---\ntitle: Alpha Project\n---\nIntro.\n",
+    );
+    p_idx.set_source_meta("alpha/README.md".to_string(), true);
+    let mut sub_idx: DocPage = DocPage::parse_markdown(
+        "/alpha/sub",
+        "Alpha",
+        "---\ntitle: Sub Folder\nindex: false\n---\n",
+    );
+    sub_idx.set_source_meta("alpha/sub/README.md".to_string(), true);
+    let mut d1: DocPage = DocPage::parse_markdown(
+        "/alpha/a-skip",
+        "Alpha",
+        "---\ntitle: Skip One\norder: 1\n---\nBody.\n",
+    );
+    d1.set_source_meta("alpha/a-skip.md".to_string(), false);
+    let mut d2: DocPage = DocPage::parse_markdown(
+        "/alpha/b-match",
+        "Alpha",
+        "---\ntitle: Match Zeta One\norder: 2\n---\nBody.\n",
+    );
+    d2.set_source_meta("alpha/b-match.md".to_string(), false);
+    let mut d3: DocPage = DocPage::parse_markdown(
+        "/alpha/c-skip",
+        "Alpha",
+        "---\ntitle: Skip Two\norder: 3\n---\nBody.\n",
+    );
+    d3.set_source_meta("alpha/c-skip.md".to_string(), false);
+    let mut d4: DocPage = DocPage::parse_markdown(
+        "/alpha/sub/d-match",
+        "Alpha",
+        "---\ntitle: Match Zeta Two\norder: 4\n---\nBody.\n",
+    );
+    d4.set_source_meta("alpha/sub/d-match.md".to_string(), false);
+    let site: DocSite = DocSite::new(
+        "Dir Fix Docs".to_string(),
+        "Docs".to_string(),
+        vec![home, standalone, p_idx, sub_idx, d1, d2, d3, d4],
+    );
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new(DOCS_DIRECTORY_ROUTE.to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(1280, 900).clone());
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("dir fix app");
+    let st_mount: DocsViewerState = state.clone();
+    let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let _: FrameStats = app.step_frame().expect("dir frame");
+    let collapse_pt: Point = find_visible_a11y_point(&app, DOCS_DIR_COLLAPSE_ALL_EN)
+        .expect("initially expanded toggle_all button must expose Collapse all a11y label");
+    click_point_headless(&mut app, collapse_pt);
+    assert!(
+        find_visible_a11y_point(&app, DOCS_DIR_EXPAND_ALL_EN).is_some(),
+        "after collapsing all, toggle_all a11y_label must update to Expand all"
+    );
+    assert!(
+        find_visible_a11y_point(&app, "Standalone About").is_some(),
+        "Collapse all must never hide standalone pages that lack a toggle header"
+    );
+    let filter_input: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if tree.is_node_visible(nid) && matches!(node.get_kind(), NodeKind::Input(_)) {
+                        return Some(nid);
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("directory filter input must be visible");
+    let filter_rect: Rect = app
+        .get_scene()
+        .node_screen_bounds(filter_input)
+        .expect("filter bounds");
+    click_point_headless(
+        &mut app,
+        Point::new(
+            filter_rect.get_x() + filter_rect.get_width() * 0.5,
+            filter_rect.get_y() + filter_rect.get_height() * 0.5,
+        ),
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "Match Zeta".to_string()));
+    let _: FrameStats = app.step_frame().expect("filtered dir frame");
+    fn find_rect(app_ref: &App, label: &str) -> Rect {
+        app_ref
+            .get_scene()
+            .with_read(
+                |tree: &SceneTree| {
+                    for (idx, node) in tree.get_nodes().iter().enumerate() {
+                        if !node.get_alive() {
+                            continue;
+                        }
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        if tree.is_node_visible(nid)
+                            && node
+                                .a11y_props_ref()
+                                .is_some_and(|a: &A11yProps| a.get_label() == label)
+                        {
+                            return tree.node_screen_bounds(nid);
+                        }
+                    }
+                    None
+                },
+                None,
+            )
+            .unwrap_or_else(|| panic!("missing visible directory row {label}"))
+    }
+    let r1: Rect = find_rect(&app, "Match Zeta One");
+    let r2: Rect = find_rect(&app, "Match Zeta Two");
+    assert!(
+        (r1.get_y() - r2.get_y()).abs() <= 2.0,
+        "filtered directory items must repack into the same 2-column row without checkerboard holes: r1={r1:?}, r2={r2:?}"
+    );
+    assert!(
+        (r1.get_width() - r2.get_width()).abs() <= 1.5,
+        "repacked filtered row items must share equal width: r1={r1:?}, r2={r2:?}"
+    );
+    let dir_texts: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            collect_texts_ordered(tree, state.get_outlet_root().get(), &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    assert!(
+        dir_texts
+            .iter()
+            .any(|t: &String| t == &format!("2 {DOCS_DIR_PAGES_EN}")),
+        "filtered page pill must count strictly 2 matching leaf pages (excluding dir headers), got {dir_texts:?}"
+    );
+}
+
+#[test]
+fn docs_navbar_scrollbar_clearance_home_card_min_height_and_no_page_pad_race() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
+    let long_detail: String = "This is a deliberately long feature card description spanning multiple wrapped lines so that min_height allows the card to grow naturally without ever clipping text vertically inside a fixed 152px container. ".repeat(3);
+    let home_md: String = format!(
+        "---\nhome: true\ntitle: Home\nfeatures:\n  - title: Tall Feature\n    details: \"{long_detail}\"\n    link: /guide/start\n  - title: Short Feature\n    details: \"Short.\"\n    link: /guide/start\n---\nWelcome.\n"
+    );
+    let home: DocPage = DocPage::parse_markdown("/", "Home", &home_md);
+    let guide: DocPage = DocPage::parse_markdown(
+        "/guide/start",
+        "Guide",
+        "---\ntitle: Start\n---\n## Section A\n\nBody.\n\n## Section B\n\nBody.\n",
+    );
+    let mut site: DocSite = DocSite::new(
+        "Nav Docs".to_string(),
+        "Docs".to_string(),
+        vec![home, guide],
+    );
+    site.set_navbar(vec![DocNavbarItem::new(
+        "Guide Nav".to_string(),
+        "/guide/start".to_string(),
+    )]);
+    site.set_locales(vec![
+        from_str::<DocLocaleConfig>("prefix: /\ndir: en\nlang: en-US\nlabel: English\n")
+            .expect("en"),
+        from_str::<DocLocaleConfig>("prefix: /zh/\ndir: zh\nlang: zh-CN\nlabel: 中文\n")
+            .expect("zh"),
+    ]);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(1280, 800).clone());
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::with_platform(
+        cfg,
+        Box::new(HeadlessPlatform::emulating(
+            PlatformKind::Web,
+            1.0,
+            SafeAreaInsets::default(),
+        )),
+    )
+    .expect("polish app");
+    let st_mount: DocsViewerState = state.clone();
+    let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let _: FrameStats = app.step_frame().expect("home frame");
+    let (tall_h, short_h): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut th: f32 = 0.0;
+            let mut sh: f32 = 0.0;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if let Some(a) = node.a11y_props_ref()
+                    && let Some(b) = tree.node_screen_bounds(nid)
+                {
+                    if a.get_label() == "Tall Feature" {
+                        th = b.get_height();
+                    } else if a.get_label() == "Short Feature" {
+                        sh = b.get_height();
+                    }
+                }
+            }
+            (th, sh)
+        },
+        (0.0, 0.0),
+    );
+    assert!(
+        tall_h > DOCS_HOME_FEATURE_CARD_HEIGHT + 4.0,
+        "tall Home feature card must grow past fixed 152px min_height without clipping, got {tall_h}"
+    );
+    assert!(
+        (tall_h - short_h).abs() <= 1.5,
+        "sibling feature cards in same row must stretch to match tallest height: tall={tall_h}, short={short_h}"
+    );
+    let nav_pt: Point =
+        find_visible_a11y_point(&app, "Guide Nav").expect("configured navbar link must render");
+    click_point_headless(&mut app, nav_pt);
+    assert_eq!(state.get_active_route().get_untracked(), "/guide/start");
+    let _: bool = state.get_locale_menu_open().set_if_changed(true);
+    let _: bool = state.get_cmd_open().set_if_changed(true);
+    let _: FrameStats = app.step_frame().expect("overlays frame");
+    let (toc_pad_r, dropdown_pad_r, cmd_pad_r): (f32, f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut toc_r: f32 = 0.0;
+            let mut drop_r: f32 = 0.0;
+            let mut cmd_r: f32 = 0.0;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() || !matches!(node.get_kind(), NodeKind::ScrollView) {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                let pad_r: f32 = node.style_ref().get_layout().get_padding().get_right();
+                let parent_a11y: Option<(A11yRole, String)> = node
+                    .parent_id()
+                    .and_then(|pid: NodeId| tree.get_node(pid))
+                    .and_then(|pn: &SceneNode| {
+                        pn.a11y_props_ref()
+                            .map(|a: &A11yProps| (a.get_role(), a.get_label().clone()))
+                    });
+                if let Some((A11yRole::Menu, _)) = parent_a11y {
+                    drop_r = drop_r.max(pad_r);
+                } else if (node.get_layout_box().get_bounds().get_width() - DOCS_RIGHT_TOC_WIDTH)
+                    .abs()
+                    <= 4.0
+                {
+                    toc_r = toc_r.max(pad_r);
+                } else if let Some(pid) = node.parent_id()
+                    && tree.children_vec(pid).into_iter().any(|sib: NodeId| {
+                        tree.get_node(sib)
+                            .is_some_and(|n: &SceneNode| matches!(n.get_kind(), NodeKind::Input(_)))
+                    })
+                {
+                    let mut anc: Option<NodeId> = Some(pid);
+                    let mut in_dialog: bool = false;
+                    while let Some(aid) = anc {
+                        if tree.get_node(aid).is_some_and(|n: &SceneNode| {
+                            n.a11y_props_ref()
+                                .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Dialog)
+                        }) {
+                            in_dialog = true;
+                            break;
+                        }
+                        anc = tree.get_node(aid).and_then(SceneNode::parent_id);
+                    }
+                    if in_dialog {
+                        cmd_r = cmd_r.max(pad_r);
+                    }
+                }
+                let _: NodeId = nid;
+            }
+            (toc_r, drop_r, cmd_r)
+        },
+        (0.0, 0.0, 0.0),
+    );
+    assert!(
+        toc_pad_r >= 8.0,
+        "right TOC scroll needs >= 8px right padding, got {toc_pad_r}"
+    );
+    assert!(
+        dropdown_pad_r >= 8.0,
+        "dropdown scroll needs >= 8px right padding, got {dropdown_pad_r}"
+    );
+    assert!(
+        cmd_pad_r >= 8.0,
+        "EuvCommand scroll needs >= 8px right padding, got {cmd_pad_r}"
+    );
+    let _: bool = state.get_locale_menu_open().set_if_changed(false);
+    let _: bool = state.get_cmd_open().set_if_changed(false);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.queue_window_command(WindowCommand::SetSize(wid, 390, 844));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
+    let _: FrameStats = app.step_frame().expect("mobile resize frame 1");
+    let _: FrameStats = app.step_frame().expect("mobile resize frame 2");
+    let mobile_scroll_top_pad: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.children_vec(state.get_outlet_root().get())
+                .into_iter()
+                .filter(|nid: &NodeId| tree.is_node_visible(*nid))
+                .filter_map(|nid: NodeId| tree.get_node(nid))
+                .filter(|n: &&SceneNode| matches!(n.get_kind(), NodeKind::ScrollView))
+                .map(|n: &SceneNode| n.style_ref().get_layout().get_padding().get_top())
+                .fold(0.0_f32, f32::max)
+        },
+        0.0,
+    );
+    assert!(
+        mobile_scroll_top_pad >= MOBILE_HEADER_HEIGHT,
+        "EuvAppShell mobile overlay top padding must not be clobbered by page_pad_effect, got {mobile_scroll_top_pad}"
+    );
+}
+
+thread_local! {
+    static TEST_OPENED_EXTERNAL_URLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+fn record_test_external_url_bridge(action: &str, payload: &str, _extra: &str) -> bool {
+    if action == NATIVE_ACTION_OPEN_URL {
+        TEST_OPENED_EXTERNAL_URLS.with(|slot: &RefCell<Vec<String>>| {
+            if let Ok(mut list) = slot.try_borrow_mut() {
+                list.push(payload.to_string());
+            }
+        });
+        true
+    } else {
+        false
+    }
+}
+
+#[test]
+fn docs_native_post_frame_hook_drains_cross_page_anchor_and_external_links_dispatch() {
+    let mut long_body: String = String::from("# Target Guide\n\n## Intro\n\n");
+    for idx in 0..40 {
+        long_body.push_str(&format!(
+            "Paragraph {idx} providing vertical height for post-frame anchor scroll testing.\n\n"
+        ));
+    }
+    long_body.push_str("## Deep Target\n\nLanded cleanly via post-frame sync.\n");
+    let mut home_page: DocPage = DocPage::parse_markdown(
+        "/",
+        "Home",
+        "---\ntitle: Home\nhome: true\nfeatures:\n  - title: External Repo\n    details: Opens project repo.\n    link: https://example.com/repo\n---\nWelcome.\n",
+    );
+    home_page.set_source_meta("README.md".to_string(), true);
+    let mut target_page: DocPage = DocPage::parse_markdown("/guide/target", "Guide", &long_body);
+    target_page.set_source_meta("guide/target.md".to_string(), false);
+    let mut site: DocSite = DocSite::new(
+        "Native Hook Site".to_string(),
+        "Post frame".to_string(),
+        vec![home_page, target_page],
+    );
+    let _: &mut DocSite = site.set_footer("MIT | [Docs](https://example.com/footer)".to_string());
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(1280, 800).clone());
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("native hook app");
+    let st_mount: DocsViewerState = state.clone();
+    let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let _: FrameStats = app.step_frame().expect("native hook initial frame");
+    SystemCapabilities::register_native_action_bridge(record_test_external_url_bridge);
+    TEST_OPENED_EXTERNAL_URLS.with(|slot: &RefCell<Vec<String>>| {
+        if let Ok(mut list) = slot.try_borrow_mut() {
+            list.clear();
+        }
+    });
+    let feat_pt: Point =
+        find_visible_a11y_point(&app, "External Repo").expect("home feature card point");
+    click_point_headless(&mut app, feat_pt);
+    navigate_doc_href_in_state("https://example.com/direct", &state);
+    let recorded_urls: Vec<String> =
+        TEST_OPENED_EXTERNAL_URLS.with(|slot: &RefCell<Vec<String>>| {
+            slot.try_borrow()
+                .map(|list: Ref<'_, Vec<String>>| list.clone())
+                .unwrap_or_default()
+        });
+    assert!(
+        recorded_urls
+            .iter()
+            .any(|u: &String| u == "https://example.com/repo"),
+        "home feature external card must invoke native open_docs_external_url, got {recorded_urls:?}"
+    );
+    assert!(
+        recorded_urls
+            .iter()
+            .any(|u: &String| u == "https://example.com/direct"),
+        "navigate_doc_href_in_state must invoke native open_docs_external_url, got {recorded_urls:?}"
+    );
+    navigate_doc_href_in_state("/guide/target#deep-target", &state);
+    assert!(
+        state.get_pending_post_layout_sync().get(),
+        "cross-page anchor click must queue pending_post_layout_sync"
+    );
+    let post_state: DocsViewerState = state.clone();
+    let _: FrameStats = app
+        .run_frames_with_post_frame(Some(2), move |scene: &SceneHandle| {
+            drain_docs_post_layout_sync(&post_state, scene);
+        })
+        .expect("run_frames_with_post_frame must succeed");
+    assert!(
+        !state.get_pending_post_layout_sync().get(),
+        "post-frame callback must drain pending_post_layout_sync"
+    );
+    assert_eq!(
+        state.get_active_toc_slug().get_untracked(),
+        "deep-target",
+        "cross-page anchor must activate target heading slug in native loop"
+    );
+    let target_scroll_y: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.children_vec(state.get_outlet_root().get())
+                .into_iter()
+                .filter(|nid: &NodeId| tree.is_node_visible(*nid))
+                .filter_map(|nid: NodeId| tree.get_node(nid))
+                .filter(|n: &&SceneNode| matches!(n.get_kind(), NodeKind::ScrollView))
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .fold(0.0_f32, f32::max)
+        },
+        0.0,
+    );
+    assert!(
+        target_scroll_y > 100.0,
+        "native run_frames_with_post_frame must scroll cross-page anchor into view, got {target_scroll_y}"
+    );
+}
+
+#[test]
+fn docs_catalog_probe_classification_subpath_root_and_pager_breakpoint() {
+    assert_eq!(
+        classify_catalog_response(404, Some("text/html"), "<html>404</html>"),
+        DocsCatalogProbeOutcome::NotHosted
+    );
+    assert_eq!(
+        classify_catalog_response(
+            200,
+            Some("text/html; charset=utf-8"),
+            "<!doctype html><html></html>"
+        ),
+        DocsCatalogProbeOutcome::NotHosted
+    );
+    assert_eq!(
+        classify_catalog_response(405, Some("application/json"), "{\"error\":\"method\"}"),
+        DocsCatalogProbeOutcome::NotHosted
+    );
+    assert!(matches!(
+        classify_catalog_response(200, Some("application/json"), "{\"success\":false}"),
+        DocsCatalogProbeOutcome::Error(_)
+    ));
+    let valid_sha: String = "a".repeat(64);
+    let valid_json: String = format!(
+        r#"{{"success":true,"items":[{{"name":"euv","fileCount":12,"totalBytes":4096,"sha256":"{valid_sha}","updatedAt":1735689600}}]}}"#
+    );
+    match classify_catalog_response(200, Some("application/json"), &valid_json) {
+        DocsCatalogProbeOutcome::Available(items) => {
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].get_name(), "euv");
+        }
+        other => panic!("expected Available catalog outcome, got {other:?}"),
+    }
+    let mut home: DocPage = DocPage::parse_markdown("/", "Home", "# Home\n");
+    home.set_source_meta("README.md".to_string(), true);
+    let mut guide: DocPage = DocPage::parse_markdown("/guide/start", "Guide", "# Start\n");
+    guide.set_source_meta("guide/start.md".to_string(), false);
+    let root_site: DocSite = DocSite::new(
+        "Subpath Root".to_string(),
+        String::new(),
+        vec![home.clone(), guide.clone()],
+    );
+    assert_eq!(
+        resolve_site_root_for_site(&root_site, "/euv/guide/start"),
+        "/euv/"
+    );
+    assert_eq!(
+        resolve_site_root_for_site(&root_site, "/pages/docs/guide/start"),
+        "/pages/docs/"
+    );
+    assert_eq!(resolve_site_root_for_site(&root_site, "/guide/start"), "/");
+    let mut loc_site: DocSite = DocSite::new(
+        "Locale Subpath".to_string(),
+        String::new(),
+        vec![home, guide],
+    );
+    let _: &mut DocSite = loc_site.set_locale_prefix("/en/".to_string());
+    assert_eq!(
+        resolve_site_root_for_site(&loc_site, "/pages/docs/en/guide/start"),
+        "/pages/docs/"
+    );
+    let mut win_cfg: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win_cfg.set_size(599, 700);
+    let mut app_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = app_cfg.set_window(win_cfg).set_mode(AppMode::Headless);
+    let mut app: App = App::new(app_cfg).expect("headless pager app");
+    let route_sig: Signal<String> = Signal::new("/guide/mid".to_string());
+    let pager_id_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let pager_slot_mount: Rc<Cell<NodeId>> = Rc::clone(&pager_id_slot);
+    let _: NodeId = app.mount(move || {
+        let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
+        let pager: NodeId = EuvDocPager::new(
+            Some(EuvDocPagerLink::new(
+                "/guide/prev".to_string(),
+                "Prev Page".to_string(),
+                "Guide".to_string(),
+            )),
+            Some(EuvDocPagerLink::new(
+                "/guide/next".to_string(),
+                "Next Page".to_string(),
+                "Guide".to_string(),
+            )),
+            route_sig,
+            tok,
+        )
+        .stack_breakpoint(DOCS_PAGER_STACK_BREAKPOINT)
+        .mount();
+        pager_slot_mount.set(pager);
+        pager
+    });
+    let _: FrameStats = app.step_frame().expect("pager 599px frame");
+    let cols_599: u16 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(pager_id_slot.get())
+                .map(|n: &SceneNode| n.style_ref().get_layout().get_grid_columns())
+                .unwrap_or(0)
+        },
+        0,
+    );
+    assert_eq!(cols_599, 1, "EuvDocPager must stack to 1 column at 599px");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.queue_window_command(WindowCommand::SetSize(wid, 600, 700));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 600, 700, 1.0));
+    let _: FrameStats = app.step_frame().expect("pager 600px frame");
+    let cols_600: u16 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(pager_id_slot.get())
+                .map(|n: &SceneNode| n.style_ref().get_layout().get_grid_columns())
+                .unwrap_or(0)
+        },
+        0,
+    );
+    assert_eq!(cols_600, 2, "EuvDocPager must split to 2 columns at 600px");
+}
+
+#[test]
+fn docs_viewer_covers_password_locales_enter_reject_toc_shortcodes_and_history_edges() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
+    assert!(matches!(
+        classify_catalog_response(500, Some("application/json"), "{\"error\":\"fail\"}"),
+        DocsCatalogProbeOutcome::Error(_)
+    ));
+    assert_eq!(
+        classify_catalog_response(500, Some("text/plain"), "server error"),
+        DocsCatalogProbeOutcome::NotHosted
+    );
+    open_docs_external_url("javascript:alert(1)", false);
+    open_docs_external_url("", true);
+    let mut home: DocPage = DocPage::parse_markdown(
+        "/",
+        "Home",
+        "---\ntitle: Home\n---\n# Home\n\n## :rocket: Launch: Overview\n\nText A.\n\n## Alpha: Beta!\n\nText B.\n\n## Exact Match\n\nText C.\n",
+    );
+    home.set_source_meta("README.md".to_string(), true);
+    let mut locked: DocPage = DocPage::parse_markdown(
+        "/vault",
+        "Vault",
+        "---\ntitle: Vault\npassword: s3cr3t\n---\n# Vault\n\nVault unlocked body.\n",
+    );
+    locked.set_source_meta("vault.md".to_string(), false);
+    let mut site: DocSite = DocSite::new(
+        "Viewer Cov".to_string(),
+        "Desc".to_string(),
+        vec![home, locked],
+    );
+    site.set_locales(vec![DocLocaleConfig {
+        prefix: "/custom-loc/".to_string(),
+        dir: "customdir".to_string(),
+        lang: "zh-CN".to_string(),
+        label: "Custom".to_string(),
+        ..DocLocaleConfig::default()
+    }]);
+    assert_eq!(
+        resolve_site_root_for_site(&site, "/sub/index.html"),
+        "/sub/"
+    );
+    assert_eq!(
+        resolve_site_root_for_site(&site, "/sub/vault.html"),
+        "/sub/"
+    );
+    assert_eq!(
+        resolve_site_root_for_site(&site, "/only-unknown/segment"),
+        "/only-unknown/segment/"
+    );
+    let (h_rel, h_anchor): (String, Option<String>) =
+        normalize_docs_history_target(&site, "#customdir/vault#sec-1", "/");
+    assert_eq!(h_rel, "/vault");
+    assert_eq!(h_anchor.as_deref(), Some("sec-1"));
+    let (h_miss, h_miss_a): (String, Option<String>) =
+        normalize_docs_history_target(&site, "#missing/route#sec", "/");
+    assert_eq!(h_miss, "/");
+    assert!(h_miss_a.is_none());
+    let (h_loc_pref, _): (String, Option<String>) =
+        normalize_docs_history_target(&site, "#/custom-loc/vault", "/");
+    assert_eq!(h_loc_pref, "/vault");
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    for lang_code in ["zh-CN", "ja-JP", "ko-KR"] {
+        ReactiveRuntime::reset();
+        EuvOverlayStack::clear();
+        EuvFullscreenContext::reset();
+        UiThemeState::clear_provided();
+        let mut loc_site: DocSite = site.clone();
+        loc_site.set_lang(lang_code.to_string());
+        let state: DocsViewerState = DocsViewerState::new(
+            loc_site,
+            Signal::new("/vault".to_string()),
+            Signal::new(String::new()),
+            tokens,
+        );
+        let mut cfg: AppConfig = AppConfig::default();
+        cfg.set_window(WindowConfig::default().set_size(1280, 800).clone());
+        let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+        let mut app: App = App::new(cfg).expect("locked locale viewer");
+        let wid: WindowId = app.get_window_state().get_id();
+        let st_m: DocsViewerState = state.clone();
+        let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_m));
+        let _: FrameStats = app.step_frame().expect("locked frame 1");
+        let pw_input_opt: Option<NodeId> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if node.get_alive() && matches!(node.get_kind(), NodeKind::Input(_)) {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        if tree.is_node_visible(nid) {
+                            return Some(nid);
+                        }
+                    }
+                }
+                None
+            },
+            None,
+        );
+        let pw_input: NodeId = pw_input_opt.expect("visible password input");
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(pw_input));
+            },
+            (),
+        );
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+        ));
+        let _: FrameStats = app.step_frame().expect("wrong password enter");
+        assert!(!state.is_password_unlocked("s3cr3t"));
+        if lang_code == "zh-CN" {
+            let _: bool = state.get_active_route().set_if_changed("/".to_string());
+            let _: FrameStats = app.step_frame().expect("home toc frame 1");
+            state.sync_post_layout_positions(app.get_scene());
+            let _: FrameStats = app.step_frame().expect("home toc frame 2");
+        }
+    }
     ReactiveRuntime::reset();
 }

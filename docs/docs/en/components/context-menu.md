@@ -3,46 +3,43 @@ title: Context Menu
 order: 21
 ---
 
-The menu that opens on a right click.
+A cross-platform context action menu (`EuvContextMenu`) opened via secondary click, click, or touch long-press.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
+```
+
+## Declarative Macro Usage
+
+```rust
+let selected: Signal<Option<usize>> = Signal::new(None);
+view! {
+    EuvContextMenu {
+        trigger_label: "Right-click or long-press here"
+        items: vec!["Copy".to_string(), "Duplicate".to_string(), "Delete".to_string()]
+        selected: selected
+        tokens: tokens
+    }
+}
 ```
 
 ## Composition
 
 ```text
-ContextMenu
-├── ContextMenuTrigger
-├── ContextMenuContent
-├── ContextMenuGroup
-├── ContextMenuLabel
-├── ContextMenuItem
-├── ContextMenuSeparator
-├── ContextMenuCheckboxItem
-├── ContextMenuRadioGroup
-├── ContextMenuRadioItem
-├── ContextMenuSub
-├── ContextMenuSubTrigger
-├── ContextMenuSubContent
+EuvContextMenu
+├── Target Trigger Zone (EuvUiPart::Trigger, EuvUiPart::Label, EuvUiPart::Helper)
+├── Floating Menu Surface (EuvUiPart::Popover, EuvUiPart::Menu)
+└── Menu Action Row (EuvUiPart::Item, EuvUiPart::Text)
 ```
 
 ## Parts
 
-| Part                    | Component                        | Slot                         |
-| ----------------------- | -------------------------------- | ---------------------------- |
-| ContextMenu             | `euv_context_menu`               | `context-menu`               |
-| ContextMenuCheckboxItem | `euv_context_menu_checkbox_item` | `context-menu-checkbox-item` |
-| ContextMenuContent      | `euv_context_menu_content`       | `context-menu-content`       |
-| ContextMenuGroup        | `euv_context_menu_group`         | `context-menu-group`         |
-| ContextMenuItem         | `euv_context_menu_item`          | `context-menu-item`          |
-| ContextMenuLabel        | `euv_context_menu_label`         | `context-menu-label`         |
-| ContextMenuRadioGroup   | `euv_context_menu_radio_group`   | `context-menu-radio-group`   |
-| ContextMenuRadioItem    | `euv_context_menu_radio_item`    | `context-menu-radio-item`    |
-| ContextMenuSeparator    | `euv_context_menu_separator`     | `context-menu-separator`     |
-| ContextMenuSub          | `euv_context_menu_sub`           | `context-menu-sub`           |
-| ContextMenuSubContent   | `euv_context_menu_sub_content`   | `context-menu-sub-content`   |
-| ContextMenuSubTrigger   | `euv_context_menu_sub_trigger`   | `context-menu-sub-trigger`   |
-| ContextMenuTrigger      | `euv_context_menu_trigger`       | `context-menu-trigger`       |
+| Part                     | Export / Slot                                                 | Purpose                                                                           |
+| ------------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Context Menu             | `EuvContextMenu`                                              | Context menu component (`trigger_label`, `items`, optional `open` and `selected`) |
+| Root                     | `EuvUiPart::Root`                                             | Outer context menu container slot                                                 |
+| Trigger / Label / Helper | `EuvUiPart::Trigger`, `EuvUiPart::Label`, `EuvUiPart::Helper` | Interactive target area, label, and hint caption slots                            |
+| Popover / Menu           | `EuvUiPart::Popover`, `EuvUiPart::Menu`                       | Floating menu panel slots                                                         |
+| Item / Text              | `EuvUiPart::Item`, `EuvUiPart::Text`                          | Action row and item text slots                                                    |

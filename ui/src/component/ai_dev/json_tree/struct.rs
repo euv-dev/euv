@@ -51,6 +51,13 @@ pub struct EuvJsonTree {
     #[get(type(copy))]
     #[prop(custom, default = true)]
     pub(crate) show_search: bool,
+    /// Optional maximum logical rows viewport height in pixels (`None` defaults to `420.0`).
+    #[new(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    #[prop(custom)]
+    pub(crate) max_height: Option<f32>,
     /// Optional style overrides merged onto the outer container (`style! { ... }`).
     #[new(skip)]
     #[get(type(copy))]

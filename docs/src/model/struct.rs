@@ -90,7 +90,7 @@ pub struct DocHomeStat {
     #[serde(default)]
     pub(crate) icon: String,
     /// Prominent metric value (e.g. `"100%"`, `"WASM"`).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "DocFrontmatter::de_scalar")]
     pub(crate) value: String,
     /// Concise metric description caption.
     #[serde(default)]
@@ -179,13 +179,13 @@ pub struct DocFrontmatter {
     /// Optional section group name.
     pub(crate) section: Option<String>,
     /// Optional last-updated date or release string.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "DocFrontmatter::de_opt_scalar")]
     pub(crate) updated: Option<String>,
     /// Optional publication date string (e.g. `2025-11-23`).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "DocFrontmatter::de_opt_scalar")]
     pub(crate) date: Option<String>,
     /// Optional category tags attached to the page.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "DocFrontmatter::de_scalar_or_seq")]
     pub(crate) category: Vec<String>,
     /// Optional directory index toggle (`Some(false)` marks a directory overview/folder index without duplicating README as a child).
     #[serde(default)]
@@ -197,7 +197,7 @@ pub struct DocFrontmatter {
     #[serde(default)]
     pub(crate) dir: Option<DocDirFrontmatter>,
     /// Optional page or directory password protecting content until unlocked.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "DocFrontmatter::de_opt_scalar")]
     pub(crate) password: Option<String>,
     /// Optional raw HTML `<head>` metadata array preserved transparently during YAML parsing.
     #[serde(default)]
@@ -206,7 +206,7 @@ pub struct DocFrontmatter {
     #[serde(default)]
     pub(crate) home: bool,
     /// Optional hero display heading for landing pages.
-    #[serde(rename = "heroText", default)]
+    #[serde(rename = "heroText", alias = "hero_text", default)]
     pub(crate) hero_text: Option<String>,
     /// Optional landing-page call-to-action buttons.
     #[serde(default)]

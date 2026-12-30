@@ -3,34 +3,40 @@ title: Pagination
 order: 42
 ---
 
-The controls that move between the pages of a list.
+An interactive page navigation bar (`EuvPagination`) bound to a 1-based `Signal<usize>` current page and `total_pages` count.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
+```
+
+## Declarative Macro Usage
+
+```rust
+let current: Signal<usize> = Signal::new(1);
+view! {
+    EuvPagination {
+        current: current
+        total_pages: 10
+        tokens: tokens
+    }
+}
 ```
 
 ## Composition
 
 ```text
-Pagination
-├── PaginationContent
-├── PaginationItem
-├── PaginationPrevious
-├── PaginationLink
-├── PaginationEllipsis
-├── PaginationNext
+EuvPagination
+├── Pagination Row (EuvUiPart::Root)
+├── Previous / Next Buttons (EuvButton)
+└── Page Counter Indicator (EuvUiPart::Indicator, EuvUiPart::Label, EuvUiPart::Text)
 ```
 
 ## Parts
 
-| Part               | Component                 | Slot                  |
-| ------------------ | ------------------------- | --------------------- |
-| Pagination         | `euv_pagination`          | `pagination`          |
-| PaginationContent  | `euv_pagination`          | `pagination-content`  |
-| PaginationEllipsis | `euv_pagination_ellipsis` | `pagination-ellipsis` |
-| PaginationItem     | `euv_pagination_item`     | `pagination-item`     |
-| PaginationLink     | `euv_pagination_link`     | `pagination-link`     |
-| PaginationNext     | `euv_pagination`          | `pagination-next`     |
-| PaginationPrevious | `euv_pagination`          | `pagination-previous` |
+| Part                     | Export / Slot                                                 | Purpose                                                                            |
+| ------------------------ | ------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Pagination               | `EuvPagination`                                               | Page switcher component (`current: Signal<usize>`, `total_pages: usize`, `tokens`) |
+| Root                     | `EuvUiPart::Root`                                             | Horizontal pagination bar container slot                                           |
+| Indicator / Label / Text | `EuvUiPart::Indicator`, `EuvUiPart::Label`, `EuvUiPart::Text` | Current page indicator badge and counter text slots                                |

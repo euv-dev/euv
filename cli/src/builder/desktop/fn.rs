@@ -1090,14 +1090,17 @@ fn resolve_desktop_package_meta(
         .unwrap_or(DESKTOP_FALLBACK_VERSION)
         .to_string();
     let bin_name: String = resolve_primary_bin_name(selected, &package_name);
-    let target_dir: PathBuf = match env::var_os(DESKTOP_ENV_TARGET_DIR) {
-        Some(val) if !val.is_empty() => PathBuf::from(val),
-        _ => root_val
-            .get(DESKTOP_META_TARGET_DIR)
-            .and_then(Value::as_str)
-            .map(PathBuf::from)
-            .unwrap_or_else(|| repo_root.join(DESKTOP_TARGET_DIR_NAME)),
-    };
+    let target_dir: PathBuf = root_val
+        .get(DESKTOP_META_TARGET_DIR)
+        .and_then(Value::as_str)
+        .filter(|path: &&str| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os(DESKTOP_ENV_TARGET_DIR)
+                .filter(|val: &OsString| !val.is_empty())
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| repo_root.join(DESKTOP_TARGET_DIR_NAME));
     Ok(DesktopPackageMeta {
         package_name,
         bin_name,

@@ -456,7 +456,7 @@ fn mount_docs_balanced_card_grid(
 /// - `ThemeTokens` - Live resolved design tokens.
 /// - `bool` - Whether the card is interactive/clickable.
 /// - `bool` - Whether the pointer currently hovers the card.
-/// - `Option<f32>` - Optional fixed uniform height in logical pixels.
+/// - `Option<f32>` - Optional minimum uniform height in logical pixels.
 ///
 /// # Returns
 ///
@@ -466,7 +466,7 @@ fn docs_interactive_card_style(
     tokens: ThemeTokens,
     clickable: bool,
     hovered: bool,
-    fixed_height: Option<f32>,
+    min_height: Option<f32>,
 ) -> Style {
     let palette: ThemePalette = tokens.get_palette();
     let geometry: ThemeGeometry = tokens.get_geometry();
@@ -485,8 +485,11 @@ fn docs_interactive_card_style(
         .set_row_gap(SPACE_SM)
         .set_column_gap(SPACE_SM)
         .set_overflow(Overflow::Hidden);
-    if let Some(h_px) = fixed_height {
-        let _: &mut LayoutStyle = card_st.get_mut_layout().set_height(Length::Number(h_px));
+    if let Some(h_px) = min_height {
+        let _: &mut LayoutStyle = card_st
+            .get_mut_layout()
+            .set_min_height(Length::Number(h_px))
+            .set_flex_grow(1.0);
     }
     let _: &mut PaintStyle = card_st
         .get_mut_paint()
@@ -613,6 +616,39 @@ pub(crate) fn normalize_docs_portable_href(href: &str, site_url: &str) -> String
     trimmed.to_string()
 }
 
+/// Opens an external documentation URL via browser navigation on WebAssembly or `SystemCapabilities` on desktop without spawning browser tabs during unit tests.
+///
+/// # Arguments
+///
+/// - `&str` - Destination URL or non-doc path.
+/// - `bool` - Whether browser targets should prefer opening a new tab.
+pub(crate) fn open_docs_external_url(url: &str, new_tab: bool) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        open_browser_url(url, new_tab);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _: bool = new_tab;
+        #[cfg(not(test))]
+        {
+            let _: bool = SystemCapabilities::open_external_url(url);
+        }
+        #[cfg(test)]
+        {
+            if env::var_os(DOCS_ENV_HEADLESS).is_some() {
+                let _: bool = SystemCapabilities::open_external_url(url);
+            } else if SystemCapabilities::is_valid_external_url(url) {
+                let _: bool = SystemCapabilities::dispatch_native_action(
+                    NATIVE_ACTION_OPEN_URL,
+                    url.trim(),
+                    "",
+                );
+            }
+        }
+    }
+}
+
 /// Navigates to an internal documentation route, in-page heading anchor, portable host-absolute path, or external URL using shared viewer state.
 ///
 /// # Arguments
@@ -640,12 +676,7 @@ pub(crate) fn navigate_doc_href_in_state(href: &str, state: &DocsViewerState) {
         let _: bool = state
             .get_last_opened_url()
             .set_if_changed(trimmed.to_string());
-        #[cfg(target_arch = "wasm32")]
-        open_browser_url(trimmed, true);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _: bool = SystemCapabilities::open_external_url(trimmed);
-        }
+        open_docs_external_url(trimmed, true);
         return;
     }
     let prev_route: String = state.get_active_route().get_untracked();
@@ -655,6 +686,12 @@ pub(crate) fn navigate_doc_href_in_state(href: &str, state: &DocsViewerState) {
         }
         _ => (trimmed, None),
     };
+    let prev_pending_anchor: Option<String> = state.get_pending_anchor_scroll().get_untracked();
+    if anchor_part.is_some() {
+        let _: bool = state
+            .get_pending_anchor_scroll()
+            .set_if_changed(anchor_part.clone());
+    }
     let resolved_internal: bool = navigate_doc_href_resolved(
         route_part,
         state.get_site(),
@@ -663,10 +700,12 @@ pub(crate) fn navigate_doc_href_in_state(href: &str, state: &DocsViewerState) {
     );
     if !resolved_internal {
         let _: bool = state
+            .get_pending_anchor_scroll()
+            .set_if_changed(prev_pending_anchor);
+        let _: bool = state
             .get_last_opened_url()
             .set_if_changed(trimmed.to_string());
-        #[cfg(target_arch = "wasm32")]
-        open_browser_url(trimmed, false);
+        open_docs_external_url(trimmed, false);
         return;
     }
     let next_route: String = state.get_active_route().get_untracked();
@@ -764,27 +803,75 @@ fn navigate_doc_href_resolved(
     }
 }
 
-/// Triggers an asynchronous browser `fetch("/api/page-artifacts")` request populating `state` catalog signals on WebAssembly.
+/// Classifies an HTTP response from `/api/page-artifacts` so absent static hosts (`404`/HTML fallback) silently omit the optional DevHub catalog while real DevHub JSON responses populate or surface explicit errors.
+///
+/// # Arguments
+///
+/// - `u16` - HTTP response status code.
+/// - `Option<&str>` - Optional HTTP `Content-Type` header value.
+/// - `&str` - Response body text.
+///
+/// # Returns
+///
+/// - `DocsCatalogProbeOutcome` - Typed probe classification (`Available`, `NotHosted`, or `Error`).
+#[cfg(any(target_arch = "wasm32", test))]
+#[must_use]
+pub(crate) fn classify_catalog_response(
+    status: u16,
+    content_type: Option<&str>,
+    body: &str,
+) -> DocsCatalogProbeOutcome {
+    if [404_u16, 405_u16, 501_u16].contains(&status) {
+        return DocsCatalogProbeOutcome::NotHosted;
+    }
+    let trimmed: &str = body.trim_start();
+    let is_json_ct: bool = content_type
+        .is_some_and(|ct: &str| ct.to_ascii_lowercase().contains(DOCS_CATALOG_JSON_TOKEN));
+    if trimmed.starts_with(DOCS_CATALOG_HTML_PREFIX)
+        || (!is_json_ct && !trimmed.starts_with('{') && !trimmed.starts_with('['))
+    {
+        return DocsCatalogProbeOutcome::NotHosted;
+    }
+    if !(200..300).contains(&status) {
+        return if is_json_ct {
+            DocsCatalogProbeOutcome::Error(DOCS_CATALOG_ERR_SHAPE.to_string())
+        } else {
+            DocsCatalogProbeOutcome::NotHosted
+        };
+    }
+    match parse_catalog_artifacts_json(body) {
+        Ok(list) => DocsCatalogProbeOutcome::Available(list),
+        Err(msg) => DocsCatalogProbeOutcome::Error(msg),
+    }
+}
+
+/// Triggers an asynchronous browser `fetch("/api/page-artifacts")` request populating `state` catalog signals on WebAssembly without showing bogus warnings on static non-DevHub hosts.
 ///
 /// # Arguments
 ///
 /// - `&DocsViewerState` - Shared documentation viewer state receiving parsed artifacts or error status.
+/// - `bool` - Whether to display loading/error feedback (true for explicit retry, false for silent boot probe).
 #[cfg(target_arch = "wasm32")]
-fn trigger_wasm_catalog_fetch(state: &DocsViewerState) {
+fn trigger_wasm_catalog_fetch(state: &DocsViewerState, show_loading: bool) {
     let items_sig: Signal<Vec<DocsCatalogArtifact>> = state.get_catalog_items();
     let loading_sig: Signal<bool> = state.get_catalog_loading();
     let error_sig: Signal<bool> = state.get_catalog_error();
-    let _: bool = loading_sig.set_if_changed(true);
+    if show_loading {
+        let _: bool = loading_sig.set_if_changed(true);
+    }
     let _: bool = error_sig.set_if_changed(false);
     spawn_local(async move {
-        let fetched: Result<Vec<DocsCatalogArtifact>, String> = fetch_catalog_wasm().await;
+        let outcome: DocsCatalogProbeOutcome = fetch_catalog_wasm(show_loading).await;
         let _: bool = loading_sig.set_if_changed(false);
-        match fetched {
-            Ok(list) => {
+        match outcome {
+            DocsCatalogProbeOutcome::Available(list) => {
                 let _: bool = items_sig.set(list);
                 let _: bool = error_sig.set_if_changed(false);
             }
-            Err(_) => {
+            DocsCatalogProbeOutcome::NotHosted => {
+                let _: bool = error_sig.set_if_changed(false);
+            }
+            DocsCatalogProbeOutcome::Error(_) => {
                 let _: bool = error_sig.set_if_changed(true);
             }
         }
@@ -792,53 +879,90 @@ fn trigger_wasm_catalog_fetch(state: &DocsViewerState) {
     });
 }
 
-/// Fetches `/api/page-artifacts` via `window.fetch` using `js_sys::Reflect` so zero extra `web-sys` features are required.
+/// Maps a network/fetch rejection to either an explicit error (on user retry) or silent `NotHosted` (on initial boot probe).
+///
+/// # Arguments
+///
+/// - `bool` - Whether network errors should be surfaced to the user.
 ///
 /// # Returns
 ///
-/// - `Result<Vec<DocsCatalogArtifact>, String>` - Parsed public catalog entries or failure reason.
+/// - `DocsCatalogProbeOutcome` - `Error` when `report_network_error` is `true`, otherwise `NotHosted`.
 #[cfg(target_arch = "wasm32")]
-async fn fetch_catalog_wasm() -> Result<Vec<DocsCatalogArtifact>, String> {
-    let win: Window = window().ok_or_else(|| DOCS_CATALOG_ERR_SHAPE.to_string())?;
-    let fetch_val: JsValue = Reflect::get(&win, &JsValue::from_str(WEB_JS_FETCH))
-        .map_err(|_| DOCS_CATALOG_ERR_SHAPE.to_string())?;
-    let fetch_fn: Function = fetch_val
-        .dyn_into::<Function>()
-        .map_err(|_| DOCS_CATALOG_ERR_SHAPE.to_string())?;
-    let promise_val: JsValue = fetch_fn
-        .call1(&win, &JsValue::from_str(DOCS_CATALOG_API_PATH))
-        .map_err(|_| DOCS_CATALOG_ERR_SHAPE.to_string())?;
-    let promise: Promise = promise_val
-        .dyn_into::<Promise>()
-        .map_err(|_| DOCS_CATALOG_ERR_SHAPE.to_string())?;
-    let resp: JsValue = JsFuture::from(promise)
-        .await
-        .map_err(|_| DOCS_CATALOG_ERR_SHAPE.to_string())?;
-    let ok_flag: bool = Reflect::get(&resp, &JsValue::from_str(WEB_JS_OK))
-        .ok()
-        .and_then(|item_val: JsValue| item_val.as_bool())
-        .unwrap_or(false);
-    if !ok_flag {
-        return Err(DOCS_CATALOG_ERR_SHAPE.to_string());
+fn catalog_network_failure_outcome(report_network_error: bool) -> DocsCatalogProbeOutcome {
+    if report_network_error {
+        DocsCatalogProbeOutcome::Error(DOCS_CATALOG_ERR_SHAPE.to_string())
+    } else {
+        DocsCatalogProbeOutcome::NotHosted
     }
-    let text_val: JsValue = Reflect::get(&resp, &JsValue::from_str(WEB_JS_TEXT))
-        .map_err(|_| DOCS_CATALOG_ERR_SHAPE.to_string())?;
-    let text_fn: Function = text_val
-        .dyn_into::<Function>()
-        .map_err(|_| DOCS_CATALOG_ERR_SHAPE.to_string())?;
-    let text_promise_val: JsValue = text_fn
-        .call0(&resp)
-        .map_err(|_| DOCS_CATALOG_ERR_SHAPE.to_string())?;
-    let text_promise: Promise = text_promise_val
-        .dyn_into::<Promise>()
-        .map_err(|_| DOCS_CATALOG_ERR_SHAPE.to_string())?;
-    let body_val: JsValue = JsFuture::from(text_promise)
-        .await
-        .map_err(|_| DOCS_CATALOG_ERR_SHAPE.to_string())?;
-    let body_str: String = body_val
-        .as_string()
-        .ok_or_else(|| DOCS_CATALOG_ERR_SHAPE.to_string())?;
-    parse_catalog_artifacts_json(&body_str)
+}
+
+/// Fetches `/api/page-artifacts` via `window.fetch` using `js_sys::Reflect` so zero extra `web-sys` features are required.
+///
+/// # Arguments
+///
+/// - `bool` - Whether network rejections should surface as an explicit error instead of silent `NotHosted`.
+///
+/// # Returns
+///
+/// - `DocsCatalogProbeOutcome` - Typed probe result distinguishing DevHub JSON from static origins.
+#[cfg(target_arch = "wasm32")]
+async fn fetch_catalog_wasm(report_network_error: bool) -> DocsCatalogProbeOutcome {
+    let Some(win) = window() else {
+        return catalog_network_failure_outcome(report_network_error);
+    };
+    let Ok(fetch_val) = Reflect::get(&win, &JsValue::from_str(WEB_JS_FETCH)) else {
+        return catalog_network_failure_outcome(report_network_error);
+    };
+    let Ok(fetch_fn) = fetch_val.dyn_into::<Function>() else {
+        return catalog_network_failure_outcome(report_network_error);
+    };
+    let Ok(promise_val) = fetch_fn.call1(&win, &JsValue::from_str(DOCS_CATALOG_API_PATH)) else {
+        return catalog_network_failure_outcome(report_network_error);
+    };
+    let Ok(promise) = promise_val.dyn_into::<Promise>() else {
+        return catalog_network_failure_outcome(report_network_error);
+    };
+    let Ok(resp) = JsFuture::from(promise).await else {
+        return catalog_network_failure_outcome(report_network_error);
+    };
+    let status: u16 = Reflect::get(&resp, &JsValue::from_str(WEB_PROP_STATUS))
+        .ok()
+        .and_then(|val: JsValue| val.as_f64())
+        .map(|num: f64| num.clamp(0.0, f64::from(u16::MAX)) as u16)
+        .unwrap_or(0);
+    if [404_u16, 405_u16, 501_u16].contains(&status) {
+        return DocsCatalogProbeOutcome::NotHosted;
+    }
+    let content_type: Option<String> = Reflect::get(&resp, &JsValue::from_str(WEB_PROP_HEADERS))
+        .ok()
+        .and_then(|hdrs: JsValue| {
+            let get_fn: Function = Reflect::get(&hdrs, &JsValue::from_str(WEB_JS_HEADERS_GET))
+                .ok()?
+                .dyn_into::<Function>()
+                .ok()?;
+            get_fn
+                .call1(&hdrs, &JsValue::from_str(WEB_HEADER_CONTENT_TYPE))
+                .ok()?
+                .as_string()
+        });
+    let Ok(text_val) = Reflect::get(&resp, &JsValue::from_str(WEB_JS_TEXT)) else {
+        return catalog_network_failure_outcome(report_network_error);
+    };
+    let Ok(text_fn) = text_val.dyn_into::<Function>() else {
+        return catalog_network_failure_outcome(report_network_error);
+    };
+    let Ok(text_promise_val) = text_fn.call0(&resp) else {
+        return catalog_network_failure_outcome(report_network_error);
+    };
+    let Ok(text_promise) = text_promise_val.dyn_into::<Promise>() else {
+        return catalog_network_failure_outcome(report_network_error);
+    };
+    let Ok(body_val) = JsFuture::from(text_promise).await else {
+        return catalog_network_failure_outcome(report_network_error);
+    };
+    let body_str: String = body_val.as_string().unwrap_or_default();
+    classify_catalog_response(status, content_type.as_deref(), &body_str)
 }
 
 /// Renders the compiled Rust `/api/page-artifacts` public catalog section with loading, localized error/retry, and expandable SHA-256 cards.
@@ -883,7 +1007,7 @@ pub(crate) fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -
             let retry_state: DocsViewerState = state_body.clone();
             let on_retry = move |_: &Event| {
                 #[cfg(target_arch = "wasm32")]
-                trigger_wasm_catalog_fetch(&retry_state);
+                trigger_wasm_catalog_fetch(&retry_state, true);
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     let _: bool = retry_state.get_catalog_error().set_if_changed(false);
@@ -998,8 +1122,7 @@ pub(crate) fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -
             let opened_sig: Signal<String> = state_body.get_last_opened_url();
             let on_open_art = move |_: &Event| {
                 let _: bool = opened_sig.set_if_changed(open_href.clone());
-                #[cfg(target_arch = "wasm32")]
-                open_browser_url(&open_href, true);
+                open_docs_external_url(&open_href, true);
             };
             let column_group_epsilon_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
@@ -1298,8 +1421,9 @@ pub(crate) fn resolve_site_root_from_pathname(
     if loc_trimmed.is_empty() {
         return clean_path;
     }
-    let loc_suffix: String = format!("/{loc_trimmed}/");
-    if let Some(root_prefix) = clean_path.strip_suffix(loc_suffix.as_str()) {
+    let loc_seg: String = format!("/{loc_trimmed}/");
+    if let Some(pos) = clean_path.rfind(loc_seg.as_str()) {
+        let root_prefix: &str = &clean_path[..pos];
         if root_prefix.is_empty() {
             "/".to_string()
         } else {
@@ -1308,6 +1432,64 @@ pub(crate) fn resolve_site_root_from_pathname(
     } else {
         asset_base_for_locale_prefix(active_locale_prefix)
     }
+}
+
+/// Resolves the deployment site-root prefix from `pathname` for `site`, peeling off both active locale segments and known site routes on subpath deployments.
+///
+/// # Arguments
+///
+/// - `&DocSite` - Active loaded documentation site.
+/// - `&str` - Browser `window.location.pathname`.
+///
+/// # Returns
+///
+/// - `String` - Normalized deployment root ending in `'/'` (for example `"/"`, `"/euv/"`, or `"/pages/docs/"`).
+#[cfg(any(target_arch = "wasm32", test))]
+#[must_use]
+pub(crate) fn resolve_site_root_for_site(site: &DocSite, pathname: &str) -> String {
+    let active_locale_prefix: &str = site.get_locale_prefix().as_str();
+    if !active_locale_prefix.trim().trim_matches('/').is_empty() {
+        return resolve_site_root_from_pathname(pathname, active_locale_prefix);
+    }
+    let decoded: String = DocSite::decode_percent_utf8(pathname.trim());
+    let without_query: &str = decoded.split(['?', '#']).next().unwrap_or("").trim();
+    let mut segments: Vec<String> = without_query
+        .split('/')
+        .filter(|seg: &&str| !seg.is_empty())
+        .map(str::to_string)
+        .collect();
+    if segments
+        .last()
+        .is_some_and(|last: &String| last.eq_ignore_ascii_case(DOCS_SUFFIX_INDEX_HTML))
+    {
+        let _: Option<String> = segments.pop();
+    }
+    if let Some(last) = segments.last_mut()
+        && let Some(stem) = last.strip_suffix(DOCS_SUFFIX_HTML)
+    {
+        *last = stem.to_string();
+    }
+    segments.retain(|seg: &String| !seg.is_empty());
+    for split_idx in 0..=segments.len() {
+        let tail: &[String] = &segments[split_idx..];
+        let cand: String = if tail.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/{}", tail.join("/"))
+        };
+        let is_match: bool = cand == DOCS_DIRECTORY_ROUTE
+            || (cand != "/" && site.resolve_readable_route(&cand).is_some())
+            || (cand == "/" && split_idx == segments.len());
+        if is_match {
+            let prefix: &[String] = &segments[..split_idx];
+            return if prefix.is_empty() {
+                "/".to_string()
+            } else {
+                format!("/{}/", prefix.join("/"))
+            };
+        }
+    }
+    "/".to_string()
 }
 
 /// Formats a compact `(route, scroll_y, active_slug)` session-storage payload for scroll-position restoration across refreshes.
@@ -1659,8 +1841,7 @@ fn mount_docs_footer_with_recorder(
                 if let Some(sig) = opened_url_sig {
                     let _: bool = sig.set_if_changed(click_url.clone());
                 }
-                #[cfg(target_arch = "wasm32")]
-                open_browser_url(&click_url, true);
+                open_docs_external_url(&click_url, true);
             }
         };
         let seg_row_style = move || -> Style {
@@ -1967,8 +2148,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                 }
                 if is_external {
                     let _: bool = opened_sig.set_if_changed(link_url.clone());
-                    #[cfg(target_arch = "wasm32")]
-                    open_browser_url(&link_url, true);
+                    open_docs_external_url(&link_url, true);
                 } else {
                     navigate_doc_href_in_state(&link_url, &state_feat);
                 }
@@ -1999,10 +2179,9 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                     Flex::Grow(FlexFactor::One)
                     Flex::Shrink(FlexFactor::One)
                     Width::Size(Length::Percent(100.0))
-                    Height::Min(Length::Number(0.0))
                     Text::Size(Length::Number(DOCS_FONT_MD))
                     Text::Color(lp.get_muted_foreground())
-                    Layout::Overflow(Overflow::Hidden)
+                    Text::Overflow(TextOverflow::Wrap)
                     Text::Selectable(Toggle::On)
                 };
                 detail_st.get_mut_text().set_line_height(1.38);
@@ -2318,6 +2497,57 @@ fn normalize_heading_match_key(raw: &str) -> String {
     out
 }
 
+/// Strips `:shortcode:` emoji aliases and non-alphanumeric symbols from a heading string so TOC titles match rendered emoji headings reliably.
+///
+/// # Arguments
+///
+/// - `&str` - Raw heading or TOC title string.
+///
+/// # Returns
+///
+/// - `String` - Lowercased alphanumeric word key stripped of emoji shortcodes and symbols.
+#[must_use]
+fn strip_heading_shortcodes_and_symbols(raw: &str) -> String {
+    let mut no_codes: String = String::with_capacity(raw.len());
+    let mut rest: &str = raw;
+    while let Some(open_idx) = rest.find(':') {
+        no_codes.push_str(&rest[..open_idx]);
+        let after_open: &str = &rest[open_idx + 1..];
+        if let Some(close_idx) = after_open.find(':') {
+            let token: &str = &after_open[..close_idx];
+            let valid_shortcode: bool = !token.is_empty()
+                && token
+                    .bytes()
+                    .all(|b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+'));
+            if valid_shortcode {
+                no_codes.push(' ');
+                rest = &after_open[close_idx + 1..];
+                continue;
+            }
+        }
+        no_codes.push(':');
+        rest = after_open;
+    }
+    no_codes.push_str(rest);
+    let mut out: String = String::with_capacity(no_codes.len());
+    let mut prev_space: bool = true;
+    for ch in no_codes.chars() {
+        if ch.is_alphanumeric() {
+            for low in ch.to_lowercase() {
+                out.push(low);
+            }
+            prev_space = false;
+        } else if !prev_space {
+            out.push(' ');
+            prev_space = true;
+        }
+    }
+    if out.ends_with(' ') {
+        let _: Option<char> = out.pop();
+    }
+    out
+}
+
 /// Resolves and matches rendered heading scene node handles inside `body_root` once against `toc_items` for O(log H) zero-allocation ScrollSpy updates.
 ///
 /// # Arguments
@@ -2337,7 +2567,7 @@ fn resolve_toc_heading_nodes(
     if toc_items.is_empty() {
         return Vec::new();
     }
-    let mut rendered_headings: Vec<(String, NodeId)> = Vec::new();
+    let mut rendered_headings: Vec<(String, String, NodeId)> = Vec::new();
     let mut stack: Vec<NodeId> = vec![body_root];
     while let Some(nid) = stack.pop() {
         let Some(node) = tree.get_node(nid) else {
@@ -2351,7 +2581,12 @@ fn resolve_toc_heading_nodes(
             && let Some(bounds) = tree.node_screen_bounds(nid)
             && bounds.get_height() > 1.0
         {
-            rendered_headings.push((normalize_heading_match_key(a11y.get_label().as_str()), nid));
+            let lbl: &str = a11y.get_label().as_str();
+            rendered_headings.push((
+                normalize_heading_match_key(lbl),
+                strip_heading_shortcodes_and_symbols(lbl),
+                nid,
+            ));
             continue;
         }
         if let NodeKind::Text(txt) = node.get_kind()
@@ -2359,7 +2594,11 @@ fn resolve_toc_heading_nodes(
             && let Some(bounds) = tree.node_screen_bounds(nid)
             && bounds.get_height() > 1.0
         {
-            rendered_headings.push((normalize_heading_match_key(txt.as_str()), nid));
+            rendered_headings.push((
+                normalize_heading_match_key(txt.as_str()),
+                strip_heading_shortcodes_and_symbols(txt.as_str()),
+                nid,
+            ));
         }
         let children: Vec<NodeId> = tree.children_vec(nid);
         for child in children.into_iter().rev() {
@@ -2368,25 +2607,47 @@ fn resolve_toc_heading_nodes(
     }
     let mut matched: Vec<(String, NodeId)> = Vec::with_capacity(toc_items.len());
     let mut search_from: usize = 0;
-    for item in toc_items.iter() {
-        let needle: String = normalize_heading_match_key(item.get_title().as_str());
-        if needle.is_empty() {
+    for (item_idx, item) in toc_items.iter().enumerate() {
+        let title_str: &str = item.get_title().as_str();
+        let needle: String = normalize_heading_match_key(title_str);
+        let needle_stripped: String = strip_heading_shortcodes_and_symbols(title_str);
+        if needle.is_empty() && needle_stripped.is_empty() {
             continue;
         }
         let mut found_pos: Option<(usize, NodeId)> = None;
-        for (idx, (txt, nid)) in rendered_headings.iter().enumerate().skip(search_from) {
-            if txt == &needle {
+        for (idx, (txt, _, nid)) in rendered_headings.iter().enumerate().skip(search_from) {
+            if !needle.is_empty() && txt == &needle {
                 found_pos = Some((idx, *nid));
                 break;
             }
         }
-        if found_pos.is_none() {
-            for (idx, (txt, nid)) in rendered_headings.iter().enumerate().skip(search_from) {
-                if txt.contains(&needle) || needle.contains(txt.as_str()) {
+        if found_pos.is_none() && !needle.is_empty() {
+            for (idx, (txt, _, nid)) in rendered_headings.iter().enumerate().skip(search_from) {
+                if !txt.is_empty() && (txt.contains(&needle) || needle.contains(txt.as_str())) {
                     found_pos = Some((idx, *nid));
                     break;
                 }
             }
+        }
+        if found_pos.is_none() && !needle_stripped.is_empty() {
+            for (idx, (_, stripped, nid)) in rendered_headings.iter().enumerate().skip(search_from)
+            {
+                if !stripped.is_empty()
+                    && (stripped == &needle_stripped
+                        || stripped.contains(&needle_stripped)
+                        || needle_stripped.contains(stripped.as_str()))
+                {
+                    found_pos = Some((idx, *nid));
+                    break;
+                }
+            }
+        }
+        if found_pos.is_none()
+            && toc_items.len() == rendered_headings.len()
+            && search_from <= item_idx
+            && let Some((_, _, nid)) = rendered_headings.get(item_idx)
+        {
+            found_pos = Some((item_idx, *nid));
         }
         if let Some((idx, nid)) = found_pos {
             search_from = idx + 1;
@@ -2443,6 +2704,7 @@ fn ensure_cached_toc_heading_nodes(
 /// - `&[DocTocItem]` - Ordered page table-of-contents descriptors.
 /// - `&Rc<RefCell<Vec<(String, NodeId)>>>` - Per-page cached heading `(slug, NodeId)` table.
 /// - `&str` - Target TOC heading anchor slug.
+/// - `f32` - Upward layout shift in logical pixels when an inline collapsible TOC above the article is collapsing on the same click.
 ///
 /// # Returns
 ///
@@ -2454,6 +2716,7 @@ fn scroll_doc_to_toc_slug_cached(
     toc_items: &[DocTocItem],
     cached_nodes: &Rc<RefCell<Vec<(String, NodeId)>>>,
     target_slug: &str,
+    collapse_shift_y: f32,
 ) -> Option<f32> {
     let scroll_bounds: Rect = tree.node_screen_bounds(scroll_id)?;
     if scroll_bounds.get_height() < 2.0 {
@@ -2470,11 +2733,14 @@ fn scroll_doc_to_toc_slug_cached(
                     .map(|(_, nid): &(String, NodeId)| *nid)
             })?;
     let heading_bounds: Rect = tree.node_screen_bounds(target_nid)?;
-    let (cur_scroll, content_h, scroll_view_h): (Point, f32, f32) = tree
+    let (cur_scroll, content_h, inner_top_pad, scroll_view_h): (Point, f32, f32, f32) = tree
         .get_node(scroll_id)
         .map(|scene_node: &SceneNode| {
             let layout_box: LayoutBox = scene_node.get_layout_box();
-            let inner_h: f32 = layout_box.get_content_bounds().get_height();
+            let outer_bounds: Rect = layout_box.get_bounds();
+            let inner_bounds: Rect = layout_box.get_content_bounds();
+            let top_pad: f32 = (inner_bounds.get_y() - outer_bounds.get_y()).max(0.0);
+            let inner_h: f32 = inner_bounds.get_height();
             let resolved_h: f32 = if inner_h > 1.0 {
                 inner_h
             } else {
@@ -2483,13 +2749,18 @@ fn scroll_doc_to_toc_slug_cached(
             (
                 layout_box.get_scroll_offset(),
                 layout_box.get_content_size().get_height(),
+                top_pad,
                 resolved_h,
             )
         })
-        .unwrap_or((Point::default(), 0.0, scroll_bounds.get_height()));
-    let content_y: f32 =
-        (heading_bounds.get_y() - scroll_bounds.get_y() + cur_scroll.get_y().max(0.0)).max(0.0);
-    let max_scroll: f32 = (content_h - scroll_view_h).max(0.0);
+        .unwrap_or((Point::default(), 0.0, 0.0, scroll_bounds.get_height()));
+    let scroll_content_top: f32 = scroll_bounds.get_y() + inner_top_pad;
+    let shift: f32 = collapse_shift_y.max(0.0);
+    let content_y: f32 = (heading_bounds.get_y() - shift - scroll_content_top
+        + cur_scroll.get_y().max(0.0))
+    .max(0.0);
+    let effective_content_h: f32 = (content_h - shift).max(0.0);
+    let max_scroll: f32 = (effective_content_h - scroll_view_h).max(0.0);
     let target_y: f32 = SafeSync::clamp_f32(content_y - 16.0, 0.0, max_scroll);
     tree.set_scroll_offset(scroll_id, Point::new(cur_scroll.get_x(), target_y));
     tree.mark_dirty(scroll_id, DIRTY_PAINT);
@@ -2599,11 +2870,14 @@ fn compute_active_toc_slug_cached(
             .first()
             .map(|it: &DocTocItem| it.get_slug().clone());
     }
-    let (cur_y, content_h, scroll_view_h): (f32, f32, f32) = tree
+    let (cur_y, content_h, inner_top_pad, scroll_view_h): (f32, f32, f32, f32) = tree
         .get_node(scroll_id)
         .map(|scene_node: &SceneNode| {
             let layout_box: LayoutBox = scene_node.get_layout_box();
-            let inner_h: f32 = layout_box.get_content_bounds().get_height();
+            let outer_bounds: Rect = layout_box.get_bounds();
+            let inner_bounds: Rect = layout_box.get_content_bounds();
+            let top_pad: f32 = (inner_bounds.get_y() - outer_bounds.get_y()).max(0.0);
+            let inner_h: f32 = inner_bounds.get_height();
             let resolved_h: f32 = if inner_h > 1.0 {
                 inner_h
             } else {
@@ -2612,10 +2886,11 @@ fn compute_active_toc_slug_cached(
             (
                 layout_box.get_scroll_offset().get_y().max(0.0),
                 layout_box.get_content_size().get_height(),
+                top_pad,
                 resolved_h,
             )
         })
-        .unwrap_or((0.0, 0.0, scroll_rect.get_height()));
+        .unwrap_or((0.0, 0.0, 0.0, scroll_rect.get_height()));
     let max_scroll: f32 = (content_h - scroll_view_h).max(0.0);
     if max_scroll > 8.0 && cur_y >= max_scroll - 4.0 {
         return toc_items
@@ -2623,7 +2898,7 @@ fn compute_active_toc_slug_cached(
             .map(|it: &DocTocItem| it.get_slug().clone());
     }
     ensure_cached_toc_heading_nodes(tree, body_root, toc_items, cached_nodes);
-    let threshold_screen_y: f32 = scroll_rect.get_y() + 24.0;
+    let threshold_screen_y: f32 = scroll_rect.get_y() + inner_top_pad + 24.0;
     if let Ok(list) = cached_nodes.try_borrow()
         && !list.is_empty()
     {
@@ -2765,6 +3040,64 @@ pub(crate) fn sync_docs_post_layout_positions(state: &DocsViewerState, scene: &S
             },
             (),
         );
+    }
+    let is_no_toc_route: bool = cur_route == DOCS_DIRECTORY_ROUTE
+        || state
+            .find_page_fast(&cur_route)
+            .is_none_or(|p: &DocPage| p.get_is_home() || p.get_toc().is_empty());
+    if is_no_toc_route
+        && let Some((saved_y, _)) = state.get_pending_scroll_restore().get_untracked()
+    {
+        let outlet_id: NodeId = state.get_outlet_root().get();
+        let consumed: bool = scene.with_write(
+            |tree: &mut SceneTree| {
+                let mut active_scroll: Option<NodeId> = None;
+                for child_id in tree.children_vec(outlet_id) {
+                    if tree.is_node_visible(child_id)
+                        && tree.get_node(child_id).is_some_and(|n: &SceneNode| {
+                            matches!(n.get_kind(), NodeKind::ScrollView)
+                        })
+                    {
+                        active_scroll = Some(child_id);
+                        break;
+                    }
+                }
+                let Some(scroll_id) = active_scroll else {
+                    return false;
+                };
+                let Some(scroll_rect) = tree.node_screen_bounds(scroll_id) else {
+                    return false;
+                };
+                if scroll_rect.get_height() < 2.0 {
+                    return false;
+                }
+                let (cur_x, content_h, view_h): (f32, f32, f32) = tree
+                    .get_node(scroll_id)
+                    .map(|scene_node: &SceneNode| {
+                        let lb: LayoutBox = scene_node.get_layout_box();
+                        let ih: f32 = lb.get_content_bounds().get_height();
+                        (
+                            lb.get_scroll_offset().get_x(),
+                            lb.get_content_size().get_height(),
+                            if ih > 1.0 {
+                                ih
+                            } else {
+                                scroll_rect.get_height()
+                            },
+                        )
+                    })
+                    .unwrap_or((0.0, 0.0, scroll_rect.get_height()));
+                let max_scroll: f32 = (content_h - view_h).max(0.0);
+                let clamped_y: f32 = SafeSync::clamp_f32(saved_y, 0.0, max_scroll);
+                tree.set_scroll_offset(scroll_id, Point::new(cur_x, clamped_y));
+                tree.mark_dirty(scroll_id, DIRTY_PAINT);
+                true
+            },
+            false,
+        );
+        if consumed {
+            let _: bool = state.get_pending_scroll_restore().set_if_changed(None);
+        }
     }
     let _: bool = {
         if let Some(mut updated_value) = (state.get_scroll_tick()).try_get_untracked() {
@@ -3359,7 +3692,7 @@ fn mount_docs_tree_toc(
     let toc_node: NodeId = view! {
         column {
             bind_style: container_style
-            role: A11yRole::Navigation
+            role: if collapsible_card { A11yRole::Navigation } else { A11yRole::Group }
             a11y_label: title_owned.clone()
             row {
                 style: row_ninth_style
@@ -3442,44 +3775,53 @@ fn mount_docs_password_gate(
     secret: &str,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let is_zh: bool = state
-        .get_site()
-        .resolved_lang()
-        .to_ascii_lowercase()
-        .starts_with(DOCS_LANG_PREFIX_ZH);
-    let title_str: String = format!(
-        "{} · {}",
-        if is_zh {
-            DOCS_LOCK_TITLE_ZH
-        } else {
-            DOCS_LOCK_TITLE_EN
-        },
-        page.get_title()
-    );
-    let desc_str: &str = if is_zh {
-        DOCS_LOCK_DESC_ZH
+    let lang_lower: String = state.get_site().resolved_lang().to_ascii_lowercase();
+    let (lock_title_lbl, desc_str, placeholder_str, btn_str, err_str): (
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+    ) = if lang_lower.starts_with(DOCS_LANG_PREFIX_ZH) {
+        (
+            DOCS_LOCK_TITLE_ZH,
+            DOCS_LOCK_DESC_ZH,
+            DOCS_LOCK_PLACEHOLDER_ZH,
+            DOCS_LOCK_BTN_ZH,
+            DOCS_LOCK_ERR_ZH,
+        )
+    } else if lang_lower.starts_with(DOCS_LANG_PREFIX_JA) {
+        (
+            DOCS_LOCK_TITLE_JA,
+            DOCS_LOCK_DESC_JA,
+            DOCS_LOCK_PLACEHOLDER_JA,
+            DOCS_LOCK_BTN_JA,
+            DOCS_LOCK_ERR_JA,
+        )
+    } else if lang_lower.starts_with(DOCS_LANG_PREFIX_KO) {
+        (
+            DOCS_LOCK_TITLE_KO,
+            DOCS_LOCK_DESC_KO,
+            DOCS_LOCK_PLACEHOLDER_KO,
+            DOCS_LOCK_BTN_KO,
+            DOCS_LOCK_ERR_KO,
+        )
     } else {
-        DOCS_LOCK_DESC_EN
+        (
+            DOCS_LOCK_TITLE_EN,
+            DOCS_LOCK_DESC_EN,
+            DOCS_LOCK_PLACEHOLDER_EN,
+            DOCS_LOCK_BTN_EN,
+            DOCS_LOCK_ERR_EN,
+        )
     };
-    let placeholder_str: &str = if is_zh {
-        DOCS_LOCK_PLACEHOLDER_ZH
-    } else {
-        DOCS_LOCK_PLACEHOLDER_EN
-    };
-    let btn_str: &str = if is_zh {
-        DOCS_LOCK_BTN_ZH
-    } else {
-        DOCS_LOCK_BTN_EN
-    };
-    let err_str: &str = if is_zh {
-        DOCS_LOCK_ERR_ZH
-    } else {
-        DOCS_LOCK_ERR_EN
-    };
+    let title_str: String = format!("{lock_title_lbl} · {}", page.get_title());
     let input_sig: Signal<String> = Signal::new(String::new());
     let wrong_sig: Signal<bool> = Signal::new(false);
-    let secret_owned: String = secret.to_string();
+    let secret_owned: String = secret.trim().to_string();
     let st_unlock: DocsViewerState = state.clone();
+    let secret_key: String = secret_owned.clone();
+    let st_unlock_key: DocsViewerState = state.clone();
     let on_unlock = move |_: &Event| {
         let attempt: String = input_sig.get_untracked();
         if st_unlock.try_unlock_password(&secret_owned, &attempt) {
@@ -3510,6 +3852,35 @@ fn mount_docs_password_gate(
         .password(true)
         .trailing(unlock_btn)
         .mount();
+    let mut pw_ctx: Context = Context::current();
+    let inner_input_opt: Option<NodeId> = pw_ctx.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![password_input];
+            while let Some(nid) = stack.pop() {
+                if tree
+                    .get_node(nid)
+                    .is_some_and(|n: &SceneNode| matches!(n.get_kind(), NodeKind::Input(_)))
+                {
+                    return Some(nid);
+                }
+                stack.extend(tree.children_vec(nid));
+            }
+            None
+        },
+        None,
+    );
+    if let Some(inner_input) = inner_input_opt {
+        pw_ctx.on_key(inner_input, move |ui_event: &Event| {
+            if matches!(ui_event.get_kind(), EventKind::KeyDown(KeyCode::Enter, _)) {
+                let attempt: String = input_sig.get_untracked();
+                if st_unlock_key.try_unlock_password(&secret_key, &attempt) {
+                    let _: bool = wrong_sig.set_if_changed(false);
+                } else {
+                    let _: bool = wrong_sig.set_if_changed(true);
+                }
+            }
+        });
+    }
     let column_fourteenth_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::AlignItems(AlignItems::Center)
@@ -3762,13 +4133,9 @@ pub(crate) fn mount_doc_page_with_context(
         let page_owned: DocPage = page.clone();
         let state_owned: DocsViewerState = state.clone();
         let secret_owned: String = secret.trim().to_string();
-        let unlocked_sig: Signal<Vec<String>> = state.get_unlocked_passwords();
         let build_gated = move || -> Vec<NodeId> {
             let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
-            let unlocked: bool = unlocked_sig
-                .get()
-                .iter()
-                .any(|text_value: &String| text_value.as_str() == secret_owned.as_str());
+            let unlocked: bool = state_owned.is_password_unlocked(&secret_owned);
             if unlocked {
                 vec![mount_unlocked_doc_article(
                     &page_owned,
@@ -3854,8 +4221,13 @@ fn mount_section_index_child_grid(
         } else {
             None
         };
-        let child_summary: String = state
-            .find_page_fast(&dest_route)
+        let child_page_opt: Option<&DocPage> = state.find_page_fast(&dest_route);
+        let child_secret: Option<String> = child_page_opt
+            .and_then(|p: &DocPage| p.try_get_password().as_deref())
+            .map(str::trim)
+            .filter(|s: &&str| !s.is_empty())
+            .map(str::to_string);
+        let child_summary: String = child_page_opt
             .map(|p: &DocPage| p.get_summary().trim().to_string())
             .filter(|s: &String| !s.is_empty() && !s.eq_ignore_ascii_case(&child_title))
             .unwrap_or_default();
@@ -3872,11 +4244,12 @@ fn mount_section_index_child_grid(
         };
         let wrap_style = move || -> Style {
             let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-            let mut style: Style = docs_interactive_card_style(tok, true, hov_sig.get(), None);
-            style
-                .get_mut_layout()
-                .set_min_height(Length::Number(DOCS_SECTION_INDEX_CARD_HEIGHT));
-            style
+            docs_interactive_card_style(
+                tok,
+                true,
+                hov_sig.get(),
+                Some(DOCS_SECTION_INDEX_CARD_HEIGHT),
+            )
         };
         let head_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -3897,20 +4270,48 @@ fn mount_section_index_child_grid(
                 Text::Overflow(TextOverflow::Wrap)
             }
         };
+        let state_for_sum_style: DocsViewerState = state.clone();
+        let secret_for_sum_style: Option<String> = child_secret.clone();
         let sum_style = move || -> Style {
             let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
+            let visible: bool = secret_for_sum_style
+                .as_deref()
+                .is_none_or(|sec: &str| state_for_sum_style.is_password_unlocked(sec));
             let mut st: Style = style! {
+                Layout::Display(if visible { Display::Flex } else { Display::None })
                 Flex::Grow(FlexFactor::One)
                 Flex::Shrink(FlexFactor::One)
                 Width::Size(Length::Percent(100.0))
-                Height::Min(Length::Number(0.0))
                 Text::Size(Length::Number(DOCS_FONT_SM))
                 Text::Color(lp.get_muted_foreground())
-                Layout::Overflow(Overflow::Hidden)
+                Text::Overflow(TextOverflow::Wrap)
             };
             st.get_mut_text().set_line_height(1.38);
             st
         };
+        let state_for_lock: DocsViewerState = state.clone();
+        let child_lock_dot: Option<NodeId> = child_secret.clone().map(|sec: String| {
+            let dot_style = move || -> Style {
+                let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
+                let show: bool = !state_for_lock.is_password_unlocked(&sec);
+                style! {
+                    Layout::Display(if show { Display::Flex } else { Display::None })
+                    Width::Size(Length::Number(6.0))
+                    Height::Size(Length::Number(6.0))
+                    Flex::Shrink(FlexFactor::None)
+                    Paint::Radius(Length::Number(RADIUS_PILL))
+                    Paint::Background(lp.get_warning())
+                }
+            };
+            view! {
+                view {
+                    bind_style: dot_style
+                }
+            }
+        });
+        let state_for_sum_txt: DocsViewerState = state.clone();
+        let secret_for_sum_txt: Option<String> = child_secret;
+        let has_summary: bool = !child_summary.is_empty();
         let card: NodeId = view! {
             column {
                 bind_style: wrap_style
@@ -3926,6 +4327,9 @@ fn mount_section_index_child_grid(
                         bind_style: title_style
                         { child_title }
                     }
+                    if let Some(dot) = child_lock_dot {
+                        { dot }
+                    }
                     if let Some(badge_txt) = child_badge {
                         EuvBadge {
                             label: badge_txt
@@ -3934,10 +4338,19 @@ fn mount_section_index_child_grid(
                         }
                     }
                 }
-                if !child_summary.is_empty() {
+                if has_summary {
                     text {
                         bind_style: sum_style
-                        { child_summary }
+                        { move || {
+                            if secret_for_sum_txt
+                            .as_deref()
+                            .is_none_or(|sec: &str| state_for_sum_txt.is_password_unlocked(sec))
+                            {
+                                child_summary.clone()
+                            } else {
+                                String::new()
+                            }
+                        } }
                     }
                 }
             }
@@ -3998,6 +4411,7 @@ pub(crate) fn docs_page_padding(width: f32) -> f32 {
 /// # Returns
 ///
 /// - `u16` - One column below `DOCS_PAGER_STACK_BREAKPOINT`, otherwise two columns.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn docs_pager_columns(width: f32) -> u16 {
     if width.is_finite() && width >= DOCS_PAGER_STACK_BREAKPOINT {
@@ -4266,6 +4680,7 @@ fn mount_unlocked_doc_article(
     let pager_node: NodeId = EuvDocPager::new(prev_opt, next_opt, pager_route, tokens)
         .prev_label(state.get_site().resolved_prev_label())
         .next_label(state.get_site().resolved_next_label())
+        .stack_breakpoint(DOCS_PAGER_STACK_BREAKPOINT)
         .mount();
     let footer_node: NodeId = mount_docs_footer_with_recorder(
         state.get_site(),
@@ -4276,91 +4691,22 @@ fn mount_unlocked_doc_article(
     let ctx: Context = Context::current();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
-    let pager_scene: SceneHandle = ctx.get_scene().clone();
-    let (pager_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        Effect::new(move || {
-            let columns: u16 = docs_pager_columns(vp_sig.get().get_width());
-            pager_scene.with_write(
-                |tree: &mut SceneTree| {
-                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                    if let Some(node) = tree.get_node_mut(pager_node) {
-                        node.get_mut_style()
-                            .get_mut_layout()
-                            .set_grid_columns(columns);
-                        tree.mark_dirty(pager_node, dirty_l | DIRTY_PAINT);
-                    }
-                    for child in tree.children_vec(pager_node) {
-                        let is_spacer: bool =
-                            tree.get_node(child).is_some_and(|node: &SceneNode| {
-                                node.a11y_props_ref().is_none()
-                                    && node.get_layout_box().get_bounds().get_height() <= 1.5
-                            });
-                        if is_spacer && let Some(node) = tree.get_node_mut(child) {
-                            node.get_mut_style()
-                                .get_mut_layout()
-                                .set_display(if columns == 2 {
-                                    Display::Flex
-                                } else {
-                                    Display::None
-                                });
-                            tree.mark_dirty(child, dirty_l | DIRTY_PAINT);
-                        }
-                        let is_card: bool = tree.get_node(child).is_some_and(|node: &SceneNode| {
-                            node.a11y_props_ref()
-                                .is_some_and(|a11y: &A11yProps| a11y.get_role() == A11yRole::Button)
-                        });
-                        if is_card && let Some(card) = tree.get_node_mut(child) {
-                            card.get_mut_style()
-                                .get_mut_layout()
-                                .set_height(Length::Auto)
-                                .set_min_height(Length::Number(56.0))
-                                .set_overflow(Overflow::Visible);
-                            tree.mark_dirty(child, dirty_l | DIRTY_PAINT);
-                        }
-                        let mut text_stack: Vec<NodeId> = tree.children_vec(child);
-                        while let Some(text_id) = text_stack.pop() {
-                            let is_title: bool =
-                                tree.get_node(text_id).is_some_and(|node: &SceneNode| {
-                                    matches!(node.get_kind(), NodeKind::Text(_))
-                                        && node.style_ref().get_text().get_font_size() >= 13.5
-                                });
-                            if is_title && let Some(text_node) = tree.get_node_mut(text_id) {
-                                text_node
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_height(Length::Auto)
-                                    .set_overflow(Overflow::Visible);
-                                text_node
-                                    .get_mut_style()
-                                    .get_mut_text()
-                                    .set_overflow(TextOverflow::Wrap);
-                                tree.mark_dirty(text_id, dirty_l | DIRTY_PAINT);
-                            }
-                            text_stack.extend(tree.children_vec(text_id));
-                        }
-                    }
-                },
-                (),
-            );
-        })
-    });
-    ctx.get_scene().with_write(
-        |tree: &mut SceneTree| {
-            tree.attach_scope(pager_node, pager_scope);
-        },
-        (),
-    );
     let init_vp: Size = vp_sig.get_untracked();
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_wide: bool = docs_show_right_toc(init_vp.get_width());
     let init_prose_capped: bool = docs_prose_max_width(init_vp.get_width()).is_some();
+    let init_prose_align: AlignSelf = if init_prose_capped {
+        AlignSelf::Center
+    } else {
+        AlignSelf::Auto
+    };
     let column_twelfth_style: Style = style! {
         Flex::Grow(FlexFactor::Number(if has_toc { 1.0 } else { 0.0 }))
         Flex::Shrink(FlexFactor::Number(if has_toc { 1.0 } else { 0.0 }))
         Width::Min(Length::Number(0.0))
         Width::Size(if has_toc && init_wide { Length::Auto } else { Length::Percent(100.0) })
         if init_prose_capped { Width::Max(Length::Number(DOCS_ARTICLE_PROSE_MAX_WIDTH)) } else { Width::Max(Length::Auto) }
-        Flex::AlignSelf(AlignSelf::Center)
+        Flex::AlignSelf(init_prose_align)
         Space::Gap(Length::Number(SPACE_MD))
     };
     let doc_main_col: NodeId = view! {
@@ -4389,7 +4735,7 @@ fn mount_unlocked_doc_article(
     if !has_toc {
         let full_no_toc_style: Style = style! {
             Width::Size(Length::Percent(100.0))
-            Flex::AlignSelf(AlignSelf::Center)
+            Flex::AlignSelf(init_prose_align)
             Flex::AlignItems(AlignItems::Center)
             if init_prose_capped { Width::Max(Length::Number(DOCS_ARTICLE_PROSE_MAX_WIDTH)) } else { Width::Max(Length::Auto) }
         };
@@ -4408,26 +4754,37 @@ fn mount_unlocked_doc_article(
                 } else {
                     Length::Auto
                 };
+                let next_align_self: AlignSelf = if prose_capped {
+                    AlignSelf::Center
+                } else {
+                    AlignSelf::Auto
+                };
                 scene_no_toc.with_write(
                     |tree: &mut SceneTree| {
-                        let boundary_parent: Option<NodeId> = tree
-                            .get_node(full_no_toc)
-                            .and_then(SceneNode::parent_id)
-                            .filter(|&pid: &NodeId| {
-                                tree.get_node(pid).is_some_and(|pnode: &SceneNode| {
-                                    !matches!(pnode.get_kind(), NodeKind::ScrollView)
-                                })
-                            });
+                        let mut targets: Vec<NodeId> = vec![full_no_toc, doc_main_col];
+                        let mut cur_parent: Option<NodeId> =
+                            tree.get_node(full_no_toc).and_then(SceneNode::parent_id);
+                        for _ in 0..4_usize {
+                            let Some(pid) = cur_parent else {
+                                break;
+                            };
+                            let Some(pnode) = tree.get_node(pid) else {
+                                break;
+                            };
+                            if matches!(pnode.get_kind(), NodeKind::ScrollView) {
+                                break;
+                            }
+                            targets.push(pid);
+                            cur_parent = pnode.parent_id();
+                        }
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        for node_id in [full_no_toc, doc_main_col]
-                            .into_iter()
-                            .chain(boundary_parent)
-                        {
+                        for node_id in targets {
                             if let Some(node) = tree.get_node_mut(node_id) {
                                 let _: &mut LayoutStyle = node
                                     .get_mut_style()
                                     .get_mut_layout()
-                                    .set_max_width(next_max_width);
+                                    .set_max_width(next_max_width)
+                                    .set_align_self(next_align_self);
                                 tree.mark_dirty(node_id, dirty_l | DIRTY_PAINT);
                             }
                         }
@@ -4474,6 +4831,14 @@ fn mount_unlocked_doc_article(
     let click_lock_pick: Rc<RefCell<Option<(String, String, f32)>>> = Rc::clone(&toc_click_lock);
     let headings_for_click: Rc<RefCell<Vec<(String, NodeId)>>> = Rc::clone(&heading_nodes_cache);
     let persist_for_click: Rc<RefCell<(String, f32, String)>> = Rc::clone(&last_persisted_for_toc);
+    let inline_toc_host_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let inline_host_for_pick: Rc<Cell<NodeId>> = Rc::clone(&inline_toc_host_cell);
+    let scene_jump_inline: SceneHandle = ctx.get_scene().clone();
+    let toc_items_inline: Vec<DocTocItem> = toc_items_owned.clone();
+    let route_for_inline: String = page_route_owned.clone();
+    let click_lock_inline: Rc<RefCell<Option<(String, String, f32)>>> = Rc::clone(&toc_click_lock);
+    let headings_for_inline: Rc<RefCell<Vec<(String, NodeId)>>> = Rc::clone(&heading_nodes_cache);
+    let persist_for_inline: Rc<RefCell<(String, f32, String)>> = Rc::clone(&last_persisted_for_toc);
     let on_toc_pick: DocTocPickCallback = Rc::new(move |slug: &str, _title_txt: &str| {
         let mut applied_y_opt: Option<f32> = None;
         scene_jump.with_write(
@@ -4486,6 +4851,7 @@ fn mount_unlocked_doc_article(
                         &toc_items_click,
                         &headings_for_click,
                         slug,
+                        0.0,
                     );
                 }
             },
@@ -4511,11 +4877,68 @@ fn mount_unlocked_doc_article(
         };
         Context::notify_frame_needed();
     });
+    let on_inline_toc_pick: DocTocPickCallback = Rc::new(move |slug: &str, _title_txt: &str| {
+        let mut applied_y_opt: Option<f32> = None;
+        scene_jump_inline.with_write(
+            |tree: &mut SceneTree| {
+                let mut collapse_shift_y: f32 = 0.0;
+                let host_id: NodeId = inline_host_for_pick.get();
+                if host_id != NodeId::default()
+                    && let Some(card_id) = tree.first_child(host_id)
+                {
+                    let card_children: Vec<NodeId> = tree.children_vec(card_id);
+                    if card_children.len() >= 3
+                        && let Some(hdr_node) = tree.get_node(card_children[0])
+                        && let Some(body_col) = tree.get_node(card_children[2])
+                    {
+                        let hdr_b: Rect = hdr_node.get_layout_box().get_bounds();
+                        let body_b: Rect = body_col.get_layout_box().get_bounds();
+                        if body_b.get_height() > 0.5 {
+                            collapse_shift_y = (body_b.get_y() + body_b.get_height()
+                                - (hdr_b.get_y() + hdr_b.get_height()))
+                            .max(0.0);
+                        }
+                    }
+                }
+                if let Some(scroll_id) = find_enclosing_scroll_view(tree, body_node) {
+                    applied_y_opt = scroll_doc_to_toc_slug_cached(
+                        tree,
+                        body_node,
+                        scroll_id,
+                        &toc_items_inline,
+                        &headings_for_inline,
+                        slug,
+                        collapse_shift_y,
+                    );
+                }
+            },
+            (),
+        );
+        let applied_y: f32 = applied_y_opt.unwrap_or(0.0);
+        if let Ok(mut lock_guard) = click_lock_inline.try_borrow_mut() {
+            *lock_guard = Some((route_for_inline.clone(), slug.to_string(), applied_y));
+        }
+        let _: bool = toc_slug_sig.set_if_changed(slug.to_string());
+        sync_docs_browser_hash(&route_for_inline, Some(slug));
+        if let Ok(mut pguard) = persist_for_inline.try_borrow_mut() {
+            *pguard = (route_for_inline.clone(), applied_y, slug.to_string());
+        }
+        persist_docs_scroll_state(&route_for_inline, applied_y, slug);
+        let _: bool = {
+            if let Some(mut updated_value) = scroll_tick_sig.try_get_untracked() {
+                updated_value = updated_value.wrapping_add(1);
+                scroll_tick_sig.set(updated_value)
+            } else {
+                false
+            }
+        };
+        Context::notify_frame_needed();
+    });
     let right_toc_widget: NodeId = mount_docs_tree_toc(
         page.get_toc(),
         toc_title,
         toc_slug_sig,
-        Rc::clone(&on_toc_pick),
+        on_toc_pick,
         Some(&toc_row_nodes),
         tokens,
         false,
@@ -4524,7 +4947,7 @@ fn mount_unlocked_doc_article(
         page.get_toc(),
         toc_title,
         toc_slug_sig,
-        on_toc_pick,
+        on_inline_toc_pick,
         None,
         tokens,
         true,
@@ -4569,8 +4992,10 @@ fn mount_unlocked_doc_article(
         Height::Min(Length::Number(0.0))
         Height::Max(Length::Number(init_toc_max_h))
         Flex::Shrink(FlexFactor::One)
+        Space::Padding(Edges::new(0.0, DOCS_SCROLLBAR_GUTTER_PX, 0.0, 0.0))
         Layout::Overflow(Overflow::Scroll)
     };
+    let right_toc_a11y_label: String = toc_title.to_string();
     let layout_root: NodeId = view! {
         column {
             style: column_ninth_style
@@ -4586,6 +5011,8 @@ fn mount_unlocked_doc_article(
                 column {
                     node_ref: right_toc_host
                     style: column_eleventh_style
+                    role: A11yRole::Navigation
+                    a11y_label: right_toc_a11y_label
                     scroll {
                         node_ref: right_toc_scroll
                         style: scroll_secondary_style
@@ -4595,6 +5022,7 @@ fn mount_unlocked_doc_article(
             }
         }
     };
+    inline_toc_host_cell.set(inline_toc_host);
     let scene_toc: SceneHandle = ctx.get_scene().clone();
     let scene_sticky: SceneHandle = ctx.get_scene().clone();
     let route_for_entry: String = page_route_owned.clone();
@@ -4742,6 +5170,7 @@ fn mount_unlocked_doc_article(
                             &toc_items_owned,
                             &headings_for_spy,
                             matched.get_slug().as_str(),
+                            0.0,
                         ) {
                             let matched_slug: String = matched.get_slug().clone();
                             if let Ok(mut guard) = click_lock_spy.try_borrow_mut() {
@@ -5140,7 +5569,8 @@ fn count_catalog_readable_pages(node: &DocCatalogNode) -> usize {
 /// - `Option<String>` - Target canonical route navigated to on click.
 /// - `usize` - Visual nesting depth inside the project card.
 /// - `bool` - Whether this row labels a nested sub-directory header.
-/// - `Signal<String>` - Active viewer route signal.
+/// - `Option<String>` - Optional trimmed password secret gating this row's target page.
+/// - `&DocsViewerState` - Shared documentation viewer state for active route and unlock checks.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -5151,9 +5581,11 @@ fn mount_docs_directory_link_row(
     target_route: Option<String>,
     depth: usize,
     is_dir_header: bool,
-    active_route: Signal<String>,
+    locked_secret: Option<String>,
+    state: &DocsViewerState,
     tokens: ThemeTokens,
 ) -> NodeId {
+    let active_route: Signal<String> = state.get_active_route();
     let hovered_sig: Signal<bool> = Signal::new(false);
     let capped_depth: usize = depth.min(DOCS_DIR_MAX_INDENT_DEPTH);
     let indent_px: f32 = SPACE_SM + (capped_depth as f32) * 10.0;
@@ -5197,6 +5629,26 @@ fn mount_docs_directory_link_row(
             EuvFullscreenContext::request_shell_chrome_reveal();
         }
     };
+    let state_for_lock: DocsViewerState = state.clone();
+    let lock_dot: Option<NodeId> = locked_secret.map(|sec: String| {
+        let dot_style = move || -> Style {
+            let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
+            let show: bool = !state_for_lock.is_password_unlocked(&sec);
+            style! {
+                Layout::Display(if show { Display::Flex } else { Display::None })
+                Width::Size(Length::Number(6.0))
+                Height::Size(Length::Number(6.0))
+                Flex::Shrink(FlexFactor::None)
+                Paint::Radius(Length::Number(RADIUS_PILL))
+                Paint::Background(lp.get_warning())
+            }
+        };
+        view! {
+            view {
+                bind_style: dot_style
+            }
+        }
+    });
     let label_owned: String = label.to_string();
     let label_a11y: String = label_owned.clone();
     view! {
@@ -5212,6 +5664,9 @@ fn mount_docs_directory_link_row(
                 bind_style: text_style
                 { label_owned }
             }
+            if let Some(dot) = lock_dot {
+                { dot }
+            }
         }
     }
 }
@@ -5222,15 +5677,15 @@ fn mount_docs_directory_link_row(
 ///
 /// - `&DocCatalogNode` - Catalog child entry.
 /// - `usize` - Current indentation depth.
-/// - `Signal<String>` - Active viewer route signal.
+/// - `&DocsViewerState` - Shared documentation viewer state for password lock detection and active route updates.
 /// - `ThemeTokens` - Active design tokens.
-/// - `&mut Vec<(NodeId, String)>` - Destination list of `(row_node_id, lowercased_haystack)` tuples.
+/// - `&mut Vec<DirectoryRowFilterEntry>` - Destination list of `(row_node_id, lowercased_haystack, is_non_page_dir_header)` tuples.
 fn collect_docs_directory_rows_indexed(
     node: &DocCatalogNode,
     depth: usize,
-    active_route: Signal<String>,
+    state: &DocsViewerState,
     tokens: ThemeTokens,
-    out_rows: &mut Vec<(NodeId, String)>,
+    out_rows: &mut Vec<DirectoryRowFilterEntry>,
 ) {
     let target_route: Option<String> =
         if !node.get_is_dir() || (node.get_has_own_content() && !node.get_index_disabled()) {
@@ -5242,23 +5697,33 @@ fn collect_docs_directory_rows_indexed(
                 .clone()
                 .or_else(|| node.try_get_route().clone())
         };
+    let locked_secret: Option<String> = target_route
+        .as_deref()
+        .and_then(|r: &str| state.find_page_fast(r))
+        .and_then(|p: &DocPage| p.try_get_password().as_deref())
+        .map(str::trim)
+        .filter(|s: &&str| !s.is_empty())
+        .map(str::to_string);
     let row_id: NodeId = mount_docs_directory_link_row(
         node.get_title(),
         target_route.clone(),
         depth,
         node.get_is_dir(),
-        active_route,
+        locked_secret,
+        state,
         tokens,
     );
+    let is_non_page_dir_header: bool =
+        node.get_is_dir() && (!node.get_has_own_content() || node.get_index_disabled());
     let hay: String = format!(
         "{} {} {}",
         node.get_title().to_ascii_lowercase(),
         node.get_key().to_ascii_lowercase(),
         target_route.as_deref().unwrap_or("").to_ascii_lowercase()
     );
-    out_rows.push((row_id, hay));
+    out_rows.push((row_id, hay, is_non_page_dir_header));
     for child in node.get_children().iter() {
-        collect_docs_directory_rows_indexed(child, depth + 1, active_route, tokens, out_rows);
+        collect_docs_directory_rows_indexed(child, depth + 1, state, tokens, out_rows);
     }
 }
 
@@ -5283,19 +5748,167 @@ fn docs_directory_card_style(tokens: ThemeTokens) -> Style {
     st
 }
 
-/// Mounts the shared responsive 1/2/2 column directory link grid for a project or standalone-page card.
+/// Mounts a repackable balanced 1/2/2 column directory grid whose visible cells can be packed densely across rows without checkerboard holes during live filtering.
 ///
 /// # Arguments
 ///
 /// - `Vec<NodeId>` - Mounted child directory link row handles.
-/// - `ThemeTokens` - Live resolved design tokens.
+/// - `usize` - Initial column cap for the active viewport breakpoint.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted responsive grid node handle.
-fn docs_directory_grid(children: Vec<NodeId>, tokens: ThemeTokens) -> NodeId {
-    let _: ThemeTokens = tokens;
-    mount_docs_balanced_card_grid(children, 1, 2, 2, SPACE_XS)
+/// - `DirectoryRepackGridHandle` - Tuple `(grid_root, cell_nodes, row_nodes, hidden_bucket)`.
+fn docs_directory_repack_grid(children: Vec<NodeId>, init_cap: usize) -> DirectoryRepackGridHandle {
+    let mut ctx: Context = Context::current();
+    let child_count: usize = children.len();
+    let cell_style: Style = style! {
+        Flex::Direction(FlexDirection::Column)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(0.0))
+        Flex::AlignItems(AlignItems::Stretch)
+    };
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            for &child_id in children.iter() {
+                if let Some(child_node) = tree.get_node_mut(child_id) {
+                    let lay: &mut LayoutStyle = child_node.get_mut_style().get_mut_layout();
+                    let _: &mut LayoutStyle = lay
+                        .set_min_width(Length::Number(0.0))
+                        .set_align_self(AlignSelf::Stretch);
+                    if matches!(lay.get_height(), Length::Auto) {
+                        let _: &mut LayoutStyle = lay.set_flex_grow(1.0);
+                    }
+                    tree.mark_dirty(child_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                }
+            }
+        },
+        (),
+    );
+    let cell_nodes: Vec<NodeId> = children
+        .into_iter()
+        .map(|child_id: NodeId| {
+            view! {
+                column {
+                    style: cell_style
+                    { child_id }
+                }
+            }
+        })
+        .collect();
+    let init_rows: Vec<usize> = DocSite::balanced_row_sizes(child_count, init_cap.max(1));
+    let max_rows: usize = child_count;
+    let mut row_nodes: Vec<NodeId> = Vec::with_capacity(max_rows);
+    let mut remaining: &[NodeId] = &cell_nodes;
+    for row_idx in 0..max_rows {
+        let take_count: usize = init_rows.get(row_idx).copied().unwrap_or(0);
+        let (row_items, rest): (&[NodeId], &[NodeId]) =
+            remaining.split_at(take_count.min(remaining.len()));
+        remaining = rest;
+        let visible_row: bool = !row_items.is_empty();
+        let row_style: Style = style! {
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Stretch)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_XS))
+            Layout::Display(if visible_row { Display::Flex } else { Display::None })
+        };
+        let row_id: NodeId = view! {
+            row {
+                style: row_style
+            }
+        };
+        ctx.append_many(row_id, row_items);
+        row_nodes.push(row_id);
+    }
+    let hidden_style: Style = style! {
+        Layout::Display(Display::None)
+    };
+    let hidden_bucket: NodeId = view! {
+        column {
+            style: hidden_style
+        }
+    };
+    let grid_style: Style = style! {
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_XS))
+    };
+    let root: NodeId = view! {
+        column {
+            style: grid_style
+            role: A11yRole::Group
+            a11y_label: DOCS_BALANCED_GRID_A11Y.to_string()
+        }
+    };
+    ctx.append_many(root, &row_nodes);
+    ctx.append_many(root, &[hidden_bucket]);
+    (root, cell_nodes, row_nodes, hidden_bucket)
+}
+
+/// Repacks only visible directory cell nodes across balanced rows and parks hidden cells inside `hidden_bucket` to eliminate checkerboard holes and empty row gaps.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable scene graph.
+/// - `&DirectoryRepackGridHandle` - Repackable balanced grid node handles.
+/// - `&[bool]` - Per-cell visibility mask aligned with `cell_nodes`.
+/// - `usize` - Maximum columns for the current viewport breakpoint (`1` on Compact, `2` on Medium/Expanded).
+/// - `u16` - Dirty flags applied to mutated nodes.
+///
+/// # Returns
+///
+/// - `bool` - `true` when any cell, row, or container layout changed.
+fn repack_docs_directory_grid(
+    tree: &mut SceneTree,
+    grid: &DirectoryRepackGridHandle,
+    visible_mask: &[bool],
+    col_cap: usize,
+    dirty_mask: u16,
+) -> bool {
+    let (grid_root, cell_nodes, row_nodes, hidden_bucket): &(
+        NodeId,
+        Vec<NodeId>,
+        Vec<NodeId>,
+        NodeId,
+    ) = grid;
+    let mut visible_cells: Vec<NodeId> = Vec::with_capacity(cell_nodes.len());
+    let mut changed: bool = false;
+    for (idx, &cell_id) in cell_nodes.iter().enumerate() {
+        let is_vis: bool = visible_mask.get(idx).copied().unwrap_or(false);
+        changed |= docs_set_node_display(tree, cell_id, is_vis, dirty_mask);
+        if is_vis {
+            visible_cells.push(cell_id);
+        } else {
+            let cur_parent: Option<NodeId> = tree.get_node(cell_id).and_then(SceneNode::parent_id);
+            if cur_parent != Some(*hidden_bucket) {
+                tree.append_child(*hidden_bucket, cell_id);
+                changed = true;
+            }
+        }
+    }
+    let next_rows: Vec<usize> = DocSite::balanced_row_sizes(visible_cells.len(), col_cap.max(1));
+    let mut slice: &[NodeId] = &visible_cells;
+    for (row_idx, &row_id) in row_nodes.iter().enumerate() {
+        let take_count: usize = next_rows.get(row_idx).copied().unwrap_or(0);
+        let (cells, rest): (&[NodeId], &[NodeId]) = slice.split_at(take_count.min(slice.len()));
+        slice = rest;
+        let active_row: bool = !cells.is_empty();
+        changed |= docs_set_node_display(tree, row_id, active_row, dirty_mask);
+        let cur_children: Vec<NodeId> = tree.children_vec(row_id);
+        if cur_children.as_slice() != cells {
+            for &cell_id in cells {
+                tree.append_child(row_id, cell_id);
+            }
+            tree.mark_dirty(row_id, dirty_mask);
+            changed = true;
+        }
+    }
+    if changed {
+        tree.mark_dirty(*grid_root, dirty_mask);
+    }
+    changed
 }
 
 /// Mounts a 28px pill-shaped quick-filter chip button bound to `selected_proj_sig` (an empty `chip_key` represents `All`).
@@ -5508,6 +6121,11 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
     let visible_projects_sig: Signal<usize> = Signal::new(project_count);
     let visible_pages_sig: Signal<usize> = Signal::new(total_pages);
     let active_route: Signal<String> = state.get_active_route();
+    let dir_bp_sig: Signal<Breakpoint> = EuvHooks::use_breakpoint();
+    let init_dir_cols: usize = match dir_bp_sig.get_untracked() {
+        Breakpoint::Compact => 1,
+        Breakpoint::Medium | Breakpoint::Expanded => 2,
+    };
     let mut cards: Vec<NodeId> = Vec::new();
     let mut card_filters: Vec<DirectoryCardFilterEntry> = Vec::new();
     let mut standalone_rows: Vec<DirectoryRowFilterEntry> = Vec::new();
@@ -5520,58 +6138,57 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             continue;
         }
         if !top_node.get_is_dir() {
-            collect_docs_directory_rows_indexed(
-                top_node,
-                0,
-                active_route,
-                live_tok,
-                &mut standalone_rows,
-            );
+            collect_docs_directory_rows_indexed(top_node, 0, state, live_tok, &mut standalone_rows);
             continue;
         }
         let mut indexed_rows: Vec<DirectoryRowFilterEntry> = Vec::new();
         for child in top_node.get_children().iter() {
-            collect_docs_directory_rows_indexed(
-                child,
-                0,
-                active_route,
-                live_tok,
-                &mut indexed_rows,
-            );
+            collect_docs_directory_rows_indexed(child, 0, state, live_tok, &mut indexed_rows);
         }
         let child_row_ids: Vec<NodeId> = indexed_rows
             .iter()
-            .map(|(nid, _): &(NodeId, String)| *nid)
+            .map(|(nid, _, _): &DirectoryRowFilterEntry| *nid)
             .collect();
         let has_child_rows: bool = !child_row_ids.is_empty();
-        let project_target: Option<String> =
-            if top_node.get_has_own_content() && !top_node.get_index_disabled() {
-                top_node
-                    .try_get_route()
-                    .clone()
-                    .or_else(|| top_node.try_get_first_child_route().clone())
-            } else {
-                top_node
-                    .try_get_first_child_route()
-                    .clone()
-                    .or_else(|| top_node.try_get_route().clone())
-            };
+        let has_own_page: bool = top_node.get_has_own_content() && !top_node.get_index_disabled();
+        let project_target: Option<String> = if has_own_page {
+            top_node
+                .try_get_route()
+                .clone()
+                .or_else(|| top_node.try_get_first_child_route().clone())
+        } else {
+            top_node
+                .try_get_first_child_route()
+                .clone()
+                .or_else(|| top_node.try_get_route().clone())
+        };
         let proj_pages: usize = count_catalog_readable_pages(top_node);
         let proj_title: String = top_node.get_title().clone();
         let proj_key: String = top_node.get_key().to_ascii_lowercase();
         quick_chips.push((proj_key.clone(), proj_title.clone(), proj_pages));
-        let proj_summary: String = top_node
+        let proj_page_opt: Option<&DocPage> = top_node
             .try_get_route()
             .as_deref()
-            .and_then(|r: &str| state.find_page_fast(r))
+            .and_then(|r: &str| state.find_page_fast(r));
+        let proj_secret: Option<String> = proj_page_opt
+            .and_then(|p: &DocPage| p.try_get_password().as_deref())
+            .map(str::trim)
+            .filter(|s: &&str| !s.is_empty())
+            .map(str::to_string);
+        let proj_summary: String = proj_page_opt
             .map(|p: &DocPage| p.get_summary().trim().to_string())
             .filter(|s: &String| !s.is_empty() && !s.eq_ignore_ascii_case(&proj_title))
             .unwrap_or_default();
+        let proj_hay_summary: &str = if proj_secret.is_some() {
+            ""
+        } else {
+            proj_summary.as_str()
+        };
         let proj_hay: String = format!(
             "{} {} {} {}",
             proj_title.to_ascii_lowercase(),
             proj_key,
-            proj_summary.to_ascii_lowercase(),
+            proj_hay_summary.to_ascii_lowercase(),
             project_target.as_deref().unwrap_or("").to_ascii_lowercase()
         );
         let proj_a11y: String = proj_title.clone();
@@ -5692,9 +6309,15 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                 Text::Overflow(TextOverflow::Ellipsis)
             }
         };
+        let state_for_proj_sum_style: DocsViewerState = state.clone();
+        let secret_for_proj_sum_style: Option<String> = proj_secret.clone();
         let proj_sum_style = move || -> Style {
             let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
+            let visible: bool = secret_for_proj_sum_style
+                .as_deref()
+                .is_none_or(|sec: &str| state_for_proj_sum_style.is_password_unlocked(sec));
             style! {
+                Layout::Display(if visible { Display::Flex } else { Display::None })
                 Width::Size(Length::Percent(100.0))
                 Text::Size(Length::Number(DOCS_FONT_XS))
                 Text::Color(lp.get_muted_foreground())
@@ -5702,6 +6325,26 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                 Text::Overflow(TextOverflow::Ellipsis)
             }
         };
+        let state_for_proj_lock: DocsViewerState = state.clone();
+        let proj_lock_dot: Option<NodeId> = proj_secret.clone().map(|sec: String| {
+            let dot_style = move || -> Style {
+                let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
+                let show: bool = !state_for_proj_lock.is_password_unlocked(&sec);
+                style! {
+                    Layout::Display(if show { Display::Flex } else { Display::None })
+                    Width::Size(Length::Number(6.0))
+                    Height::Size(Length::Number(6.0))
+                    Flex::Shrink(FlexFactor::None)
+                    Paint::Radius(Length::Number(RADIUS_PILL))
+                    Paint::Background(lp.get_warning())
+                }
+            };
+            view! {
+                view {
+                    bind_style: dot_style
+                }
+            }
+        });
         let proj_body_style: Style = style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -5715,8 +6358,14 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         let proj_badge_label: String = format!("{proj_pages} {pages_lbl}");
         let mut chev_node: NodeId = NodeId::default();
         let mut body_node: NodeId = NodeId::default();
-        let body_grid: Option<NodeId> =
-            has_child_rows.then(|| docs_directory_grid(child_row_ids, live_tok));
+        let body_grid_handle: Option<DirectoryRepackGridHandle> =
+            has_child_rows.then(|| docs_directory_repack_grid(child_row_ids, init_dir_cols));
+        let body_grid_root: Option<NodeId> = body_grid_handle
+            .as_ref()
+            .map(|(root_id, _, _, _): &DirectoryRepackGridHandle| *root_id);
+        let state_for_proj_sum_txt: DocsViewerState = state.clone();
+        let secret_for_proj_sum_txt: Option<String> = proj_secret;
+        let has_proj_summary: bool = !proj_summary.is_empty();
         let card_node: NodeId = view! {
             column {
                 bind_style: card_shell_style
@@ -5752,12 +6401,26 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                                 bind_style: proj_title_style
                                 { proj_title }
                             }
-                            if !proj_summary.is_empty() {
+                            if has_proj_summary {
                                 text {
                                     bind_style: proj_sum_style
-                                    { proj_summary }
+                                    { move || {
+                                        if secret_for_proj_sum_txt
+                                        .as_deref()
+                                        .is_none_or(|sec: &str| {
+                                            state_for_proj_sum_txt.is_password_unlocked(sec)
+                                        })
+                                        {
+                                            proj_summary.clone()
+                                        } else {
+                                            String::new()
+                                        }
+                                    } }
                                 }
                             }
+                        }
+                        if let Some(dot) = proj_lock_dot {
+                            { dot }
                         }
                         EuvBadge {
                             label: proj_badge_label
@@ -5766,7 +6429,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                         }
                     }
                 }
-                if let Some(grid_body) = body_grid {
+                if let Some(grid_body) = body_grid_root {
                     column {
                         node_ref: body_node
                         style: proj_body_style
@@ -5784,17 +6447,18 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             proj_key,
             proj_hay,
             has_child_rows.then_some(body_node),
+            body_grid_handle,
             expanded_sig,
             indexed_rows,
+            has_own_page,
         ));
     }
     if !standalone_rows.is_empty() {
         let standalone_ids: Vec<NodeId> = standalone_rows
             .iter()
-            .map(|(nid, _): &(NodeId, String)| *nid)
+            .map(|(nid, _, _): &DirectoryRowFilterEntry| *nid)
             .collect();
         let standalone_expanded: Signal<bool> = Signal::new(true);
-        expand_signals.push(standalone_expanded);
         let standalone_card_style = move || -> Style { docs_directory_card_style(tokens) };
         let standalone_title_style = move || -> Style {
             let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
@@ -5805,7 +6469,9 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                 Text::Color(lp.surface(SurfaceRole::Card).get_fg())
             }
         };
-        let standalone_grid: NodeId = docs_directory_grid(standalone_ids, live_tok);
+        let standalone_grid_handle: DirectoryRepackGridHandle =
+            docs_directory_repack_grid(standalone_ids, init_dir_cols);
+        let standalone_grid: NodeId = standalone_grid_handle.0;
         let mut standalone_body: NodeId = NodeId::default();
         let standalone_body_style: Style = style! {
             Flex::Direction(FlexDirection::Column)
@@ -5832,8 +6498,10 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             String::new(),
             standalone_lbl.to_ascii_lowercase(),
             Some(standalone_body),
+            Some(standalone_grid_handle),
             standalone_expanded,
             standalone_rows,
+            false,
         ));
     }
     let has_initial_cards: bool = !cards.is_empty();
@@ -6012,6 +6680,12 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
     });
     let page_pill: NodeId =
         docs_directory_count_pill(SurfaceRole::Secondary, visible_pages_sig, pages_lbl, tokens);
+    let mut toggle_all_btn: NodeId = NodeId::default();
+    let init_toggle_all_a11y: String = if default_expanded {
+        collapse_all_lbl.to_string()
+    } else {
+        expand_all_lbl.to_string()
+    };
     let root: NodeId = view! {
         column {
             style: outer_style
@@ -6038,9 +6712,10 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                         }
                         if project_count > 0 {
                             row {
+                                node_ref: toggle_all_btn
                                 bind_style: toggle_all_style
                                 role: A11yRole::Button
-                                a11y_label: expand_all_lbl.to_string()
+                                a11y_label: init_toggle_all_a11y
                                 focusable: true
                                 on_pointer_enter: on_toggle_all_enter
                                 on_pointer_leave: on_toggle_all_leave
@@ -6083,9 +6758,14 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         Effect::new(move || {
             let query_lower: String = filter_sig.get().trim().to_ascii_lowercase();
             let selected_proj: String = selected_proj_sig.get();
+            let all_expanded_now: bool = all_expanded_sig.get();
+            let cur_col_cap: usize = match dir_bp_sig.get() {
+                Breakpoint::Compact => 1,
+                Breakpoint::Medium | Breakpoint::Expanded => 2,
+            };
             let filtering_active: bool = !query_lower.is_empty() || !selected_proj.is_empty();
             let mut card_open_flags: Vec<bool> = Vec::with_capacity(card_filters.len());
-            for (_, _, _, _, exp_sig, _) in card_filters.iter() {
+            for (_, _, _, _, _, exp_sig, _, _) in card_filters.iter() {
                 card_open_flags.push(exp_sig.get());
             }
             let mut visible_cards: usize = 0;
@@ -6095,27 +6775,63 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                     let dirty_all: u16 = dirty_l | DIRTY_PAINT;
                     let mut changed_any: bool = false;
-                    for (idx, (card_id, proj_key, card_hay, body_opt, _, rows)) in
-                        card_filters.iter().enumerate()
+                    if toggle_all_btn != NodeId::default()
+                        && let Some(btn_node) = tree.get_node_mut(toggle_all_btn)
+                    {
+                        let desired_lbl: &str = if all_expanded_now {
+                            collapse_all_lbl
+                        } else {
+                            expand_all_lbl
+                        };
+                        if let Some(a11y) = btn_node.get_mut_a11y().as_mut()
+                            && a11y.get_label().as_str() != desired_lbl
+                        {
+                            let _: &mut A11yProps = a11y.set_label(desired_lbl.to_string());
+                        }
+                    }
+                    for (
+                        idx,
+                        (card_id, proj_key, card_hay, body_opt, grid_opt, _, rows, has_own_page),
+                    ) in card_filters.iter().enumerate()
                     {
                         let chip_match: bool =
                             selected_proj.is_empty() || proj_key == &selected_proj;
                         let card_head_match: bool = chip_match
                             && (query_lower.is_empty() || card_hay.contains(&query_lower));
                         let mut any_row_visible: bool = card_head_match;
-                        let mut card_vis_rows: usize = 0;
-                        for (row_id, row_hay) in rows.iter() {
+                        let mut card_vis_pages: usize = 0;
+                        let mut row_vis_mask: Vec<bool> = Vec::with_capacity(rows.len());
+                        for (row_id, row_hay, is_non_page_dir_hdr) in rows.iter() {
                             let row_vis: bool =
                                 chip_match && (card_head_match || row_hay.contains(&query_lower));
+                            row_vis_mask.push(row_vis);
                             if row_vis {
                                 any_row_visible = true;
-                                card_vis_rows += 1;
+                                if !*is_non_page_dir_hdr {
+                                    card_vis_pages += 1;
+                                }
                             }
                             changed_any |= docs_set_node_display(tree, *row_id, row_vis, dirty_all);
                         }
+                        if let Some(grid_handle) = grid_opt.as_ref() {
+                            changed_any |= repack_docs_directory_grid(
+                                tree,
+                                grid_handle,
+                                &row_vis_mask,
+                                cur_col_cap,
+                                dirty_all,
+                            );
+                        }
                         if any_row_visible {
                             visible_cards += 1;
-                            visible_rows_total += card_vis_rows.max(1);
+                            let card_page_count: usize = if card_vis_pages > 0 {
+                                card_vis_pages
+                            } else if *has_own_page {
+                                1
+                            } else {
+                                0
+                            };
+                            visible_rows_total += card_page_count;
                         }
                         changed_any |=
                             docs_set_node_display(tree, *card_id, any_row_visible, dirty_all);
@@ -6306,7 +7022,7 @@ fn docs_dropdown_anchor_rect(
 /// - `&DocCatalogNode` - Catalog directory or document node.
 /// - `usize` - Zero-based directory nesting depth.
 /// - `bool` - Whether small-site default top-level expansion is enabled.
-/// - `Signal<String>` - Active canonical route signal.
+/// - `&DocsViewerState` - Shared documentation viewer state for active route, drawer control, and password unlock checks.
 /// - `&Rc<RefCell<HashMap<String, NodeId>>>` - Registry recording `(route -> row_node_id)` for scrolling the active item into view.
 /// - `ThemeTokens` - Base design tokens.
 ///
@@ -6317,10 +7033,11 @@ fn mount_docs_catalog_branch(
     node: &DocCatalogNode,
     depth: usize,
     expand_top_default: bool,
-    active_route: Signal<String>,
+    state: &DocsViewerState,
     row_registry: &Rc<RefCell<HashMap<String, NodeId>>>,
     tokens: ThemeTokens,
 ) -> NodeId {
+    let active_route: Signal<String> = state.get_active_route();
     let is_dir: bool = node.get_is_dir();
     let has_children: bool = !node.get_children().is_empty();
     let init_route: String = active_route.get_untracked();
@@ -6382,12 +7099,14 @@ fn mount_docs_catalog_branch(
         docs_tree_label_style(font_sz, is_active, fg, 1.25, false)
     };
     let route_for_click: Option<String> = direct_route.clone();
-    let first_for_click: Option<String> = first_child;
+    let first_for_click: Option<String> = first_child.clone();
+    let catalog_drawer_open: Signal<bool> = state.get_catalog_drawer_open();
     let on_row_click = move |_: &Event| {
         if !is_dir {
             if let Some(target) = route_for_click.as_ref() {
                 let _: bool = active_route.set_if_changed(target.clone());
             }
+            let _: bool = catalog_drawer_open.set_if_changed(false);
             return;
         }
         if index_disabled {
@@ -6400,6 +7119,7 @@ fn mount_docs_catalog_branch(
                 && let Some(target) = route_for_click.as_ref()
             {
                 let _: bool = active_route.set_if_changed(target.clone());
+                let _: bool = catalog_drawer_open.set_if_changed(false);
             }
             return;
         }
@@ -6409,6 +7129,7 @@ fn mount_docs_catalog_branch(
             }
             if let Some(target) = first_for_click.as_ref() {
                 let _: bool = active_route.set_if_changed(target.clone());
+                let _: bool = catalog_drawer_open.set_if_changed(false);
             }
             return;
         }
@@ -6423,6 +7144,9 @@ fn mount_docs_catalog_branch(
         }
         if let Some(target) = route_for_click.as_ref() {
             let _: bool = active_route.set_if_changed(target.clone());
+            if !has_children {
+                let _: bool = catalog_drawer_open.set_if_changed(false);
+            }
         }
     };
     let on_chev_click = move |_: &Event| {
@@ -6430,7 +7154,7 @@ fn mount_docs_catalog_branch(
             let _: bool = expanded_sig.set(!expanded_sig.get_untracked());
         }
     };
-    let route_for_chev: Option<String> = direct_route;
+    let route_for_chev: Option<String> = direct_route.clone();
     let chev_color = move |lp: ThemePalette| -> Color {
         let cur: String = active_route.get_untracked();
         if route_for_chev.as_deref() == Some(cur.as_str()) {
@@ -6439,10 +7163,27 @@ fn mount_docs_catalog_branch(
             lp.get_muted_foreground()
         }
     };
+    let node_secret: Option<String> = direct_route
+        .as_deref()
+        .and_then(|r: &str| state.find_page_fast(r))
+        .or_else(|| {
+            first_child
+                .as_deref()
+                .and_then(|r: &str| state.find_page_fast(r))
+        })
+        .and_then(|p: &DocPage| p.try_get_password().as_deref())
+        .map(str::trim)
+        .filter(|s: &&str| !s.is_empty())
+        .map(str::to_string);
+    let state_for_lock: DocsViewerState = state.clone();
     let lock_dot: Option<NodeId> = locked.then(|| {
         let lock_dot_style = move || -> Style {
             let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
+            let show_lock: bool = node_secret
+                .as_deref()
+                .is_none_or(|sec: &str| !state_for_lock.is_password_unlocked(sec));
             style! {
+                Layout::Display(if show_lock { Display::Flex } else { Display::None })
                 Width::Size(Length::Number(6.0))
                 Height::Size(Length::Number(6.0))
                 Flex::Shrink(FlexFactor::None)
@@ -6457,6 +7198,7 @@ fn mount_docs_catalog_branch(
         }
     });
     let show_children: bool = is_dir && has_children;
+    let state_for_children: DocsViewerState = state.clone();
     let children_node: Option<NodeId> = show_children.then(|| {
         let children_data: Vec<DocCatalogNode> = node.get_children().clone();
         let reg_for_children: Rc<RefCell<HashMap<String, NodeId>>> = Rc::clone(row_registry);
@@ -6472,7 +7214,7 @@ fn mount_docs_catalog_branch(
                         child,
                         depth + 1,
                         expand_top_default,
-                        active_route,
+                        &state_for_children,
                         &reg_for_children,
                         live_tok,
                     )
@@ -6625,8 +7367,10 @@ fn mount_docs_catalog_tree(state: &DocsViewerState, tokens: ThemeTokens) -> Node
             let on_dir_leave = move |_: &Event| {
                 let _: bool = dir_back_hov.set_if_changed(false);
             };
+            let drawer_for_dir: Signal<bool> = state_children.get_catalog_drawer_open();
             let on_dir_click = move |_: &Event| {
                 let _: bool = active_route.set_if_changed(DOCS_DIRECTORY_ROUTE.to_string());
+                let _: bool = drawer_for_dir.set_if_changed(false);
                 EuvFullscreenContext::request_shell_chrome_reveal();
             };
             out_nodes.push(view! {
@@ -6650,7 +7394,7 @@ fn mount_docs_catalog_tree(state: &DocsViewerState, tokens: ThemeTokens) -> Node
                 entry,
                 0,
                 expand_top_default,
-                active_route,
+                &state_children,
                 row_registry,
                 live_tok,
             ));
@@ -6863,6 +7607,7 @@ fn docs_mount_dropdown_portal_shell(
         Flex::Direction(FlexDirection::Column)
         Width::Size(Length::Percent(100.0))
         Height::Max(Length::Number(desired_max_h))
+        Space::Padding(Edges::new(0.0, DOCS_SCROLLBAR_GUTTER_PX, 0.0, 0.0))
         Space::Gap(Length::Number(CONTROL_INSET))
         Layout::Overflow(Overflow::Scroll)
     };
@@ -7073,15 +7818,15 @@ fn mount_docs_locale_dropdown_portal(
         };
         let active_prefix_pick: String = active_prefix.clone();
         let target_prefix_pick: String = loc.get_prefix().clone();
+        #[cfg(target_arch = "wasm32")]
+        let site_for_pick: Rc<DocSite> = Rc::clone(state.get_site());
         let on_pick_locale = move |_: &Event| {
             let cur_route: String = active_route_sig.get_untracked();
             let cur_anchor: String = active_toc_sig.get_untracked();
             #[cfg(target_arch = "wasm32")]
             let base_dir: String = window()
                 .and_then(|win: Window| win.location().pathname().ok())
-                .map(|pn: String| {
-                    resolve_site_root_from_pathname(pn.as_str(), active_prefix_pick.as_str())
-                })
+                .map(|pn: String| resolve_site_root_for_site(&site_for_pick, pn.as_str()))
                 .unwrap_or_else(|| asset_base_for_locale_prefix(active_prefix_pick.as_str()));
             #[cfg(not(target_arch = "wasm32"))]
             let base_dir: String = asset_base_for_locale_prefix(active_prefix_pick.as_str());
@@ -7461,11 +8206,21 @@ fn bind_docs_command_result_clicks(
                 stack.extend(tree.children_vec(node_id));
             }
             scroll
-                .map(|scroll_id: NodeId| tree.children_vec(scroll_id))
+                .map(|scroll_id: NodeId| {
+                    tree.children_vec(scroll_id)
+                        .into_iter()
+                        .filter(|child_id: &NodeId| {
+                            tree.get_node(*child_id).is_some_and(|node: &SceneNode| {
+                                !matches!(node.get_kind(), NodeKind::Text(_))
+                            })
+                        })
+                        .collect::<Vec<NodeId>>()
+                })
                 .unwrap_or_default()
         },
         Vec::new(),
     );
+    let mut bound_rows: Vec<NodeId> = Vec::with_capacity(rows.len());
     for (row_position, row_id) in rows.into_iter().enumerate() {
         let index: usize = match indices.get(row_position).copied() {
             Some(value) => value,
@@ -7476,6 +8231,120 @@ fn bind_docs_command_result_clicks(
             let _: bool = selected.set_if_changed(Some(index));
             let _: bool = activate.set_if_changed(Some(index));
         });
+        bound_rows.push(row_id);
+    }
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            for row_id in bound_rows.iter().copied() {
+                if let Some(node) = tree.get_node_mut(row_id) {
+                    node.get_mut_interaction().set_focusable(false);
+                }
+            }
+        },
+        (),
+    );
+}
+
+/// Handles `Cmd/Ctrl+K`, optional `/` open shortcut, and keyboard navigation (`ArrowDown`/`ArrowUp`/`Tab`/`Shift+Tab`/`Home`/`End`/`Enter`/`Escape`) for the Quick Search command palette.
+///
+/// # Arguments
+///
+/// - `&Event` - Incoming keyboard event.
+/// - `&DocsViewerState` - Shared documentation viewer state.
+/// - `Signal<Option<usize>>` - Highlighted command result index signal.
+/// - `Signal<Option<usize>>` - Activated command result index signal.
+/// - `&Rc<RefCell<Vec<String>>>` - Shared mounted command palette entry label table.
+/// - `bool` - Whether unmodified `/` may open Quick Search when closed (`true` on viewer root, `false` on the search input itself).
+fn handle_docs_command_palette_key(
+    ui_event: &Event,
+    state: &DocsViewerState,
+    cmd_sel: Signal<Option<usize>>,
+    cmd_activate: Signal<Option<usize>>,
+    cmd_items: &Rc<RefCell<Vec<String>>>,
+    allow_slash_open: bool,
+) {
+    let EventKind::KeyDown(key, mods) = ui_event.get_kind() else {
+        return;
+    };
+    let cmd_open: Signal<bool> = state.get_cmd_open();
+    let cmd_query: Signal<String> = state.get_search_query();
+    let locale_open: Signal<bool> = state.get_locale_menu_open();
+    let scheme_open: Signal<bool> = state.get_scheme_menu_open();
+    if let KeyCode::Character(ch) = key
+        && (mods.get_meta() || mods.get_ctrl())
+        && (*ch == 'k' || *ch == 'K')
+    {
+        let _: bool = locale_open.set_if_changed(false);
+        let _: bool = scheme_open.set_if_changed(false);
+        let _: bool = cmd_query.set_if_changed(String::new());
+        let _: bool = cmd_sel.set_if_changed(None);
+        let _: bool = cmd_open.set_if_changed(true);
+        return;
+    }
+    if allow_slash_open
+        && !cmd_open.get_untracked()
+        && matches!(key, KeyCode::Character('/'))
+        && !mods.get_meta()
+        && !mods.get_ctrl()
+        && !mods.get_alt()
+    {
+        let _: bool = locale_open.set_if_changed(false);
+        let _: bool = scheme_open.set_if_changed(false);
+        let _: bool = cmd_query.set_if_changed(String::new());
+        let _: bool = cmd_sel.set_if_changed(None);
+        let _: bool = cmd_open.set_if_changed(true);
+        return;
+    }
+    if !cmd_open.get_untracked() {
+        return;
+    }
+    match key {
+        KeyCode::Escape | KeyCode::Back => {
+            let _: bool = cmd_query.set_if_changed(String::new());
+            let _: bool = cmd_sel.set_if_changed(None);
+            let _: bool = cmd_open.set_if_changed(false);
+        }
+        KeyCode::ArrowDown | KeyCode::ArrowUp | KeyCode::Tab | KeyCode::Home | KeyCode::End => {
+            let nav_key: KeyCode = if matches!(key, KeyCode::Tab) && mods.get_shift() {
+                KeyCode::ArrowUp
+            } else {
+                *key
+            };
+            let query: String = cmd_query.get_untracked();
+            let next_sel: Option<usize> =
+                cmd_items
+                    .try_borrow()
+                    .ok()
+                    .and_then(|items_ref: Ref<'_, Vec<String>>| {
+                        let indices: Vec<usize> =
+                            docs_command_result_indices(items_ref.as_slice(), &query);
+                        docs_command_next_selection(
+                            indices.as_slice(),
+                            cmd_sel.get_untracked(),
+                            nav_key,
+                        )
+                    });
+            if next_sel.is_some() {
+                let _: bool = cmd_sel.set_if_changed(next_sel);
+            }
+        }
+        KeyCode::Enter => {
+            let query: String = cmd_query.get_untracked();
+            let target: Option<usize> =
+                cmd_items
+                    .try_borrow()
+                    .ok()
+                    .and_then(|items_ref: Ref<'_, Vec<String>>| {
+                        let indices: Vec<usize> =
+                            docs_command_result_indices(items_ref.as_slice(), &query);
+                        docs_command_resolve_enter(indices.as_slice(), cmd_sel.get_untracked())
+                    });
+            if let Some(index) = target {
+                let _: bool = cmd_sel.set_if_changed(Some(index));
+                let _: bool = cmd_activate.set_if_changed(Some(index));
+            }
+        }
+        _ => {}
     }
 }
 
@@ -7501,7 +8370,7 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
     let active_route: Signal<String> = state.get_active_route();
     let cmd_open: Signal<bool> = state.get_cmd_open();
-    let cmd_query: Signal<String> = state.get_cmd_query();
+    let cmd_query: Signal<String> = state.get_search_query();
     let locale_open: Signal<bool> = state.get_locale_menu_open();
     let scheme_open: Signal<bool> = state.get_scheme_menu_open();
     let cmd_sel: Signal<Option<usize>> = Signal::new(None);
@@ -7518,12 +8387,19 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let cmd_items_slot: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let cmd_action_indices: Rc<Cell<(usize, usize)>> = Rc::new(Cell::new((usize::MAX, usize::MAX)));
     let cmd_mounted: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let cmd_input_id: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let cmd_modal_cell: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let cmd_modal_blur: Rc<Cell<Option<NodeId>>> = Rc::clone(&cmd_modal_cell);
     let cmd_routes_pick: Rc<RefCell<Vec<String>>> = Rc::clone(&cmd_routes_slot);
     let cmd_items_mount: Rc<RefCell<Vec<String>>> = Rc::clone(&cmd_items_slot);
+    let cmd_items_click: Rc<RefCell<Vec<String>>> = Rc::clone(&cmd_items_slot);
+    let cmd_items_input_key: Rc<RefCell<Vec<String>>> = Rc::clone(&cmd_items_slot);
     let cmd_items_key: Rc<RefCell<Vec<String>>> = Rc::clone(&cmd_items_slot);
     let cmd_actions_pick: Rc<Cell<(usize, usize)>> = Rc::clone(&cmd_action_indices);
     let cmd_state: DocsViewerState = state.clone();
     let cmd_state_mount: DocsViewerState = state.clone();
+    let cmd_state_input_key: DocsViewerState = state.clone();
+    let cmd_state_root_key: DocsViewerState = state.clone();
     let cmd_ctx: Context = rctx.clone();
     rctx.get_scene().with_write(
         |tree: &mut SceneTree| {
@@ -7533,77 +8409,150 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     );
     let (cmd_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
-            if !cmd_open.get() || cmd_mounted.replace(true) {
+            let is_open: bool = cmd_open.get();
+            if !is_open {
+                let inp_opt: Option<NodeId> = cmd_input_id.get();
+                let modal_opt: Option<NodeId> = cmd_modal_blur.get();
+                if inp_opt.is_some() || modal_opt.is_some() {
+                    let blur_callbacks: Vec<(EventHandler, Event)> =
+                        cmd_ctx.get_scene().with_write(
+                            |tree: &mut SceneTree| {
+                                let should_blur: bool =
+                                    tree.get_focus().focused_node().is_some_and(|fid: NodeId| {
+                                        if Some(fid) == inp_opt {
+                                            return true;
+                                        }
+                                        let Some(mid) = modal_opt else {
+                                            return false;
+                                        };
+                                        let mut walk: Option<NodeId> = Some(fid);
+                                        while let Some(nid) = walk {
+                                            if nid == mid {
+                                                return true;
+                                            }
+                                            walk =
+                                                tree.get_node(nid).and_then(SceneNode::parent_id);
+                                        }
+                                        false
+                                    });
+                                if should_blur {
+                                    tree.update_focus(None)
+                                } else {
+                                    Vec::new()
+                                }
+                            },
+                            Vec::new(),
+                        );
+                    for (handler, event) in blur_callbacks {
+                        if let Ok(mut callback) = handler.try_borrow_mut() {
+                            callback(&event);
+                        }
+                    }
+                }
                 return;
             }
-            let all_pages: &[DocPage] = cmd_state_mount.get_site().get_pages().as_slice();
-            let (items, routes, toggle_idx, scheme_idx): (Vec<String>, Vec<String>, usize, usize) =
-                build_docs_command_entries(all_pages);
-            if let Ok(mut guard) = cmd_routes_slot.try_borrow_mut() {
-                *guard = routes;
-            }
-            if let Ok(mut guard) = cmd_items_mount.try_borrow_mut() {
-                *guard = items.clone();
-            }
-            cmd_action_indices.set((toggle_idx, scheme_idx));
-            let click_items: Rc<[String]> = Rc::from(items.as_slice());
-            let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
-            let cmd_list: NodeId = Context::with(cmd_ctx.clone(), || {
-                view! {
-                    EuvCommand {
-                        items: items
-                        selected: cmd_sel
-                        tokens: live_tok
-                        query: cmd_query
-                        placeholder: CMD_PLACEHOLDER
-                        frameless: true
-                    }
+            if !cmd_mounted.replace(true) {
+                let all_pages: &[DocPage] = cmd_state_mount.get_site().get_pages().as_slice();
+                let (items, routes, toggle_idx, scheme_idx): (
+                    Vec<String>,
+                    Vec<String>,
+                    usize,
+                    usize,
+                ) = build_docs_command_entries(all_pages);
+                if let Ok(mut guard) = cmd_routes_slot.try_borrow_mut() {
+                    *guard = routes;
                 }
-            });
-            let focus_callbacks: Vec<(EventHandler, Event)> = cmd_ctx.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    tree.append_child(cmd_host, cmd_list);
-                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                    tree.mark_dirty(cmd_host, dirty_l | DIRTY_PAINT);
-                    let mut stack: Vec<NodeId> = tree.children_vec(cmd_list);
-                    let mut input: Option<NodeId> = None;
-                    while let Some(node_id) = stack.pop() {
-                        if tree.get_node(node_id).is_some_and(|node: &SceneNode| {
-                            matches!(node.get_kind(), NodeKind::Input(_))
-                        }) {
-                            input = Some(node_id);
-                            break;
+                if let Ok(mut guard) = cmd_items_mount.try_borrow_mut() {
+                    *guard = items.clone();
+                }
+                cmd_action_indices.set((toggle_idx, scheme_idx));
+                let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+                let cmd_list: NodeId = Context::with(cmd_ctx.clone(), || {
+                    view! {
+                        EuvCommand {
+                            items: items
+                            selected: cmd_sel
+                            tokens: live_tok
+                            query: cmd_query
+                            placeholder: CMD_PLACEHOLDER
+                            frameless: true
                         }
-                        stack.extend(tree.children_vec(node_id));
                     }
-                    input.map_or_else(Vec::new, |input_id: NodeId| {
-                        tree.update_focus(Some(input_id))
+                });
+                let found_input: Option<NodeId> = cmd_ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        tree.append_child(cmd_host, cmd_list);
+                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(cmd_host, dirty_l | DIRTY_PAINT);
+                        let mut stack: Vec<NodeId> = tree.children_vec(cmd_list);
+                        while let Some(node_id) = stack.pop() {
+                            if tree.get_node(node_id).is_some_and(|node: &SceneNode| {
+                                matches!(node.get_kind(), NodeKind::Input(_))
+                            }) {
+                                return Some(node_id);
+                            }
+                            stack.extend(tree.children_vec(node_id));
+                        }
+                        None
+                    },
+                    None,
+                );
+                let click_ctx: Context = cmd_ctx.clone();
+                let click_items_ref: Rc<RefCell<Vec<String>>> = Rc::clone(&cmd_items_click);
+                let (click_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                    Effect::new(move || {
+                        let open: bool = cmd_open.get();
+                        let query: String = cmd_query.get();
+                        let _: Option<usize> = cmd_sel.get();
+                        if !open {
+                            return;
+                        }
+                        if let Ok(items_ref) = click_items_ref.try_borrow() {
+                            bind_docs_command_result_clicks(
+                                &click_ctx,
+                                cmd_list,
+                                items_ref.as_slice(),
+                                &query,
+                                cmd_sel,
+                                cmd_activate,
+                            );
+                        }
                     })
-                },
-                Vec::new(),
-            );
-            for (handler, event) in focus_callbacks {
-                if let Ok(mut callback) = handler.try_borrow_mut() {
-                    callback(&event);
+                });
+                cmd_ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        tree.attach_scope(cmd_list, click_scope);
+                    },
+                    (),
+                );
+                cmd_input_id.set(found_input);
+                if let Some(inp_id) = found_input {
+                    let mut input_key_ctx: Context = cmd_ctx.clone();
+                    let input_items_ref: Rc<RefCell<Vec<String>>> = Rc::clone(&cmd_items_input_key);
+                    let input_state_ref: DocsViewerState = cmd_state_input_key.clone();
+                    input_key_ctx.on_key(inp_id, move |ui_event: &Event| {
+                        handle_docs_command_palette_key(
+                            ui_event,
+                            &input_state_ref,
+                            cmd_sel,
+                            cmd_activate,
+                            &input_items_ref,
+                            false,
+                        );
+                    });
                 }
             }
-            let click_ctx: Context = cmd_ctx.clone();
-            let _: Effect = Effect::new(move || {
-                let open: bool = cmd_open.get();
-                let query: String = cmd_query.get();
-                let _: Option<usize> = cmd_sel.get();
-                if !open {
-                    return;
-                }
-                bind_docs_command_result_clicks(
-                    &click_ctx,
-                    cmd_list,
-                    click_items.as_ref(),
-                    &query,
-                    cmd_sel,
-                    cmd_activate,
+            if let Some(inp_id) = cmd_input_id.get() {
+                let focus_callbacks: Vec<(EventHandler, Event)> = cmd_ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| tree.update_focus(Some(inp_id)),
+                    Vec::new(),
                 );
-            });
+                for (handler, event) in focus_callbacks {
+                    if let Ok(mut callback) = handler.try_borrow_mut() {
+                        callback(&event);
+                    }
+                }
+            }
         });
         Effect::new(move || {
             if let Some(idx) = cmd_activate.get() {
@@ -7625,6 +8574,8 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             }
         })
     });
+    let cmd_items_dialog_key: Rc<RefCell<Vec<String>>> = Rc::clone(&cmd_items_slot);
+    let cmd_state_dialog_key: DocsViewerState = state.clone();
     let cmd_modal: NodeId = view! {
         EuvModal {
             open: cmd_open
@@ -7633,6 +8584,33 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             tokens: tokens
         }
     };
+    cmd_modal_cell.set(Some(cmd_modal));
+    let cmd_dialog_id: Option<NodeId> = rctx.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.children_vec(cmd_modal)
+                .into_iter()
+                .find(|cid: &NodeId| {
+                    tree.get_node(*cid).is_some_and(|node: &SceneNode| {
+                        node.a11y_props_ref()
+                            .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Dialog)
+                    })
+                })
+        },
+        None,
+    );
+    if let Some(dialog_id) = cmd_dialog_id {
+        let mut dialog_key_ctx: Context = rctx.clone();
+        dialog_key_ctx.on_key(dialog_id, move |ui_event: &Event| {
+            handle_docs_command_palette_key(
+                ui_event,
+                &cmd_state_dialog_key,
+                cmd_sel,
+                cmd_activate,
+                &cmd_items_dialog_key,
+                false,
+            );
+        });
+    }
     let theme_memo: Memo<ThemeTokens> = state.get_theme().get_tokens();
     let prev_modal_tok: Rc<Cell<ThemeTokens>> = Rc::new(Cell::new(tokens));
     let modal_theme_ctx: Context = rctx.clone();
@@ -7695,11 +8673,6 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let router_path_sig: Signal<String> = router.get_current_path();
     let prev_active_route: Rc<RefCell<String>> = Rc::new(RefCell::new(cur_route));
     let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        let _: Effect = Effect::new(move || {
-            let live_w: f32 = vp_for_pad.get().get_width();
-            let target_pad: f32 = docs_page_padding(live_w);
-            let _: bool = page_pad_sig.set_if_changed(Edges::all(target_pad));
-        });
         let state_zero_guard: DocsViewerState = state.clone();
         let _: Effect = Effect::new(move || {
             let live_w: f32 = vp_for_pad.get().get_width();
@@ -7725,13 +8698,15 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                     }
                 })
                 .unwrap_or(false);
-            if route_changed
-                && let Ok(mut lock_guard) = state_sync.get_toc_click_lock().try_borrow_mut()
-                && lock_guard
-                    .as_ref()
-                    .is_some_and(|(lr, _, _): &(String, String, f32)| lr != &target)
-            {
-                *lock_guard = None;
+            if route_changed {
+                let _: bool = state_sync.get_pending_scroll_restore().set_if_changed(None);
+                if let Ok(mut lock_guard) = state_sync.get_toc_click_lock().try_borrow_mut()
+                    && lock_guard
+                        .as_ref()
+                        .is_some_and(|(lr, _, _): &(String, String, f32)| lr != &target)
+                {
+                    *lock_guard = None;
+                }
             }
             let _: bool = breadcrumb_sig.set_if_changed(state_sync.breadcrumb_for_route(&target));
             let _: bool =
@@ -8031,7 +9006,8 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     };
     let paint_dir_mob = move |bounds: Rect, display_list: &mut DisplayList| {
         let live_palette: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
-        let is_active: bool = active_route.get_untracked() == DOCS_DIRECTORY_ROUTE;
+        let is_active: bool = catalog_for_dir_mob_style.get_untracked()
+            || active_route.get_untracked() == DOCS_DIRECTORY_ROUTE;
         let fg: Color = live_palette
             .interaction_colors(InteractionRole::OutlineSurface, is_active, false, false)
             .get_fg();
@@ -8313,9 +9289,108 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let on_mode_mob_up = move |_: &Event| {
         let _: bool = mode_mob_press.set_if_changed(false);
     };
+    let navbar_row_opt: Option<NodeId> = (!state.get_site().get_navbar().is_empty()).then(|| {
+        let vp_for_nav: Signal<Size> = rctx.get_viewport_size();
+        let mut nav_links: Vec<NodeId> = Vec::with_capacity(state.get_site().get_navbar().len());
+        for nav_item in state.get_site().get_navbar().iter() {
+            let label_str: String = nav_item.get_text().trim().to_string();
+            let link_str: String = nav_item.get_link().trim().to_string();
+            if label_str.is_empty() || link_str.is_empty() {
+                continue;
+            }
+            let nav_hov: Signal<bool> = Signal::new(false);
+            let on_nav_enter = move |_: &Event| {
+                let _: bool = nav_hov.set_if_changed(true);
+            };
+            let on_nav_leave = move |_: &Event| {
+                let _: bool = nav_hov.set_if_changed(false);
+            };
+            let nav_state: DocsViewerState = state.clone();
+            let click_link: String = link_str.clone();
+            let on_nav_click = move |_: &Event| {
+                let _: bool = locale_open.set_if_changed(false);
+                let _: bool = scheme_open.set_if_changed(false);
+                navigate_doc_href_in_state(&click_link, &nav_state);
+            };
+            let link_for_active: String = link_str.clone();
+            let nav_btn_style = move || -> Style {
+                let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+                let live_p: ThemePalette = live_tok.get_palette();
+                let live_g: ThemeGeometry = live_tok.get_geometry();
+                let is_active: bool = active_route.get() == link_for_active;
+                let surface: SurfaceColors = live_p.interaction_colors(
+                    InteractionRole::GhostSurface,
+                    is_active,
+                    nav_hov.get(),
+                    false,
+                );
+                style! {
+                    Flex::Direction(FlexDirection::Row)
+                    Height::Size(Length::Number(SHELL_TOPBAR_CONTROL_HEIGHT))
+                    Flex::Shrink(FlexFactor::None)
+                    Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+                    Flex::AlignItems(AlignItems::Center)
+                    Paint::Background(surface.get_bg())
+                    Paint::Radius(Length::Number(live_g.get_radius_md()))
+                    Interact::Cursor(CursorIcon::Pointer)
+                }
+            };
+            let link_for_txt: String = link_str;
+            let nav_txt_style = move || -> Style {
+                let live_p: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
+                let is_active: bool = active_route.get() == link_for_txt;
+                let surface: SurfaceColors = live_p.interaction_colors(
+                    InteractionRole::GhostSurface,
+                    is_active,
+                    nav_hov.get(),
+                    false,
+                );
+                style! {
+                    Text::Size(Length::Number(DOCS_FONT_SM))
+                    Text::Weight(if is_active { FontWeight::SemiBold } else { FontWeight::Medium })
+                    Text::Color(surface.get_fg())
+                }
+            };
+            let a11y_lbl: String = label_str.clone();
+            nav_links.push(view! {
+                row {
+                    bind_style: nav_btn_style
+                    role: A11yRole::Link
+                    a11y_label: a11y_lbl
+                    focusable: true
+                    on_pointer_enter: on_nav_enter
+                    on_pointer_leave: on_nav_leave
+                    on_click: on_nav_click
+                    text {
+                        bind_style: nav_txt_style
+                        { label_str }
+                    }
+                }
+            });
+        }
+        let nav_row_style = move || -> Style {
+            let show_nav: bool = vp_for_nav.get().get_width() >= DOCS_NAVBAR_MIN_WIDTH;
+            style! {
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::Shrink(FlexFactor::None)
+                Space::Gap(Length::Number(SPACE_XS))
+                Layout::Display(if show_nav { Display::Flex } else { Display::None })
+            }
+        };
+        view! {
+            row {
+                bind_style: nav_row_style
+                ..nav_links
+            }
+        }
+    });
     let top_actions: NodeId = view! {
         row {
             style: row_tertiary_style
+            if let Some(nav_row) = navbar_row_opt {
+                { nav_row }
+            }
             row {
                 bind_style: dir_pill_style
                 role: A11yRole::Button
@@ -8419,6 +9494,7 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         Width::Size(Length::Number(DOCS_TOPBAR_ICON_SIZE))
         Height::Size(Length::Number(DOCS_TOPBAR_ICON_SIZE))
     };
+    let mut dir_mob_canvas: NodeId = NodeId::default();
     let mobile_actions: NodeId = view! {
         row {
             style: row_secondary_style
@@ -8432,6 +9508,7 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                 on_pointer_up: on_dir_mob_up
                 on_click: on_open_dir_mob
                 canvas {
+                    node_ref: dir_mob_canvas
                     style: canvas_style
                     painter: paint_dir_mob
                 }
@@ -8522,10 +9599,22 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         && (host != PlatformKind::Web
             || vp_for_drawer.get_untracked().get_width() < DESKTOP_LAYOUT_BREAKPOINT);
     let auto_hide_chrome_sig: Signal<bool> = Signal::new(init_mobile_auto_hide);
+    let dir_mob_scene: SceneHandle = rctx.get_scene().clone();
     let (bnav_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let _: String = active_route.get();
             let _: bool = catalog_open.set_if_changed(false);
+        });
+        let _: Effect = Effect::new(move || {
+            let _: bool = catalog_open.get();
+            let _: String = active_route.get();
+            let _: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+            dir_mob_scene.with_write(
+                |tree: &mut SceneTree| {
+                    tree.mark_dirty(dir_mob_canvas, DIRTY_PAINT);
+                },
+                (),
+            );
         });
         Effect::new(move || {
             let box_size: Size = vp_for_drawer.get();
@@ -8604,11 +9693,14 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         &hooked_page_scrolls,
         scroll_tick_sig,
     );
+    let pending_restore_watch: Signal<Option<(f32, Option<String>)>> =
+        state.get_pending_scroll_restore();
     let (scroll_hook_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let _: String = active_route.get();
             let _: String = router_path_sig.get();
             let _: bool = catalog_open.get();
+            let _: Option<(f32, Option<String>)> = pending_restore_watch.get();
             hook_outlet_page_scrolls(
                 &hook_scene,
                 outlet_node,
@@ -8654,66 +9746,14 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         }
     };
     rctx.on_key(viewer_root, move |ui_event: &Event| {
-        let EventKind::KeyDown(key, mods) = ui_event.get_kind() else {
-            return;
-        };
-        if let KeyCode::Character(ch) = key
-            && (mods.get_meta() || mods.get_ctrl())
-            && (*ch == 'k' || *ch == 'K')
-        {
-            let _: bool = locale_open.set_if_changed(false);
-            let _: bool = scheme_open.set_if_changed(false);
-            let _: bool = cmd_query.set_if_changed(String::new());
-            let _: bool = cmd_sel.set_if_changed(None);
-            let _: bool = cmd_open.set_if_changed(true);
-            return;
-        }
-        if !cmd_open.get_untracked() {
-            return;
-        }
-        match key {
-            KeyCode::Escape | KeyCode::Back => {
-                let _: bool = cmd_query.set_if_changed(String::new());
-                let _: bool = cmd_sel.set_if_changed(None);
-                let _: bool = cmd_open.set_if_changed(false);
-            }
-            KeyCode::ArrowDown | KeyCode::ArrowUp | KeyCode::Tab | KeyCode::Home | KeyCode::End => {
-                let query: String = cmd_query.get_untracked();
-                let next_sel: Option<usize> =
-                    cmd_items_key
-                        .try_borrow()
-                        .ok()
-                        .and_then(|items_ref: Ref<'_, Vec<String>>| {
-                            let indices: Vec<usize> =
-                                docs_command_result_indices(items_ref.as_slice(), &query);
-                            docs_command_next_selection(
-                                indices.as_slice(),
-                                cmd_sel.get_untracked(),
-                                *key,
-                            )
-                        });
-                if next_sel.is_some() {
-                    let _: bool = cmd_sel.set_if_changed(next_sel);
-                }
-            }
-            KeyCode::Enter => {
-                let query: String = cmd_query.get_untracked();
-                let target: Option<usize> =
-                    cmd_items_key
-                        .try_borrow()
-                        .ok()
-                        .and_then(|items_ref: Ref<'_, Vec<String>>| {
-                            let indices: Vec<usize> =
-                                docs_command_result_indices(items_ref.as_slice(), &query);
-                            docs_command_resolve_enter(indices.as_slice(), cmd_sel.get_untracked())
-                        });
-                if let Some(index) = target {
-                    let _: bool = cmd_sel.set_if_changed(Some(index));
-                    let _: bool = cmd_activate.set_if_changed(Some(index));
-                }
-            }
-            _ => {}
-        }
+        handle_docs_command_palette_key(
+            ui_event,
+            &cmd_state_root_key,
+            cmd_sel,
+            cmd_activate,
+            &cmd_items_key,
+            true,
+        );
     });
     viewer_root
 }
@@ -8778,6 +9818,18 @@ pub(crate) fn docs_default_render_config(headless: bool) -> RenderConfig {
     }
 }
 
+/// Drains a queued post-layout synchronization pass on `state` immediately after a frame finishes laying out.
+///
+/// # Arguments
+///
+/// - `&DocsViewerState` - Shared documentation viewer state.
+/// - `&SceneHandle` - Laid-out scene graph handle.
+pub(crate) fn drain_docs_post_layout_sync(state: &DocsViewerState, scene: &SceneHandle) {
+    if state.get_pending_post_layout_sync().replace(false) {
+        state.sync_post_layout_positions(scene);
+    }
+}
+
 /// Launches the documentation viewer app in either single-frame or interactive event-loop mode.
 ///
 /// # Arguments
@@ -8825,9 +9877,11 @@ pub(crate) fn render_docs_app(
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
     if interactive && !headless {
         let _: FrameStats = app.step_frame()?;
-        state.get_pending_post_layout_sync().set(false);
-        state.sync_post_layout_positions(app.get_scene());
-        app.run_frames(None)
+        drain_docs_post_layout_sync(&state, app.get_scene());
+        let post_state: DocsViewerState = state.clone();
+        app.run_frames_with_post_frame(None, move |scene: &SceneHandle| {
+            drain_docs_post_layout_sync(&post_state, scene);
+        })
     } else {
         let first_stats: FrameStats = app.step_frame()?;
         state.get_pending_post_layout_sync().set(false);
@@ -8841,18 +9895,72 @@ pub(crate) fn render_docs_app(
     }
 }
 
-/// Resolves a candidate path or locale-prefixed path against `site` pages, normalizing duplicate slashes and `.html` suffixes.
+/// Matches a normalized segment tail against `/directory` or any readable page route in `site`.
+///
+/// # Arguments
+///
+/// - `&DocSite` - Loaded documentation site.
+/// - `&[String]` - Normalized path segments.
+///
+/// # Returns
+///
+/// - `Option<String>` - Matching canonical route when found.
+fn match_docs_segment_tail(site: &DocSite, tail: &[String]) -> Option<String> {
+    let cand: String = if tail.is_empty() {
+        "/".to_string()
+    } else {
+        format!("/{}", tail.join("/"))
+    };
+    if cand == DOCS_DIRECTORY_ROUTE {
+        return Some(DOCS_DIRECTORY_ROUTE.to_string());
+    }
+    site.resolve_readable_route(&cand)
+}
+
+/// Checks whether a URL path segment identifies a built-in, active, or configured locale prefix for `site`.
+///
+/// # Arguments
+///
+/// - `&DocSite` - Loaded documentation site.
+/// - `&str` - Candidate path segment.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `seg` matches a known locale identifier.
+fn is_docs_known_locale_segment(site: &DocSite, seg: &str) -> bool {
+    let active_locale: &str = site.get_locale_prefix().trim_matches('/');
+    let matches_builtin: bool = DOCS_KNOWN_LOCALE_SEGMENTS
+        .iter()
+        .any(|loc: &&str| loc.eq_ignore_ascii_case(seg));
+    let matches_active: bool = !active_locale.is_empty() && active_locale.eq_ignore_ascii_case(seg);
+    let matches_configured: bool = site.get_locales().iter().any(|loc: &DocLocaleConfig| {
+        let dir_match: bool = loc.get_dir().eq_ignore_ascii_case(seg);
+        let pref_match: bool = loc.get_prefix().trim_matches('/').eq_ignore_ascii_case(seg);
+        dir_match || pref_match
+    });
+    [matches_builtin, matches_active, matches_configured]
+        .into_iter()
+        .any(|matched: bool| matched)
+}
+
+/// Resolves a candidate path or locale/subpath-prefixed path against `site` pages, decoding percent-encoded UTF-8 and normalizing duplicate slashes and `.html` suffixes.
 ///
 /// # Arguments
 ///
 /// - `&DocSite` - Loaded documentation site.
 /// - `&str` - Raw path fragment or URL pathname candidate.
+/// - `bool` - Whether arbitrary leading deployment subpath segments may be peeled when matching `raw_path`.
 ///
 /// # Returns
 ///
 /// - `Option<String>` - Matching canonical page route when found.
-fn resolve_docs_candidate_path(site: &DocSite, raw_path: &str) -> Option<String> {
-    let without_query: &str = raw_path.split(['?', '#']).next().unwrap_or("").trim();
+fn resolve_docs_candidate_path_mode(
+    site: &DocSite,
+    raw_path: &str,
+    allow_subpath_prefix: bool,
+) -> Option<String> {
+    let decoded_raw: String = DocSite::decode_percent_utf8(raw_path);
+    let without_query: &str = decoded_raw.split(['?', '#']).next().unwrap_or("").trim();
     let mut segments: Vec<&str> = without_query
         .split('/')
         .filter(|seg: &&str| !seg.is_empty())
@@ -8872,48 +9980,29 @@ fn resolve_docs_candidate_path(site: &DocSite, raw_path: &str) -> Option<String>
         })
         .filter(|seg: &String| !seg.is_empty())
         .collect();
-    let candidate: String = if normalized_segments.is_empty() {
-        "/".to_string()
-    } else {
-        format!("/{}", normalized_segments.join("/"))
-    };
-    if candidate == DOCS_DIRECTORY_ROUTE {
-        return Some(DOCS_DIRECTORY_ROUTE.to_string());
-    }
-    if let Some(found) = site.resolve_readable_route(&candidate) {
+    if let Some(found) = match_docs_segment_tail(site, &normalized_segments) {
         return Some(found);
     }
-    if let Some(first_seg) = normalized_segments.first() {
-        let active_locale: &str = site.get_locale_prefix().trim_matches('/');
-        let matches_builtin: bool = DOCS_KNOWN_LOCALE_SEGMENTS
-            .iter()
-            .any(|loc: &&str| loc.eq_ignore_ascii_case(first_seg));
-        let matches_active: bool =
-            !active_locale.is_empty() && active_locale.eq_ignore_ascii_case(first_seg);
-        let matches_configured: bool = site.get_locales().iter().any(|loc: &DocLocaleConfig| {
-            let dir_match: bool = loc.get_dir().eq_ignore_ascii_case(first_seg);
-            let pref_match: bool = loc
-                .get_prefix()
-                .trim_matches('/')
-                .eq_ignore_ascii_case(first_seg);
-            dir_match || pref_match
-        });
-        let is_known_locale: bool = [matches_builtin, matches_active, matches_configured]
-            .into_iter()
-            .any(|matched: bool| matched);
-        if is_known_locale {
-            let rest: &[String] = normalized_segments.get(1..).unwrap_or(&[]);
-            let stripped: String = if rest.is_empty() {
-                "/".to_string()
-            } else {
-                format!("/{}", rest.join("/"))
-            };
-            if stripped == DOCS_DIRECTORY_ROUTE {
-                return Some(DOCS_DIRECTORY_ROUTE.to_string());
+    if allow_subpath_prefix {
+        for idx in (0..normalized_segments.len()).rev() {
+            if is_docs_known_locale_segment(site, normalized_segments[idx].as_str()) {
+                let tail: &[String] = normalized_segments.get(idx + 1..).unwrap_or(&[]);
+                if let Some(found) = match_docs_segment_tail(site, tail) {
+                    return Some(found);
+                }
             }
-            if let Some(found) = site.resolve_readable_route(&stripped) {
+        }
+        for split_idx in 1..normalized_segments.len() {
+            if let Some(found) = match_docs_segment_tail(site, &normalized_segments[split_idx..]) {
                 return Some(found);
             }
+        }
+    } else if let Some(first_seg) = normalized_segments.first()
+        && is_docs_known_locale_segment(site, first_seg.as_str())
+    {
+        let rest: &[String] = normalized_segments.get(1..).unwrap_or(&[]);
+        if let Some(found) = match_docs_segment_tail(site, rest) {
+            return Some(found);
         }
     }
     None
@@ -8941,8 +10030,8 @@ pub(crate) fn normalize_docs_history_target(
         .or_else(|| site.get_pages().first())
         .map(|point_val: &DocPage| point_val.get_route().clone())
         .unwrap_or_else(|| "/".to_string());
-    let path_fallback: String =
-        resolve_docs_candidate_path(site, raw_pathname).unwrap_or_else(|| default_route.clone());
+    let path_fallback: String = resolve_docs_candidate_path_mode(site, raw_pathname, true)
+        .unwrap_or_else(|| default_route.clone());
     let trimmed_hash: &str = raw_hash.trim().trim_start_matches('#').trim();
     if trimmed_hash.is_empty() {
         return (path_fallback, None);
@@ -8955,11 +10044,12 @@ pub(crate) fn normalize_docs_history_target(
         let anchor: Option<String> = anchor_raw
             .map(str::trim)
             .filter(|first_val: &&str| !first_val.is_empty())
-            .map(str::to_string);
+            .map(DocSite::decode_percent_utf8)
+            .filter(|decoded: &String| !decoded.is_empty());
         if route_part.trim_matches('/').is_empty() {
             return (path_fallback, anchor);
         }
-        if let Some(found) = resolve_docs_candidate_path(site, route_part) {
+        if let Some(found) = resolve_docs_candidate_path_mode(site, route_part, false) {
             return (found, anchor);
         }
         return (default_route, None);
@@ -8971,14 +10061,19 @@ pub(crate) fn normalize_docs_history_target(
     let tail_anchor: Option<String> = anchor_raw
         .map(str::trim)
         .filter(|alpha_val_primary: &&str| !alpha_val_primary.is_empty())
-        .map(str::to_string);
+        .map(DocSite::decode_percent_utf8)
+        .filter(|decoded: &String| !decoded.is_empty());
     if head_part.contains('/') {
-        if let Some(found) = resolve_docs_candidate_path(site, head_part) {
+        if let Some(found) = resolve_docs_candidate_path_mode(site, head_part, false) {
             return (found, tail_anchor);
         }
         return (default_route, None);
     }
-    (path_fallback, Some(head_part.to_string()))
+    let decoded_anchor: String = DocSite::decode_percent_utf8(head_part);
+    (
+        path_fallback,
+        (!decoded_anchor.is_empty()).then_some(decoded_anchor),
+    )
 }
 
 /// Applies an incoming browser history location (`popstate` / `hashchange`) to `app` and `state`, dismissing overlays and exiting fullscreen first.
@@ -9309,33 +10404,65 @@ fn web_docs_sync_from_browser_history(win: &Window) {
     WEB_DOCS_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.set(prev_guard));
 }
 
-/// Extracts plain UTF-8 clipboard text from a browser `paste` DOM event.
+/// Records or removes an active browser pointer ID so `blur`/`touchcancel` can cancel every active contact cleanly.
 ///
 /// # Arguments
 ///
-/// - `&web_sys::Event` - Browser DOM `paste` event.
+/// - `u8` - Event kind (`1` down, `2` up, `3` cancel).
+/// - `u32` - Browser `PointerEvent.pointerId`.
+#[cfg(target_arch = "wasm32")]
+fn web_docs_track_pointer(kind: u8, pointer_id: u32) {
+    WEB_DOCS_ACTIVE_POINTERS.with(|slot: &RefCell<Vec<u32>>| {
+        if let Ok(mut list) = slot.try_borrow_mut() {
+            if kind == 1 {
+                if !list.contains(&pointer_id) {
+                    list.push(pointer_id);
+                }
+            } else if kind == 2 || kind == 3 {
+                list.retain(|id: &u32| *id != pointer_id);
+            }
+        }
+    });
+}
+
+/// Returns whether the active scene inside `app` currently holds focus on a `NodeKind::Input` node.
+///
+/// # Arguments
+///
+/// - `&App` - Running documentation viewer application instance.
 ///
 /// # Returns
 ///
-/// - `Option<String>` - Non-empty pasted text when available.
+/// - `bool` - `true` when an editable `NodeKind::Input` currently holds focus.
 #[cfg(target_arch = "wasm32")]
-fn web_docs_extract_paste_text(ui_event: &web_sys::Event) -> Option<String> {
-    let data: JsValue = Reflect::get(
-        ui_event.as_ref(),
-        &JsValue::from_str(WEB_PROP_CLIPBOARD_DATA),
+fn web_docs_has_focused_input_in_app(app: &App) -> bool {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_focus()
+                .focused_node()
+                .and_then(|nid: NodeId| tree.get_node(nid))
+                .is_some_and(|node: &SceneNode| matches!(node.get_kind(), NodeKind::Input(_)))
+        },
+        false,
     )
-    .ok()?;
-    if data.is_null() || data.is_undefined() {
-        return None;
+}
+
+/// Maps a DOM `MouseEvent.button` index into a `PointerButton`.
+///
+/// # Arguments
+///
+/// - `u8` - DOM button index (`0` primary, `1` auxiliary, `2` secondary).
+///
+/// # Returns
+///
+/// - `PointerButton` - Normalized pointer button enum variant.
+#[cfg(target_arch = "wasm32")]
+fn web_docs_map_pointer_button(button: u8) -> PointerButton {
+    match button {
+        2 => PointerButton::Secondary,
+        1 => PointerButton::Auxiliary,
+        _ => PointerButton::Primary,
     }
-    let get_fn_val: JsValue = Reflect::get(&data, &JsValue::from_str(WEB_PROP_GET_DATA)).ok()?;
-    let get_fn: Function = get_fn_val.dyn_into::<Function>().ok()?;
-    let result: JsValue = get_fn
-        .call1(&data, &JsValue::from_str(WEB_MIME_TEXT_PLAIN))
-        .ok()?;
-    result
-        .as_string()
-        .filter(|text_value: &String| !text_value.is_empty())
 }
 
 /// Returns `true` when the browser document currently has a standard or WebKit fullscreen element active.
@@ -9422,16 +10549,16 @@ fn web_docs_map_key_code(key: &str) -> KeyCode {
 ///
 /// # Returns
 ///
-/// - `Closure<dyn FnMut(web_sys::Event)>` - Owned JS-callable closure handle.
+/// - `Closure<dyn FnMut(JsValue)>` - Owned JS-callable closure handle.
 #[cfg(target_arch = "wasm32")]
-fn web_docs_wrap_listener<CallbackFn>(callback: CallbackFn) -> Closure<dyn FnMut(web_sys::Event)>
+fn web_docs_wrap_listener<CallbackFn>(callback: CallbackFn) -> Closure<dyn FnMut(JsValue)>
 where
-    CallbackFn: FnMut(web_sys::Event) + 'static,
+    CallbackFn: FnMut(JsValue) + 'static,
 {
-    Closure::wrap(Box::new(callback) as Box<dyn FnMut(web_sys::Event)>)
+    Closure::wrap(Box::new(callback) as Box<dyn FnMut(JsValue)>)
 }
 
-/// Attaches browser `popstate`, `hashchange`, `pageshow`, `blur`, `touchcancel`, `paste`, `fullscreenchange`, and color-scheme listeners once for the docs viewer, retaining owned handles in `WEB_DOCS_LISTENERS` instead of leaking via `Closure::forget`.
+/// Attaches browser `popstate`, `hashchange`, `pageshow`, `blur`, `touchcancel`, `fullscreenchange`, and color-scheme listeners once for the docs viewer, retaining owned handles in `WEB_DOCS_LISTENERS` instead of leaking via `Closure::forget`.
 ///
 /// # Arguments
 ///
@@ -9448,15 +10575,29 @@ fn web_docs_attach_browser_listeners(win: &Window) {
             guard.clear();
         }
     });
-    let mut listeners: Vec<WebDocsListener> = Vec::with_capacity(5);
+    let mut listeners: Vec<WebDocsListener> = Vec::with_capacity(4);
     let win_hist: Window = win.clone();
     let hist_events: &'static [&'static str] = &[
         WEB_EVENT_POP_STATE,
         WEB_EVENT_HASH_CHANGE,
         WEB_EVENT_PAGE_SHOW,
     ];
-    let on_history: Closure<dyn FnMut(web_sys::Event)> =
-        web_docs_wrap_listener(move |_: web_sys::Event| {
+    let on_history: Closure<dyn FnMut(JsValue)> =
+        web_docs_wrap_listener(move |ui_event: JsValue| {
+            let ev_type: String = Reflect::get(&ui_event, &JsValue::from_str(WEB_PROP_TYPE))
+                .ok()
+                .and_then(|val: JsValue| val.as_string())
+                .unwrap_or_default();
+            if ev_type == WEB_EVENT_PAGE_SHOW {
+                let persisted: bool =
+                    Reflect::get(&ui_event, &JsValue::from_str(WEB_PROP_PERSISTED))
+                        .ok()
+                        .and_then(|val: JsValue| val.as_bool())
+                        .unwrap_or(false);
+                if !persisted {
+                    return;
+                }
+            }
             web_docs_sync_from_browser_history(&win_hist);
         });
     listeners.push(
@@ -9468,8 +10609,13 @@ fn web_docs_attach_browser_listeners(win: &Window) {
         .attach(),
     );
     let cancel_events: &'static [&'static str] = &[WEB_EVENT_BLUR, WEB_EVENT_TOUCH_CANCEL];
-    let on_cancel: Closure<dyn FnMut(web_sys::Event)> =
-        web_docs_wrap_listener(move |_: web_sys::Event| {
+    let on_cancel: Closure<dyn FnMut(JsValue)> = web_docs_wrap_listener(move |_: JsValue| {
+        let active_ids: Vec<u32> = WEB_DOCS_ACTIVE_POINTERS.with(|slot: &RefCell<Vec<u32>>| {
+            slot.try_borrow_mut()
+                .map(|mut list: RefMut<'_, Vec<u32>>| take(&mut *list))
+                .unwrap_or_default()
+        });
+        if active_ids.is_empty() {
             web_docs_push_deferred_event(WebDocsDeferredEvent::Pointer {
                 kind: 3,
                 pointer_id: 0,
@@ -9477,29 +10623,27 @@ fn web_docs_attach_browser_listeners(win: &Window) {
                 pos_x: 0.0,
                 pos_y: 0.0,
                 pressure: 0.0,
+                button: 0,
             });
-        });
+        } else {
+            for pointer_id in active_ids {
+                web_docs_push_deferred_event(WebDocsDeferredEvent::Pointer {
+                    kind: 3,
+                    pointer_id,
+                    is_touch: false,
+                    pos_x: 0.0,
+                    pos_y: 0.0,
+                    pressure: 0.0,
+                    button: 0,
+                });
+            }
+        }
+    });
     listeners.push(
         WebDocsListener::Window {
             target: win.clone(),
             events: cancel_events,
             closure: on_cancel,
-        }
-        .attach(),
-    );
-    let paste_events: &'static [&'static str] = &[WEB_EVENT_PASTE];
-    let on_paste: Closure<dyn FnMut(web_sys::Event)> =
-        web_docs_wrap_listener(move |ui_event: web_sys::Event| {
-            if let Some(pasted) = web_docs_extract_paste_text(&ui_event) {
-                ui_event.prevent_default();
-                web_docs_push_deferred_event(WebDocsDeferredEvent::TextInput(pasted));
-            }
-        });
-    listeners.push(
-        WebDocsListener::Window {
-            target: win.clone(),
-            events: paste_events,
-            closure: on_paste,
         }
         .attach(),
     );
@@ -9509,12 +10653,11 @@ fn web_docs_attach_browser_listeners(win: &Window) {
             WEB_EVENT_FULLSCREEN_CHANGE,
             WEB_EVENT_WEBKIT_FULLSCREEN_CHANGE,
         ];
-        let on_fs: Closure<dyn FnMut(web_sys::Event)> =
-            web_docs_wrap_listener(move |_: web_sys::Event| {
-                if !web_docs_doc_is_fullscreen(&doc_fs) {
-                    web_docs_push_deferred_event(WebDocsDeferredEvent::FullscreenExited);
-                }
-            });
+        let on_fs: Closure<dyn FnMut(JsValue)> = web_docs_wrap_listener(move |_: JsValue| {
+            if !web_docs_doc_is_fullscreen(&doc_fs) {
+                web_docs_push_deferred_event(WebDocsDeferredEvent::FullscreenExited);
+            }
+        });
         listeners.push(
             WebDocsListener::Document {
                 target: doc,
@@ -9527,15 +10670,14 @@ fn web_docs_attach_browser_listeners(win: &Window) {
     if let Ok(Some(mql)) = win.match_media(WEB_MEDIA_PREFERS_DARK) {
         let mql_cb: MediaQueryList = mql.clone();
         let theme_events: &'static [&'static str] = &[WEB_EVENT_CHANGE];
-        let on_theme: Closure<dyn FnMut(web_sys::Event)> =
-            web_docs_wrap_listener(move |_: web_sys::Event| {
-                let next_theme: ThemeMode = if mql_cb.matches() {
-                    ThemeMode::Dark
-                } else {
-                    ThemeMode::Light
-                };
-                web_docs_push_deferred_event(WebDocsDeferredEvent::ThemeChanged(next_theme));
-            });
+        let on_theme: Closure<dyn FnMut(JsValue)> = web_docs_wrap_listener(move |_: JsValue| {
+            let next_theme: ThemeMode = if mql_cb.matches() {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            };
+            web_docs_push_deferred_event(WebDocsDeferredEvent::ThemeChanged(next_theme));
+        });
         listeners.push(
             WebDocsListener::MediaQuery {
                 target: mql,
@@ -9669,6 +10811,7 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
     let mount_state: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
     let route_watch: Signal<String> = state.get_active_route();
+    let pending_anchor_watch: Signal<Option<String>> = state.get_pending_anchor_scroll();
     let site_watch: Rc<DocSite> = state.get_site().clone();
     let (hash_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
@@ -9682,7 +10825,8 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
                 let (cur_route, _): (String, Option<String>) =
                     normalize_docs_history_target(&site_watch, &raw_hash, &raw_pathname);
                 if cur_route != text_value {
-                    sync_docs_browser_hash(&text_value, None);
+                    let pending_anchor: Option<String> = pending_anchor_watch.get_untracked();
+                    sync_docs_browser_hash(&text_value, pending_anchor.as_deref());
                 }
             }
         })
@@ -9718,7 +10862,7 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
         web_docs_attach_browser_listeners(&win);
     }
     if has_home {
-        trigger_wasm_catalog_fetch(&fetch_state);
+        trigger_wasm_catalog_fetch(&fetch_state, false);
     }
     hash
 }
@@ -9885,20 +11029,24 @@ fn web_docs_flush_pending_inputs(app: &mut App, state: &DocsViewerState) -> bool
                     pos_x,
                     pos_y,
                     pressure,
+                    button,
                 } => {
+                    web_docs_track_pointer(kind, pointer_id);
                     let pid: u64 = u64::from(pointer_id);
                     let device: PointerDevice = if is_touch {
                         PointerDevice::Touch
                     } else {
                         PointerDevice::Mouse
                     };
+                    let ptr_btn: PointerButton = web_docs_map_pointer_button(button);
+                    let mods: Modifiers = app.get_input_state().get_modifiers();
                     let ptr: PointerEvent = PointerEvent::new(
                         pid,
                         device,
                         Point::new(pos_x, pos_y),
-                        PointerButton::Primary,
+                        ptr_btn,
                         pressure.clamp(0.0, 1.0),
-                        Modifiers::default(),
+                        mods,
                     );
                     match kind {
                         1 => app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr)),
@@ -9914,13 +11062,14 @@ fn web_docs_flush_pending_inputs(app: &mut App, state: &DocsViewerState) -> bool
                     alt,
                     meta,
                 } => {
+                    let had_focused_input: bool = web_docs_has_focused_input_in_app(app);
                     let code: KeyCode = web_docs_map_key_code(&key);
                     let mods: Modifiers = Modifiers::new(shift, ctrl, alt, meta);
                     app.dispatch_window_event(WindowEvent::KeyDown(
                         wid,
                         KeyEvent::new(code, mods, false),
                     ));
-                    if !ctrl && !alt && !meta && key.chars().count() == 1 {
+                    if had_focused_input && !ctrl && !alt && !meta && key.chars().count() == 1 {
                         app.dispatch_window_event(WindowEvent::TextInput(wid, key));
                     }
                 }
@@ -10063,6 +11212,7 @@ pub(crate) fn wasm_docs_pointer_move(pos_x: f32, pos_y: f32) -> u64 {
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn wasm_docs_pointer_down(pos_x: f32, pos_y: f32) -> u64 {
+    web_docs_track_pointer(1, 1);
     web_docs_dispatch_or_defer(
         |app: &mut App, state: &DocsViewerState| {
             let _: bool = web_docs_flush_pending_inputs(app, state);
@@ -10079,6 +11229,7 @@ pub(crate) fn wasm_docs_pointer_down(pos_x: f32, pos_y: f32) -> u64 {
             pos_x,
             pos_y,
             pressure: 1.0,
+            button: 0,
         },
     )
 }
@@ -10095,6 +11246,7 @@ pub(crate) fn wasm_docs_pointer_down(pos_x: f32, pos_y: f32) -> u64 {
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn wasm_docs_pointer_up(pos_x: f32, pos_y: f32) -> u64 {
+    web_docs_track_pointer(2, 1);
     web_docs_dispatch_or_defer(
         |app: &mut App, state: &DocsViewerState| {
             let _: bool = web_docs_flush_pending_inputs(app, state);
@@ -10111,6 +11263,7 @@ pub(crate) fn wasm_docs_pointer_up(pos_x: f32, pos_y: f32) -> u64 {
             pos_x,
             pos_y,
             pressure: 0.0,
+            button: 0,
         },
     )
 }
@@ -10173,6 +11326,7 @@ pub(crate) fn wasm_docs_pointer_event_button(
         web_docs_wake_raf();
         return web_docs_last_frame_hash();
     }
+    web_docs_track_pointer(kind, pointer_id);
     web_docs_dispatch_or_defer(
         |app: &mut App, state: &DocsViewerState| {
             let _: bool = web_docs_flush_pending_inputs(app, state);
@@ -10183,18 +11337,15 @@ pub(crate) fn wasm_docs_pointer_event_button(
             } else {
                 PointerDevice::Mouse
             };
-            let ptr_btn: PointerButton = match button {
-                2 => PointerButton::Secondary,
-                1 => PointerButton::Auxiliary,
-                _ => PointerButton::Primary,
-            };
+            let ptr_btn: PointerButton = web_docs_map_pointer_button(button);
+            let mods: Modifiers = app.get_input_state().get_modifiers();
             let ptr: PointerEvent = PointerEvent::new(
                 pid,
                 device,
                 Point::new(pos_x, pos_y),
                 ptr_btn,
                 pressure.clamp(0.0, 1.0),
-                Modifiers::default(),
+                mods,
             );
             match kind {
                 1 => app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr)),
@@ -10210,6 +11361,7 @@ pub(crate) fn wasm_docs_pointer_event_button(
             pos_x,
             pos_y,
             pressure,
+            button,
         },
     )
 }
@@ -10345,11 +11497,12 @@ pub(crate) fn wasm_docs_key_down_mods(
     web_docs_dispatch_or_defer(
         |app: &mut App, state: &DocsViewerState| {
             let _: bool = web_docs_flush_pending_inputs(app, state);
+            let had_focused_input: bool = web_docs_has_focused_input_in_app(app);
             let wid: WindowId = app.get_window_state().get_id();
             let code: KeyCode = web_docs_map_key_code(key);
             let mods: Modifiers = Modifiers::new(shift, ctrl, alt, meta);
             app.dispatch_window_event(WindowEvent::KeyDown(wid, KeyEvent::new(code, mods, false)));
-            if !ctrl && !alt && !meta && key.chars().count() == 1 {
+            if had_focused_input && !ctrl && !alt && !meta && key.chars().count() == 1 {
                 app.dispatch_window_event(WindowEvent::TextInput(wid, key.to_string()));
             }
         },
@@ -10412,7 +11565,8 @@ pub(crate) fn wasm_docs_text_input(text: &str) -> u64 {
         return 0;
     }
     web_docs_dispatch_or_defer(
-        |app: &mut App, _: &DocsViewerState| {
+        |app: &mut App, state: &DocsViewerState| {
+            let _: bool = web_docs_flush_pending_inputs(app, state);
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::TextInput(wid, text.to_string()));
         },
@@ -10432,7 +11586,8 @@ pub(crate) fn wasm_docs_text_input(text: &str) -> u64 {
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn wasm_docs_ime_preedit(text: &str) -> u64 {
     web_docs_dispatch_or_defer(
-        |app: &mut App, _: &DocsViewerState| {
+        |app: &mut App, state: &DocsViewerState| {
+            let _: bool = web_docs_flush_pending_inputs(app, state);
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::Ime(
                 wid,

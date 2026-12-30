@@ -42,3 +42,29 @@ pub enum DocBlock {
     /// Thematic horizontal section divider (`---`).
     HorizontalRule,
 }
+
+/// Flexible YAML/JSON scalar value coerced to string during frontmatter deserialization.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub(crate) enum FrontmatterScalar {
+    /// UTF-8 string value.
+    String(String),
+    /// Signed integer scalar.
+    Int(i64),
+    /// Unsigned integer scalar.
+    Uint(u64),
+    /// Floating-point scalar.
+    Float(f64),
+    /// Boolean scalar.
+    Bool(bool),
+}
+
+/// Flexible scalar-or-sequence frontmatter list (used for `category:`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub(crate) enum FrontmatterScalarOrSeq {
+    /// Single scalar value normalized into a one-element list.
+    Single(FrontmatterScalar),
+    /// Sequence of optional scalar values.
+    Seq(Vec<Option<FrontmatterScalar>>),
+}

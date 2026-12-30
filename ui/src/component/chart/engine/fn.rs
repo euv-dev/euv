@@ -1859,6 +1859,87 @@ fn paint_visual_map_layout(
     }
 }
 
+/// Computes the leaf count and maximum depth of a single hierarchical chart node subtree.
+///
+/// # Arguments
+///
+/// - `&EuvChartHierarchyNode` - Root hierarchy node reference.
+///
+/// # Returns
+///
+/// - `(usize, usize)` - Tuple `(leaf_count, max_depth)` for the subtree rooted at `root`.
+#[must_use]
+fn count_hierarchy_node_metrics(root: &EuvChartHierarchyNode) -> (usize, usize) {
+    let mut leaves: usize = 0;
+    let mut max_depth: usize = 0;
+    let mut stack: Vec<(&EuvChartHierarchyNode, usize)> = vec![(root, 1)];
+    while let Some((cur, depth)) = stack.pop() {
+        max_depth = max_depth.max(depth);
+        if cur.get_children().is_empty() {
+            leaves += 1;
+        } else {
+            for child in cur.get_children().iter() {
+                stack.push((child, depth + 1));
+            }
+        }
+    }
+    (leaves, max_depth)
+}
+
+/// Computes the leaf count and maximum depth of a hierarchical chart tree.
+///
+/// # Arguments
+///
+/// - `&[EuvChartHierarchyNode]` - Slice of root or child hierarchy nodes.
+///
+/// # Returns
+///
+/// - `(usize, usize)` - Tuple `(leaf_count, max_depth)` with at least `(0, 0)` for empty input.
+#[must_use]
+fn count_hierarchy_metrics(nodes: &[EuvChartHierarchyNode]) -> (usize, usize) {
+    let mut leaves: usize = 0;
+    let mut max_depth: usize = 0;
+    for node in nodes.iter() {
+        let (sub_leaves, sub_depth): (usize, usize) = count_hierarchy_node_metrics(node);
+        leaves += sub_leaves;
+        max_depth = max_depth.max(sub_depth);
+    }
+    (leaves, max_depth)
+}
+
+/// Estimates the maximum number of Sankey nodes stacked in a single topological column.
+///
+/// # Arguments
+///
+/// - `&EuvChartSankeySeries` - Sankey series specification.
+///
+/// # Returns
+///
+/// - `usize` - Estimated peak vertical node count in one column.
+#[must_use]
+fn estimate_sankey_max_column_nodes(sankey: &EuvChartSankeySeries) -> usize {
+    let node_count: usize = sankey.get_nodes().len();
+    if node_count == 0 {
+        return 0;
+    }
+    let mut depth_counts: Vec<usize> = Vec::new();
+    let mut has_explicit_depth: bool = false;
+    for node in sankey.get_nodes().iter() {
+        if let Some(depth) = node.depth_opt() {
+            has_explicit_depth = true;
+            if depth >= depth_counts.len() {
+                depth_counts.resize(depth + 1, 0);
+            }
+            depth_counts[depth] += 1;
+        }
+    }
+    if has_explicit_depth {
+        depth_counts.into_iter().max().unwrap_or(1).max(1)
+    } else {
+        node_count.div_ceil(3).max(2)
+    }
+}
+
 /// Computes the intrinsic minimum logical content `(width, height)` required to display `option` cleanly without crushing labels, bars, or dense layouts.
 ///
 /// # Arguments
@@ -1891,15 +1972,48 @@ pub(crate) fn compute_chart_min_content_size(option: &EuvChartOption) -> Size {
         .unwrap_or(0);
     if has_cartesian_series(series) {
         let mut bar_groups: usize = 0;
+        let mut cartesian_series_count: usize = 0;
         let mut heatmap_cols: usize = 0;
         let mut heatmap_rows: usize = 0;
+        let mut scatter_pts: usize = 0;
+        let mut candlestick_cnt: usize = 0;
+        let mut boxplot_cnt: usize = 0;
+        let mut pictorial_cnt: usize = 0;
         for source_val in series.iter() {
             match source_val.get_data() {
+                EuvChartSeriesData::Line(ln)
+                    if ln.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
+                {
+                    cartesian_series_count += 1;
+                }
                 EuvChartSeriesData::Bar(blue_val)
                     if blue_val.get_coordinate_system()
                         == EuvChartCoordinateSystem::Cartesian2d =>
                 {
                     bar_groups += 1;
+                    cartesian_series_count += 1;
+                }
+                EuvChartSeriesData::Scatter(sc) | EuvChartSeriesData::EffectScatter(sc)
+                    if sc.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
+                {
+                    scatter_pts += sc.get_points().len();
+                    cartesian_series_count += 1;
+                }
+                EuvChartSeriesData::Candlestick(cs) => {
+                    candlestick_cnt = candlestick_cnt.max(cs.get_candles().len());
+                    cartesian_series_count += 1;
+                }
+                EuvChartSeriesData::Boxplot(bp) => {
+                    boxplot_cnt = boxplot_cnt.max(bp.get_items().len());
+                    cartesian_series_count += 1;
+                }
+                EuvChartSeriesData::PictorialBar(pb) => {
+                    pictorial_cnt = pictorial_cnt.max(pb.get_values().len());
+                    cartesian_series_count += 1;
+                }
+                EuvChartSeriesData::Custom(cs) => {
+                    pictorial_cnt = pictorial_cnt.max(cs.get_values().len());
+                    cartesian_series_count += 1;
                 }
                 EuvChartSeriesData::Heatmap(hm)
                     if hm.get_coordinate_system() == EuvChartCoordinateSystem::Cartesian2d =>
@@ -1908,11 +2022,16 @@ pub(crate) fn compute_chart_min_content_size(option: &EuvChartOption) -> Size {
                         heatmap_cols = heatmap_cols.max(cell.get_x_index() + 1);
                         heatmap_rows = heatmap_rows.max(cell.get_y_index() + 1);
                     }
+                    cartesian_series_count += 1;
                 }
                 _ => {}
             }
         }
-        let col_count: usize = x_cats.max(heatmap_cols);
+        let col_count: usize = x_cats
+            .max(heatmap_cols)
+            .max(candlestick_cnt)
+            .max(boxplot_cnt)
+            .max(pictorial_cnt);
         if col_count > 0 {
             let init_zoom_frac: f32 = if has_zoom && heatmap_cols == 0 {
                 option
@@ -1934,10 +2053,14 @@ pub(crate) fn compute_chart_min_content_size(option: &EuvChartOption) -> Size {
             };
             let per_col: f32 = if heatmap_cols > 0 {
                 44.0
+            } else if bar_groups >= 3 {
+                48.0 + (bar_groups.min(5) as f32) * 10.0
             } else if bar_groups >= 2 {
                 54.0
             } else if has_zoom && init_zoom_frac < 0.999 {
                 24.0
+            } else if boxplot_cnt > 0 {
+                52.0
             } else if has_zoom && col_count <= 12 {
                 38.0
             } else {
@@ -1951,10 +2074,21 @@ pub(crate) fn compute_chart_min_content_size(option: &EuvChartOption) -> Size {
             let cat_w: f32 = eff_cols * per_col + 68.0 + right_extra;
             min_w = min_w.max(cat_w);
         }
+        if scatter_pts >= 24 {
+            let spread: f32 = (scatter_pts as f32).sqrt();
+            min_w = min_w.max(360.0 + spread * 28.0);
+            min_h = min_h.max(240.0 + spread * 18.0);
+        }
         if y_cats > 0 || heatmap_rows > 0 {
             let rows: usize = y_cats.max(heatmap_rows);
             let row_h: f32 = (rows as f32) * 32.0 + 96.0;
             min_h = min_h.max(row_h);
+        }
+        if cartesian_series_count >= 4 {
+            min_h = min_h.max(220.0 + ((cartesian_series_count - 2) as f32) * 36.0);
+        }
+        if boxplot_cnt >= 6 || candlestick_cnt >= 24 || bar_groups >= 4 {
+            min_h = min_h.max(340.0);
         }
         let grid_cnt: usize = option.get_grid().len().max(1);
         if grid_cnt > 1 {
@@ -1962,38 +2096,193 @@ pub(crate) fn compute_chart_min_content_size(option: &EuvChartOption) -> Size {
         }
     }
     if let Some(cal) = option.calendar_opt() {
-        let cal_w: f32 = (cal.get_weeks().max(4) as f32) * 18.0 + 60.0;
-        min_w = min_w.max(cal_w);
+        let weeks: usize = cal.get_weeks().max(4);
+        match cal.get_orient() {
+            EuvChartOrient::Horizontal => {
+                min_w = min_w.max((weeks as f32) * 18.0 + 60.0);
+                min_h = min_h.max(if weeks > 26 { 240.0 } else { 220.0 });
+            }
+            EuvChartOrient::Vertical => {
+                min_w = min_w.max(7.0 * 24.0 + 84.0);
+                min_h = min_h.max((weeks as f32) * 18.0 + 84.0);
+            }
+        }
     }
+    if let Some(polar) = option.polar_opt() {
+        let angle_cnt: usize = polar.get_angle_axis().get_categories().len();
+        let polar_d: f32 = 240.0 + (angle_cnt.saturating_sub(8) as f32) * 16.0;
+        min_w = min_w.max(polar_d + 80.0);
+        min_h = min_h.max(polar_d);
+    }
+    let mut extra_legend_items: usize = 0;
     for scale_val in series.iter() {
         match scale_val.get_data() {
             EuvChartSeriesData::Sankey(sk) => {
-                min_w = min_w.max(((sk.get_nodes().len() as f32) * 68.0).clamp(380.0, 760.0));
+                let n_cnt: usize = sk.get_nodes().len();
+                let max_col: usize = estimate_sankey_max_column_nodes(sk);
+                min_w = min_w.max(((n_cnt as f32) * 68.0).clamp(380.0, 960.0));
+                min_h = min_h.max((max_col as f32) * (36.0 + sk.get_node_gap().max(8.0)) + 72.0);
             }
             EuvChartSeriesData::Graph(gr) => {
-                min_w = min_w.max(((gr.get_nodes().len() as f32) * 52.0).clamp(340.0, 680.0));
+                let n_cnt: usize = gr.get_nodes().len();
+                min_w = min_w.max(((n_cnt as f32) * 52.0).clamp(340.0, 920.0));
+                min_h = min_h.max((240.0 + (n_cnt as f32).sqrt() * 72.0).clamp(260.0, 760.0));
             }
-            EuvChartSeriesData::Tree(_) => {
-                min_w = min_w.max(400.0);
+            EuvChartSeriesData::Tree(tr) => {
+                let (leaves, depth): (usize, usize) = count_hierarchy_node_metrics(tr.get_root());
+                match tr.get_layout() {
+                    EuvChartTreeLayout::OrthogonalLeftRight => {
+                        min_w = min_w.max((depth.max(2) as f32) * 140.0 + 120.0);
+                        min_h = min_h.max((leaves.max(3) as f32) * 34.0 + 72.0);
+                    }
+                    EuvChartTreeLayout::OrthogonalTopBottom => {
+                        min_w = min_w.max((leaves.max(3) as f32) * 110.0 + 96.0);
+                        min_h = min_h.max((depth.max(2) as f32) * 96.0 + 84.0);
+                    }
+                    EuvChartTreeLayout::Radial => {
+                        let rad_d: f32 = 280.0
+                            + (depth.saturating_sub(2) as f32) * 70.0
+                            + (leaves.saturating_sub(6) as f32) * 14.0;
+                        min_w = min_w.max(rad_d + 60.0);
+                        min_h = min_h.max(rad_d);
+                    }
+                }
+            }
+            EuvChartSeriesData::Treemap(tm) => {
+                let (leaves, depth): (usize, usize) =
+                    count_hierarchy_metrics(tm.get_nodes().as_slice());
+                let spread: f32 = (leaves.max(1) as f32).sqrt();
+                min_w = min_w.max(340.0 + spread * 56.0);
+                min_h = min_h.max(240.0 + spread * 44.0 + (depth.saturating_sub(2) as f32) * 28.0);
+            }
+            EuvChartSeriesData::Sunburst(sb) => {
+                let (leaves, depth): (usize, usize) =
+                    count_hierarchy_metrics(sb.get_nodes().as_slice());
+                let ring_d: f32 = 260.0
+                    + (depth.saturating_sub(2) as f32) * 56.0
+                    + (leaves.saturating_sub(6) as f32) * 12.0;
+                min_w = min_w.max(ring_d + 60.0);
+                min_h = min_h.max(ring_d);
+            }
+            EuvChartSeriesData::Funnel(fnl) => {
+                let stages: usize = fnl.get_stages().len();
+                extra_legend_items = extra_legend_items.max(stages);
+                let label_extra: f32 = if fnl.get_show_labels() { 80.0 } else { 0.0 };
+                min_w = min_w.max(320.0 + label_extra);
+                min_h = min_h.max((stages as f32) * 38.0 + 72.0);
+            }
+            EuvChartSeriesData::Radar(radar_series) => {
+                let ind_cnt: usize = option
+                    .radar_opt()
+                    .map(|radar_cfg: &EuvChartRadar| radar_cfg.get_indicators().len())
+                    .unwrap_or(5);
+                let item_cnt: usize = radar_series.get_items().len();
+                extra_legend_items = extra_legend_items.max(item_cnt);
+                let radar_dim: f32 = 240.0
+                    + (ind_cnt.saturating_sub(5) as f32) * 26.0
+                    + (item_cnt.saturating_sub(2) as f32) * 16.0;
+                min_w = min_w.max(radar_dim + 80.0);
+                min_h = min_h.max(radar_dim);
+            }
+            EuvChartSeriesData::Pie(pie) => {
+                let slice_cnt: usize = pie.get_slices().len();
+                extra_legend_items = extra_legend_items.max(slice_cnt);
+                let base_d: f32 = if pie.get_show_labels() && slice_cnt >= 6 {
+                    280.0 + ((slice_cnt - 5) as f32) * 18.0
+                } else {
+                    220.0
+                };
+                min_w = min_w.max(base_d + 100.0);
+                min_h = min_h.max(base_d);
+            }
+            EuvChartSeriesData::Gauge(g) => {
+                let ticks: usize = g.get_split_number().max(5);
+                let gauge_dim: f32 = 220.0 + (ticks.saturating_sub(8) as f32) * 14.0;
+                min_w = min_w.max(gauge_dim + 60.0);
+                min_h = min_h.max(gauge_dim);
             }
             EuvChartSeriesData::Parallel(pr) => {
                 let ax_cnt: usize = pr.get_axes().len().max(2);
+                let row_cnt: usize = pr.get_rows().len();
                 min_w = min_w.max((ax_cnt as f32) * 96.0 + 64.0);
+                min_h = min_h.max(240.0 + (row_cnt.saturating_sub(8) as f32) * 8.0);
             }
-            EuvChartSeriesData::GeoMap(_) => {
-                min_w = min_w.max(420.0);
+            EuvChartSeriesData::ThemeRiver(rv) => {
+                let mut times: Vec<u32> = Vec::new();
+                let mut themes: Vec<&str> = Vec::new();
+                for pt in rv.get_points().iter() {
+                    let tb: u32 = pt.get_time().to_bits();
+                    if !times.contains(&tb) {
+                        times.push(tb);
+                    }
+                    let th: &str = pt.get_theme().as_str();
+                    if !themes.contains(&th) {
+                        themes.push(th);
+                    }
+                }
+                min_w = min_w.max((times.len().max(4) as f32) * 44.0 + 100.0);
+                min_h = min_h.max((themes.len().max(3) as f32) * 44.0 + 96.0);
             }
-            EuvChartSeriesData::Sunburst(_) | EuvChartSeriesData::Pie(_) => {
-                min_w = min_w.max(320.0);
+            EuvChartSeriesData::Lines(ln) => {
+                let arc_cnt: usize = ln.get_arcs().len();
+                if ln.get_coordinate_system() == EuvChartCoordinateSystem::Geo {
+                    min_w = min_w.max(460.0);
+                    min_h = min_h.max(280.0);
+                } else if arc_cnt > 8 {
+                    min_w = min_w.max(420.0);
+                    min_h = min_h.max(260.0 + ((arc_cnt - 8) as f32) * 6.0);
+                }
+            }
+            EuvChartSeriesData::GeoMap(gm) => {
+                let region_cnt: usize = gm.get_data().len();
+                min_w = min_w.max(460.0 + (region_cnt.saturating_sub(6) as f32) * 12.0);
+                min_h = min_h.max(280.0 + (region_cnt.saturating_sub(6) as f32) * 8.0);
             }
             _ => {}
         }
     }
+    if let Some(leg) = option.legend_opt()
+        && leg.get_show()
+    {
+        let leg_items: usize = if !leg.get_items().is_empty() {
+            leg.get_items().len()
+        } else {
+            series.len().max(extra_legend_items)
+        };
+        match leg.get_position() {
+            EuvChartPosition::Left | EuvChartPosition::Right => {
+                min_w += 96.0;
+                min_h = min_h.max((leg_items as f32) * ENGINE_LEGEND_ROW_H + 56.0);
+            }
+            EuvChartPosition::Top | EuvChartPosition::Bottom => {
+                if leg_items > 4 {
+                    let rows: usize = leg_items.div_ceil(4);
+                    min_h += (rows.saturating_sub(1) as f32) * ENGINE_LEGEND_ROW_H;
+                }
+            }
+        }
+    }
+    if let Some(vm) = option.visual_map_opt()
+        && vm.get_show()
+    {
+        match vm.get_orient() {
+            EuvChartOrient::Vertical => {
+                min_w += 56.0;
+                if vm.get_kind() == EuvChartVisualMapKind::Piecewise {
+                    min_h = min_h.max((vm.get_pieces().len() as f32) * 22.0 + 56.0);
+                }
+            }
+            EuvChartOrient::Horizontal => {
+                if min_h > 220.0 {
+                    min_h += ENGINE_VISUAL_BAR_HEIGHT;
+                }
+            }
+        }
+    }
     if has_slider {
         min_h = min_h.max(260.0);
-        return Size::new(260.0, min_h.clamp(220.0, 680.0));
     }
-    Size::new(min_w.clamp(260.0, 1440.0), min_h.clamp(220.0, 680.0))
+    Size::new(min_w.clamp(260.0, 1800.0), min_h.clamp(220.0, 1200.0))
 }
 
 /// Builds ordered legend entries `(series_idx, name, color, visible)` from `legend` and `series`.

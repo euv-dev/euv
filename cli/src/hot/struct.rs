@@ -152,6 +152,17 @@ pub struct DevServerConfig {
     #[get(type(copy))]
     #[serde(default)]
     pub(crate) spa_fallback: bool,
+    /// When `true`, docs dev/watch rebuilds compile a multi-locale WASM site via `build_multilocale_wasm_site`.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) docs_wasm: bool,
+    /// When `true`, docs dev/watch forces static HTML output even when multi-locale frontmatter or `euv.toml` enables WASM.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) docs_static_html: bool,
+    /// Optional single-locale filter (`dir`, `prefix`, `lang`, or `label`) forwarded to WASM docs dev rebuilds.
+    #[serde(default)]
+    pub(crate) docs_locale: Option<String>,
 }
 
 /// Machine-readable report returned when starting or probing the dev/docs server.
@@ -268,6 +279,8 @@ pub struct DevServerHandle {
     pub(crate) out_dir: PathBuf,
     /// Active mode label (`docs`, `web`, `native`, `tui`, `cli`, `harmony`, `wearable`, `miniapp`, `quickapp`).
     pub(crate) mode: String,
+    /// Active SSE HMR endpoint path (including normalized `base_url` prefix when configured).
+    pub(crate) hmr_endpoint: String,
     /// Initial page count produced during startup build.
     pub(crate) page_count: usize,
     /// Backing v1 OTA `UpdateStore` mounted inside this dev server.

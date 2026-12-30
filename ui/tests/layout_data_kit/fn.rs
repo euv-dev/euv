@@ -2084,3 +2084,166 @@ fn notification_components_support_click_to_navigate_callbacks() {
     assert!(notif_entries.get_untracked()[0].get_read());
     ReactiveRuntime::reset();
 }
+
+fn measure_data_kit_scroll_extents(app: &App, root: NodeId) -> (f32, f32, Vec<(NodeId, f32, f32)>) {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut max_x_any: f32 = 0.0;
+            let mut max_y_any: f32 = 0.0;
+            let mut nodes: Vec<(NodeId, f32, f32)> = Vec::new();
+            let mut stack: Vec<NodeId> = vec![root];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    let is_scroll: bool = matches!(node.get_kind(), NodeKind::ScrollView)
+                        || node.style_ref().get_layout().get_overflow() == Overflow::Scroll;
+                    if is_scroll {
+                        let lb: LayoutBox = node.get_layout_box();
+                        let view_w: f32 = lb.get_content_bounds().get_width().max(0.0);
+                        let view_h: f32 = lb.get_content_bounds().get_height().max(0.0);
+                        let total_w: f32 = lb.get_content_size().get_width().max(0.0);
+                        let total_h: f32 = lb.get_content_size().get_height().max(0.0);
+                        let mx: f32 = (total_w - view_w).max(0.0);
+                        let my: f32 = (total_h - view_h).max(0.0);
+                        max_x_any = max_x_any.max(mx);
+                        max_y_any = max_y_any.max(my);
+                        nodes.push((nid, mx, my));
+                    }
+                    for child in tree.children_vec(nid).into_iter().rev() {
+                        stack.push(child);
+                    }
+                }
+            }
+            (max_x_any, max_y_any, nodes)
+        },
+        (0.0, 0.0, Vec::new()),
+    )
+}
+
+fn scroll_data_kit_node(app: &mut App, target: NodeId, dx: f32, dy: f32) -> Point {
+    let wid: WindowId = app.get_window_state().get_id();
+    let center: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let b: Rect = tree.node_screen_bounds(target).unwrap_or_default();
+            Point::new(
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(center.get_x(), center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(target)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
+                .unwrap_or_default()
+        },
+        Point::default(),
+    )
+}
+
+#[test]
+fn data_grid_supports_two_dimensional_scrolling_with_many_columns_and_rows() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let cols: Vec<EuvDataGridColumn> = (0..8usize)
+        .map(|idx: usize| {
+            EuvDataGridColumn::new(format!("col_{idx}"), format!("Column {idx}")).width(160.0)
+        })
+        .collect();
+    let rows: Vec<Vec<String>> = (0..20usize)
+        .map(|r: usize| {
+            (0..8usize)
+                .map(|c: usize| format!("R{r:02}-C{c}"))
+                .collect()
+        })
+        .collect();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(520, 820).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let root_id: NodeId = app.mount(move || {
+        EuvDataGrid::new(cols.clone(), rows.clone(), tokens)
+            .page_size(20)
+            .render()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let (max_x, max_y, scrollers): (f32, f32, Vec<(NodeId, f32, f32)>) =
+        measure_data_kit_scroll_extents(&app, root_id);
+    assert!(
+        max_x > 10.0 && max_y > 10.0,
+        "EuvDataGrid must expose 2D overflow: max_x={max_x} max_y={max_y} scrollers={scrollers:?}"
+    );
+    let scroll_node: NodeId = scrollers
+        .iter()
+        .find(|(_, mx, my): &&(NodeId, f32, f32)| *mx > 10.0 && *my > 10.0)
+        .map(|(nid, _, _): &(NodeId, f32, f32)| *nid)
+        .unwrap();
+    let _: Point = scroll_data_kit_node(&mut app, scroll_node, 100.0, 0.0);
+    let off: Point = scroll_data_kit_node(&mut app, scroll_node, 0.0, 120.0);
+    assert!(
+        off.get_x() > 10.0 && off.get_y() > 10.0,
+        "EuvDataGrid 2D scroll offset failed: {off:?}"
+    );
+}
+
+#[test]
+fn kanban_board_supports_two_dimensional_scrolling_across_many_tall_lanes() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let lanes: Vec<EuvKanbanColumn> = (0..6usize)
+        .map(|lane_idx: usize| {
+            let mut col: EuvKanbanColumn =
+                EuvKanbanColumn::new(format!("lane_{lane_idx}"), format!("Stage {lane_idx}"));
+            for card_idx in 0..10usize {
+                col = col.card(
+                    EuvKanbanCard::new(
+                        format!("l{lane_idx}_c{card_idx}"),
+                        format!("Task {lane_idx}-{card_idx}"),
+                    )
+                    .description("Detailed implementation checklist item".to_string())
+                    .priority(EuvKanbanPriority::High),
+                );
+            }
+            col
+        })
+        .collect();
+    let cols_sig: Signal<Vec<EuvKanbanColumn>> = Signal::new(lanes);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(1200, 820).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let root_id: NodeId = app.mount(move || EuvKanbanBoard::new(cols_sig, tokens).render());
+    let _: FrameStats = app.step_frame().unwrap();
+    let (max_x, max_y, scrollers): (f32, f32, Vec<(NodeId, f32, f32)>) =
+        measure_data_kit_scroll_extents(&app, root_id);
+    assert!(
+        max_x > 10.0 && max_y > 10.0,
+        "EuvKanbanBoard must expose 2D overflow: max_x={max_x} max_y={max_y} scrollers={scrollers:?}"
+    );
+    let h_node: NodeId = scrollers
+        .iter()
+        .find(|(_, mx, _): &&(NodeId, f32, f32)| *mx > 10.0)
+        .map(|(nid, _, _): &(NodeId, f32, f32)| *nid)
+        .unwrap();
+    let v_node: NodeId = scrollers
+        .iter()
+        .find(|(_, _, my): &&(NodeId, f32, f32)| *my > 10.0)
+        .map(|(nid, _, _): &(NodeId, f32, f32)| *nid)
+        .unwrap();
+    let h_off: Point = scroll_data_kit_node(&mut app, h_node, 120.0, 0.0);
+    let v_off: Point = scroll_data_kit_node(&mut app, v_node, 0.0, 120.0);
+    assert!(
+        h_off.get_x() > 10.0 && v_off.get_y() > 10.0,
+        "EuvKanbanBoard 2D scroll offset failed: h_off={h_off:?} v_off={v_off:?}"
+    );
+}

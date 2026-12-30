@@ -6146,3 +6146,376 @@ fn code_block_virtual_scroll_hysteresis_overlap_reuse_and_virtual_fullscreen_tog
     reset_fullscreen_state();
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn code_block_default_non_fullscreen_2d_scroll_preview_and_virtualization() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut lines: Vec<String> = Vec::with_capacity(180);
+    for idx in 0..180_usize {
+        lines.push(format!(
+            "pub fn compute_non_fullscreen_2d_scroll_row_{idx:03}(alpha_input: f32, beta_input: f32, gamma_input: f32, delta_input: f32) -> f32 {{ alpha_input + beta_input + gamma_input + delta_input + {idx}.0 }}"
+        ));
+    }
+    let tall_wide_code: String = lines.join("\n");
+    let short_code: String = "let answer: usize = 42;\nprintln!(\"{answer}\");".to_string();
+    let mut html_preview_src: String = String::from("<html><body><table><tr>");
+    for col in 0..8_usize {
+        html_preview_src.push_str(&format!("<th>ColumnHeaderLong_{col:02}</th>"));
+    }
+    html_preview_src.push_str("</tr>");
+    for row in 0..24_usize {
+        html_preview_src.push_str("<tr>");
+        for col in 0..8_usize {
+            html_preview_src.push_str(&format!("<td>Row{row:02}_CellVal_{col:02}</td>"));
+        }
+        html_preview_src.push_str("</tr>");
+    }
+    html_preview_src.push_str("</table></body></html>");
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(420, 760).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("headless app");
+    let def_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let short_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let custom_mh_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let preview_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let unbounded_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let def_c: Rc<Cell<NodeId>> = Rc::clone(&def_slot);
+    let short_c: Rc<Cell<NodeId>> = Rc::clone(&short_slot);
+    let custom_mh_c: Rc<Cell<NodeId>> = Rc::clone(&custom_mh_slot);
+    let preview_c: Rc<Cell<NodeId>> = Rc::clone(&preview_slot);
+    let unbounded_c: Rc<Cell<NodeId>> = Rc::clone(&unbounded_slot);
+    let tall_clone: String = tall_wide_code.clone();
+    let tall_unbounded: String = tall_wide_code.clone();
+    let _: NodeId = app.mount(move || {
+        let def_cb: NodeId = EuvCodeBlock::new(tall_wide_code, tokens)
+            .language("rust")
+            .line_numbers(true)
+            .mount();
+        let short_cb: NodeId = EuvCodeBlock::new(short_code, tokens)
+            .language("rust")
+            .line_numbers(true)
+            .mount();
+        let custom_mh_cb: NodeId = EuvCodeBlock::new(tall_clone, tokens)
+            .language("rust")
+            .line_numbers(true)
+            .max_height(180.0)
+            .mount();
+        let preview_cb: NodeId = EuvCodeBlock::new(html_preview_src, tokens)
+            .language("html")
+            .default_preview(true)
+            .max_height(200.0)
+            .mount();
+        let unbounded_cb: NodeId = EuvCodeBlock::new(tall_unbounded, tokens)
+            .language("rust")
+            .line_numbers(true)
+            .size_mode(EuvCodeBlockSizeMode::AutoExpandHeight)
+            .mount();
+        def_c.set(def_cb);
+        short_c.set(short_cb);
+        custom_mh_c.set(custom_mh_cb);
+        preview_c.set(preview_cb);
+        unbounded_c.set(unbounded_cb);
+        let root_st: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(400.0))
+            Height::Size(Length::Number(740.0))
+            Space::Gap(Length::Number(12.0))
+            Space::Padding(Edges::all(8.0))
+        };
+        view! {
+            scroll {
+                style: root_st
+                { def_cb }
+                { short_cb }
+                { custom_mh_cb }
+                { preview_cb }
+                { unbounded_cb }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    fn collect_visible_scrolls(host: &App, root_id: NodeId) -> (f32, usize, Vec<NodeId>) {
+        host.get_scene().with_read(
+            |tree: &SceneTree| {
+                let root_h: f32 = tree
+                    .get_node(root_id)
+                    .expect("root")
+                    .get_layout_box()
+                    .get_bounds()
+                    .get_height();
+                let mut scrolls: Vec<NodeId> = Vec::new();
+                let mut alive_nodes: usize = 0;
+                let mut stack: Vec<NodeId> = vec![root_id];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if !node.get_alive()
+                            || matches!(node.get_kind(), NodeKind::Portal)
+                            || node.style_ref().get_layout().get_display() == Display::None
+                        {
+                            continue;
+                        }
+                        alive_nodes += 1;
+                        if matches!(node.get_kind(), NodeKind::ScrollView) {
+                            scrolls.push(nid);
+                        }
+                        for ch in tree.children_iter(nid).rev() {
+                            stack.push(ch);
+                        }
+                    }
+                }
+                (root_h, alive_nodes, scrolls)
+            },
+            (0.0, 0, Vec::new()),
+        )
+    }
+    fn measure_scroll_extents(host: &App, scrolls: &[NodeId]) -> (f32, f32, Point) {
+        host.get_scene().with_read(
+            |tree: &SceneTree| {
+                let outer_sb: Rect = scrolls
+                    .first()
+                    .and_then(|sid: &NodeId| tree.node_screen_bounds(*sid))
+                    .unwrap_or_default();
+                let mut max_x: f32 = 0.0;
+                let mut max_y: f32 = 0.0;
+                let mut hit_pt: Point = Point::default();
+                for &sid in scrolls.iter() {
+                    let lb: LayoutBox = tree.get_node(sid).expect("scroll").get_layout_box();
+                    let cur_mx: f32 = (lb.get_content_size().get_width()
+                        - lb.get_content_bounds().get_width())
+                    .max(0.0);
+                    let cur_my: f32 = (lb.get_content_size().get_height()
+                        - lb.get_content_bounds().get_height())
+                    .max(0.0);
+                    if cur_mx > max_x {
+                        max_x = cur_mx;
+                        if let Some(sb) = tree.node_screen_bounds(sid) {
+                            let vis_r: f32 = sb.right().min(outer_sb.right() - 4.0).min(410.0);
+                            let vis_b: f32 = sb.bottom().min(outer_sb.bottom() - 4.0).min(750.0);
+                            hit_pt =
+                                Point::new((sb.get_x() + vis_r) * 0.5, (sb.get_y() + vis_b) * 0.5);
+                        }
+                    }
+                    max_y = max_y.max(cur_my);
+                }
+                if hit_pt == Point::default()
+                    && let Some(&first_s) = scrolls.first()
+                    && let Some(sb) = tree.node_screen_bounds(first_s)
+                {
+                    hit_pt = Point::new(
+                        sb.get_x() + sb.get_width() * 0.5,
+                        sb.get_y() + sb.get_height() * 0.5,
+                    );
+                }
+                (max_x, max_y, hit_pt)
+            },
+            (0.0, 0.0, Point::default()),
+        )
+    }
+    let (def_h, def_nodes, def_scrolls): (f32, usize, Vec<NodeId>) =
+        collect_visible_scrolls(&app, def_slot.get());
+    let (def_mx, def_my, def_pt): (f32, f32, Point) =
+        measure_scroll_extents(&app, def_scrolls.as_slice());
+    assert!(
+        def_h <= 430.0,
+        "default EuvCodeBlock must bound height to CODE_DEFAULT_MAX_HEIGHT + header, got {def_h}"
+    );
+    assert!(
+        def_mx > 100.0 && def_my > 100.0,
+        "default tall+wide EuvCodeBlock must support 2D scroll: max_x={def_mx}, max_y={def_my}"
+    );
+    assert!(
+        def_nodes < 1_200,
+        "default 180-line EuvCodeBlock must activate virtualization, got {def_nodes} nodes"
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(def_pt.get_x(), def_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(80.0, 0.0)));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 90.0)));
+    let _: FrameStats = app.step_frame().expect("scrolled frame");
+    let (moved_x, moved_y): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut sx: f32 = 0.0;
+            let mut sy: f32 = 0.0;
+            for &sid in def_scrolls.iter() {
+                let off: Point = tree
+                    .get_node(sid)
+                    .expect("sv")
+                    .get_layout_box()
+                    .get_scroll_offset();
+                sx = sx.max(off.get_x());
+                sy = sy.max(off.get_y());
+            }
+            (sx, sy)
+        },
+        (0.0, 0.0),
+    );
+    assert!(
+        moved_x > 30.0 && moved_y > 30.0,
+        "default EuvCodeBlock must move on both X and Y wheel scroll: moved_x={moved_x}, moved_y={moved_y}"
+    );
+    let (short_h, _, short_scrolls): (f32, usize, Vec<NodeId>) =
+        collect_visible_scrolls(&app, short_slot.get());
+    let (_, short_my, _): (f32, f32, Point) =
+        measure_scroll_extents(&app, short_scrolls.as_slice());
+    assert!(
+        short_h < 140.0 && short_my <= 0.5,
+        "short default EuvCodeBlock must shrink-wrap with zero excessive trailing space: h={short_h}, my={short_my}"
+    );
+    let (mh_h, _, mh_scrolls): (f32, usize, Vec<NodeId>) =
+        collect_visible_scrolls(&app, custom_mh_slot.get());
+    let (mh_mx, mh_my, _): (f32, f32, Point) = measure_scroll_extents(&app, mh_scrolls.as_slice());
+    assert!(
+        mh_h <= 250.0 && mh_mx > 100.0 && mh_my > 100.0,
+        "EuvCodeBlock::max_height(180.0) without size_mode(Fixed) must constrain height: h={mh_h}, mx={mh_mx}, my={mh_my}"
+    );
+    let (prev_h, _, prev_scrolls): (f32, usize, Vec<NodeId>) =
+        collect_visible_scrolls(&app, preview_slot.get());
+    let (prev_mx, prev_my, _): (f32, f32, Point) =
+        measure_scroll_extents(&app, prev_scrolls.as_slice());
+    assert!(
+        prev_h <= 280.0 && prev_mx > 40.0 && prev_my > 40.0,
+        "EuvCodeBlock preview mode must support 2D scrolling: h={prev_h}, mx={prev_mx}, my={prev_my}"
+    );
+    let (unb_h, unb_nodes, unb_scrolls): (f32, usize, Vec<NodeId>) =
+        collect_visible_scrolls(&app, unbounded_slot.get());
+    let (_, unb_my, _): (f32, f32, Point) = measure_scroll_extents(&app, unb_scrolls.as_slice());
+    assert!(
+        unb_h > 1000.0 && unb_my <= 0.5,
+        "AutoExpandHeight must remain unbounded vertically: h={unb_h}, my={unb_my}"
+    );
+    assert!(
+        def_nodes * 3 < unb_nodes,
+        "virtualized default EuvCodeBlock must mount far fewer nodes than unbounded block: def={def_nodes}, unb={unb_nodes}"
+    );
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn markdown_table_and_math_non_fullscreen_2d_scroll() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let headers: Vec<String> = (1..=8_usize)
+        .map(|col: usize| format!("HeaderColumn_{col:02}"))
+        .collect();
+    let rows: Vec<Vec<String>> = (1..=24_usize)
+        .map(|row: usize| {
+            (1..=8_usize)
+                .map(|col: usize| format!("TableCell_{row:02}_{col:02}_LongValue"))
+                .collect()
+        })
+        .collect();
+    let math_expr: String = (1..=20_usize)
+        .map(|idx: usize| {
+            format!(
+                "\\alpha_{idx} + \\beta_{idx} + \\gamma_{idx} + \\delta_{idx} + \\epsilon_{idx} + \\zeta_{idx} = \\sum_{{k=1}}^{{{idx}}} x_k^2 + y_k^2 + z_k^2"
+            )
+        })
+        .collect::<Vec<String>>()
+        .join("\n");
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 860).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("headless app");
+    let tbl_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let math_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let tbl_c: Rc<Cell<NodeId>> = Rc::clone(&tbl_slot);
+    let math_c: Rc<Cell<NodeId>> = Rc::clone(&math_slot);
+    let _: NodeId = app.mount(move || {
+        let tbl: NodeId =
+            EuvMarkdownTable::new(headers, vec![EuvMarkdownAlign::Left; 8], rows, tokens).mount();
+        let math: NodeId = EuvMarkdownMath::new(math_expr, tokens).mount();
+        tbl_c.set(tbl);
+        math_c.set(math);
+        let root_st: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(380.0))
+            Height::Size(Length::Number(840.0))
+            Space::Gap(Length::Number(12.0))
+            Space::Padding(Edges::all(8.0))
+        };
+        view! {
+            scroll {
+                style: root_st
+                { tbl }
+                { math }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("frame");
+    let wid: WindowId = app.get_window_state().get_id();
+    for (name, root_id) in [
+        ("EuvMarkdownTable", tbl_slot.get()),
+        ("EuvMarkdownMath", math_slot.get()),
+    ] {
+        let (sv_id, max_x, max_y, hit_pt): (NodeId, f32, f32, Point) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut stack: Vec<NodeId> = vec![root_id];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if !node.get_alive() || matches!(node.get_kind(), NodeKind::Portal) {
+                            continue;
+                        }
+                        if matches!(node.get_kind(), NodeKind::ScrollView) {
+                            let lb: LayoutBox = node.get_layout_box();
+                            let mx: f32 = (lb.get_content_size().get_width()
+                                - lb.get_content_bounds().get_width())
+                            .max(0.0);
+                            let my: f32 = (lb.get_content_size().get_height()
+                                - lb.get_content_bounds().get_height())
+                            .max(0.0);
+                            let sb: Rect = tree.node_screen_bounds(nid).unwrap_or_default();
+                            return (
+                                nid,
+                                mx,
+                                my,
+                                Point::new(
+                                    sb.get_x() + sb.get_width() * 0.5,
+                                    sb.get_y() + sb.get_height() * 0.5,
+                                ),
+                            );
+                        }
+                        for ch in tree.children_iter(nid).rev() {
+                            stack.push(ch);
+                        }
+                    }
+                }
+                (NodeId::default(), 0.0, 0.0, Point::default())
+            },
+            (NodeId::default(), 0.0, 0.0, Point::default()),
+        );
+        assert_ne!(sv_id, NodeId::default(), "{name} must contain a ScrollView");
+        assert!(
+            max_x > 40.0 && max_y > 40.0,
+            "{name} must support non-fullscreen 2D scroll: max_x={max_x}, max_y={max_y}"
+        );
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(hit_pt.get_x(), hit_pt.get_y()),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(60.0, 60.0)));
+        let _: FrameStats = app.step_frame().expect("scroll frame");
+        let off: Point = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(sv_id)
+                    .expect("sv")
+                    .get_layout_box()
+                    .get_scroll_offset()
+            },
+            Point::default(),
+        );
+        assert!(
+            off.get_x() > 20.0 && off.get_y() > 20.0,
+            "{name} wheel scroll must move both X and Y: off={off:?}"
+        );
+    }
+    ReactiveRuntime::reset();
+}

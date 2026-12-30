@@ -48,6 +48,8 @@ pub(crate) const MATH_BRACKET_WIDTH: f32 = 8.0;
 pub(crate) const MATH_CANVAS_PAD_X: f32 = 14.0;
 /// Vertical padding around vector canvas display math expressions.
 pub(crate) const MATH_CANVAS_PAD_Y: f32 = 12.0;
+/// Maximum logical viewport height in pixels for scrollable display math blocks.
+pub(crate) const MATH_DISPLAY_MAX_HEIGHT: f32 = 320.0;
 /// Accessible fallback label prefix for math canvas nodes.
 pub(crate) const MATH_A11Y_PREFIX: &str = "Math expression: ";
 /// Command name for standard fractions.

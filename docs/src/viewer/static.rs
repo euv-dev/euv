@@ -27,4 +27,7 @@ thread_local! {
         const { RefCell::new(VecDeque::new()) };
     /// Latest `"x,y,w,h"` logical caret rectangle reported via `NATIVE_ACTION_IME` for positioning the hidden browser IME proxy.
     pub(crate) static WEB_DOCS_IME_RECT: RefCell<String> = const { RefCell::new(String::new()) };
+    /// Active browser `PointerEvent.pointerId` list tracked for complete cancellation on `blur` or `touchcancel`.
+    pub(crate) static WEB_DOCS_ACTIVE_POINTERS: RefCell<Vec<u32>> =
+        const { RefCell::new(Vec::new()) };
 }

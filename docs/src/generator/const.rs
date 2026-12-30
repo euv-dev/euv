@@ -1,14 +1,26 @@
 pub(crate) const INDEX_JSON_NAME: &str = "search-index.json";
 pub(crate) const SITEMAP_XML_NAME: &str = "sitemap.xml";
 pub(crate) const INDEX_HTML_NAME: &str = "index.html";
+pub(crate) const NOT_FOUND_HTML_NAME: &str = "404.html";
+pub(crate) const NOJEKYLL_NAME: &str = ".nojekyll";
+pub(crate) const WELL_KNOWN_DIR_NAME: &str = ".well-known";
+pub(crate) const PUBLIC_DIR_NAME: &str = "public";
+pub(crate) const DS_STORE_NAME: &str = ".DS_Store";
 pub(crate) const HTML_EXT: &str = ".html";
+pub(crate) const PNG_EXT: &str = ".png";
+pub(crate) const DATA_PNG_PREFIX: &str = "data:image/png";
 pub(crate) const MARKDOWN_EXT_CHECK: &str = "md";
 pub(crate) const MARKDOWN_EXT_SUFFIX: &str = ".md";
-pub(crate) const MARKDOWN_EXT_UPPER: &str = ".MD";
 pub(crate) const STEM_README_LOWER: &str = "readme";
 pub(crate) const STEM_INDEX_LOWER: &str = "index";
-pub(crate) const FENCE_BACKTICK: &str = "```";
 pub(crate) const FENCE_TILDE: &str = "~~~";
+pub(crate) const RELATIVE_BASE_DOT: &str = ".";
+pub(crate) const RELATIVE_BASE_DOT_SLASH: &str = "./";
+pub(crate) const RELATIVE_BASE_PARENT: &str = "..";
+pub(crate) const JSON_NULL_STR: &str = "null";
+pub(crate) const HASH_STR: &str = "#";
+pub(crate) const DEFAULT_CHART_TITLE: &str = "Chart";
+pub(crate) const EUV_LOGO_ALT: &str = "Euv logo";
 pub(crate) const HTML_A_HREF_OPEN: &str = "<a href=\"";
 pub(crate) const HTML_TITLE_ATTR_OPEN: &str = " title=\"";
 pub(crate) const HTML_EXTERNAL_LINK_ATTRS: &str = " target=\"_blank\" rel=\"noopener noreferrer\"";
@@ -44,17 +56,14 @@ pub(crate) const SCHEME_HTTP: &str = "http://";
 pub(crate) const SCHEME_HTTPS: &str = "https://";
 pub(crate) const SCHEME_MAILTO: &str = "mailto:";
 pub(crate) const SCHEME_DATA: &str = "data:";
+pub(crate) const SCHEME_DATA_HTML: &str = "data:text/html";
 pub(crate) const SCHEME_JAVASCRIPT: &str = "javascript:";
 pub(crate) const SCHEME_VBSCRIPT: &str = "vbscript:";
-pub(crate) const UNSAFE_HTML_TAGS: [&str; 4] = ["<script", "<iframe", "<object", "<embed"];
-pub(crate) const ASSET_COPY_DIRS: [&str; 6] = [
-    "img",
-    "images",
-    "assets",
-    "public",
-    "static",
-    "markdown-images",
+pub(crate) const UNSAFE_HTML_TAGS: [&str; 10] = [
+    "<script", "<iframe", "<object", "<embed", "<svg", "<style", "<base", "<meta", "<math", "<form",
 ];
+pub(crate) const ASSET_COPY_DIRS: [&str; 5] =
+    ["img", "images", "assets", "static", "markdown-images"];
 pub(crate) const CO_LOCATED_ASSET_EXTS: [&str; 12] = [
     "png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "avif", "mp4", "webm", "pdf", "woff2",
 ];
@@ -62,7 +71,12 @@ pub(crate) const SITEMAP_HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\
 pub(crate) const SITEMAP_FOOTER: &str = "</urlset>\n";
 pub(crate) const SITEMAP_URL_OPEN: &str = "  <url><loc>";
 pub(crate) const SITEMAP_URL_CLOSE: &str = "</loc></url>\n";
-pub(crate) const HTML_DOCTYPE: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><link rel=\"icon\" type=\"image/png\" href=\"https://devhub.vip/pages/docs/img/euv.png\"><link rel=\"apple-touch-icon\" href=\"https://devhub.vip/pages/docs/img/euv.png\"><script>(function(){try{var k='euv-docs-theme',s=localStorage.getItem(k);if(s==='dark'||(!s&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.setAttribute('data-theme','dark');}}catch(e){}})();</script><title>";
+pub(crate) const HTML_DOCTYPE_OPEN: &str = "<!DOCTYPE html><html lang=\"";
+pub(crate) const HTML_HEAD_META_OPEN: &str = "\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><link rel=\"icon\"";
+pub(crate) const HTML_ICON_TYPE_PNG: &str = " type=\"image/png\"";
+pub(crate) const HTML_ICON_HREF_OPEN: &str = " href=\"";
+pub(crate) const HTML_APPLE_ICON_OPEN: &str = "\"><link rel=\"apple-touch-icon\" href=\"";
+pub(crate) const HTML_THEME_INIT_SCRIPT: &str = "\"><script>(function(){try{var k='euv-docs-theme',s=localStorage.getItem(k);if(s==='dark'||(!s&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.setAttribute('data-theme','dark');}}catch(e){}})();</script><title>";
 pub(crate) const HTML_TITLE_SEP: &str = " - ";
 pub(crate) const HTML_STYLES_AND_HEAD_END: &str = r#"</title><style>
 :root{--bg:#ffffff;--fg:#09090b;--muted:#f4f4f5;--muted-fg:#52525b;--card:#ffffff;--border:#e4e4e7;--accent:#18181b;--accent-fg:#fafafa;--toolbar-hover:#ebecef;--code-bg:#EBEEF5;--code-head:#E1E4EB;--code-border:#CED1D7;--code-fg:#5D5D5F;--code-ln:#46464F;--code-hl:#E3E6ED;--inline-code-bg:#E5E8EF;--inline-code-fg:#166534;--tok-kw:#6D28D9;--tok-ctrl:#A21CAF;--tok-self:#BE185D;--tok-op:#0E6675;--tok-assign:#46464FD8;--tok-fn:#1D4ED8;--tok-ty:#0E6675;--tok-prim:#9D174D;--tok-param:#92400E;--tok-str:#166534;--tok-esc:#52525B;--tok-num:#9A3412;--tok-cmt:#52525B;--tok-mac:#1D4ED8;--tok-prop:#BE123C;--tok-const:#A21CAF;--tok-punc:#52525BF2;--tok-col:#52525B;--tok-semi:#52525B;--tok-dot:#46464FD8;--tok-b0:#46464FD8;--tok-b1:#A21CAF;--tok-b2:#6D28D9;--tok-b3:#A21CAF;--tok-b4:#0E6675;--tok-b5:#166534;--tok-add:#166534;--tok-del:#B91C1C;--tok-dhdr:#6D28D9;--link:#1D4ED8;--radius:10px;--radius-sm:4px;--radius-md:6px;--shadow:0 1px 2px rgba(0,0,0,.05);--tip:#15803d;--warn:#b45309;--danger:#dc2626;--info:#1d4ed8;--important:#7c3aed}
@@ -126,7 +140,7 @@ a{color:var(--link);text-decoration:none}
 .content ul,.content ol{margin:10px 0 14px;padding-left:22px}.content li{margin:5px 0;font-size:15px}
 .content li>ul,.content li>ol{margin:4px 0}
 .task-box{margin-right:6px;vertical-align:middle;accent-color:var(--tok-kw)}
-.content code{display:inline-block;vertical-align:baseline;text-align:center;line-height:1.35;padding:1px 6px;border-radius:5px;background:var(--inline-code-bg);border:1px solid var(--code-border);color:var(--inline-code-fg);font-size:.86em;font-family:'MesloLGS Nerd Font Mono','JetBrains Mono','SF Mono',Menlo,Monaco,Consolas,ui-monospace,monospace;word-break:break-word;box-decoration-break:clone}
+.content code{display:inline;vertical-align:baseline;text-align:left;line-height:1.35;padding:1px 6px;border-radius:5px;background:var(--inline-code-bg);border:1px solid var(--code-border);color:var(--inline-code-fg);font-size:.86em;font-family:'MesloLGS Nerd Font Mono','JetBrains Mono','SF Mono',Menlo,Monaco,Consolas,ui-monospace,monospace;word-break:break-word;box-decoration-break:clone}
 .content kbd{display:inline-flex;align-items:center;justify-content:center;vertical-align:baseline;text-align:center;line-height:1.35;padding:1px 6px;border-radius:5px;border:1px solid var(--border);background:var(--muted);font-size:.82em;font-family:'MesloLGS Nerd Font Mono','JetBrains Mono','SF Mono',Menlo,Monaco,Consolas,ui-monospace,monospace;box-shadow:inset 0 -1px 0 var(--border)}
 .content mark{padding:1px 5px;border-radius:4px;background:color-mix(in srgb,var(--warn) 25%,transparent);color:var(--fg);box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .content sup,.content sub{font-size:.76em;line-height:0}
@@ -233,7 +247,22 @@ a.home-feature:hover{background:var(--muted)}
 .dir-filter{width:100%;height:40px;padding:0 14px;border-radius:9px;border:1px solid var(--border);background:var(--card);color:var(--fg);font-size:14px;margin:14px 0 8px;outline:none}
 .dir-filter:focus{border-color:var(--accent)}
 .dir-badge{font-size:11.5px;font-weight:600;color:var(--muted-fg);padding:2px 8px;border-radius:999px;background:var(--muted);border:1px solid var(--border);flex-shrink:0}
-.dir-sub{margin-left:12px;border-left:1px solid var(--border);padding-left:8px}
+.dir-sub{grid-column:1 / -1;margin-left:12px;border-left:1px solid var(--border);padding-left:8px}
+.dir-group{grid-column:1 / -1}
+.locked-notice{margin:24px 0;padding:24px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card)}
+.locked-notice h2{margin:0 0 8px;border:0;padding:0;font-size:20px}
+.locked-notice p{margin:0;color:var(--muted-fg)}
+.top-nav{display:flex;align-items:center;gap:4px;min-width:0;overflow:hidden}
+.top-nav-link{display:inline-flex;align-items:center;height:32px;padding:0 10px;border-radius:7px;font-size:13.5px;font-weight:500;color:var(--fg);white-space:nowrap}
+.top-nav-link:hover{background:var(--muted)}
+.locale-switcher{position:relative}
+.locale-btn{list-style:none}
+.locale-btn::-webkit-details-marker{display:none}
+.locale-menu{position:absolute;right:0;top:calc(100% + 6px);min-width:140px;padding:4px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card);box-shadow:0 12px 28px rgba(0,0,0,.16);display:flex;flex-direction:column;gap:2px;z-index:65}
+.locale-link{display:block;padding:6px 10px;border-radius:6px;font-size:13px;color:var(--fg);white-space:nowrap}
+.locale-link:hover,.locale-link.active{background:var(--muted)}
+.footer-item{display:inline-flex;align-items:center;gap:4px;vertical-align:middle}
+.footer-icon{width:14px;height:14px;object-fit:contain;vertical-align:middle}
 @media(min-width:1180px){.shell,.shell.no-toc{grid-template-columns:256px minmax(0,1fr) 228px}.shell.no-sidebar.has-toc{grid-template-columns:minmax(0,1fr) 228px}.toc{display:block}.toc-disclosure{display:none}}
 @media(max-width:1179px){.toc-disclosure{display:block}}
 @media(min-width:960px) and (max-width:1179px){.shell,.shell.no-toc{grid-template-columns:256px minmax(0,1fr)}.shell.no-sidebar.has-toc{grid-template-columns:minmax(0,1fr)}.toc{display:none}}
@@ -242,17 +271,31 @@ a.home-feature:hover{background:var(--muted)}
 @media(max-width:767px){.content{padding-inline:12px}}
 @media(max-width:479px){.content{padding-inline:8px}}
 @media(max-width:599px){.pager,.dir-list{grid-template-columns:minmax(0,1fr)}.home-card-row{flex-direction:column}footer{display:flex;flex-direction:column;gap:6px}}
-@media(max-width:767px){.topbar{padding:0 8px;gap:4px}.brand{gap:6px;padding:4px}.brand-name{max-width:40px}.top-actions{gap:4px}.btn{width:34px;padding:0;justify-content:center}.btn-label{display:none}.search-wrap{width:124px;max-width:38vw}.search-kbd{display:none}.search-input{padding-left:34px;padding-right:8px}}
+@media(max-width:767px){.topbar{padding:0 8px;gap:4px}.top-nav{display:none}.brand{gap:6px;padding:4px}.brand-name{max-width:min(46vw,180px)}.top-actions{gap:4px}.btn{width:34px;padding:0;justify-content:center}.btn-label{display:none}.search-wrap{width:124px;max-width:38vw}.search-kbd{display:none}.search-input{padding-left:34px;padding-right:8px}}
 @media(max-width:559px){.search-kbd{display:none}}
 @media(max-width:239px){.search-wrap{width:42px;max-width:none}.search-input{padding:0;padding-left:34px;color:transparent}.search-input::placeholder{color:transparent}.search-icon{left:11px}.brand-name{display:none}.theme-btn{display:none}}
 </style></head><body>"#;
 pub(crate) const HTML_TOPBAR_START: &str = "<header class=\"topbar\"><a class=\"brand\" href=\"";
 pub(crate) const HTML_TOPBAR_MARK_OPEN: &str = "\"><span class=\"brand-mark\">";
 pub(crate) const HTML_TOPBAR_MARK_CLOSE: &str = "</span><span class=\"brand-name\">";
-pub(crate) const HTML_TOPBAR_LOGO_IMG: &str = "\"><img class=\"brand-logo\" src=\"https://devhub.vip/pages/docs/img/euv.png\" alt=\"Euv logo\" width=\"28\" height=\"28\"><span class=\"brand-name\">";
+pub(crate) const HTML_TOPBAR_LOGO_PREFIX: &str = "\"><img class=\"brand-logo\" src=\"";
+pub(crate) const HTML_TOPBAR_LOGO_ALT: &str = "\" alt=\"";
+pub(crate) const HTML_TOPBAR_LOGO_SUFFIX: &str =
+    "\" width=\"28\" height=\"28\"><span class=\"brand-name\">";
+pub(crate) const HTML_TOPBAR_BRAND_END: &str = "</span></a>";
+pub(crate) const HTML_TOPBAR_NAV_OPEN: &str =
+    "<nav class=\"top-nav\" aria-label=\"Primary navigation\">";
+pub(crate) const HTML_TOPBAR_NAV_LINK_OPEN: &str = "<a class=\"top-nav-link\" href=\"";
+pub(crate) const HTML_TOPBAR_NAV_CLOSE: &str = "</nav>";
+pub(crate) const HTML_TOPBAR_ACTIONS_OPEN: &str = "<div class=\"top-actions\">";
+pub(crate) const HTML_TOPBAR_DIR_BTN_OPEN: &str = "<a class=\"btn dir-btn\" href=\"";
+pub(crate) const HTML_LOCALE_OPEN: &str = "<details class=\"locale-switcher\"><summary class=\"btn locale-btn\" aria-label=\"Switch language\"><span class=\"btn-label\">";
+pub(crate) const HTML_LOCALE_LIST_OPEN: &str = "</span></summary><div class=\"locale-menu\">";
+pub(crate) const HTML_LOCALE_LINK_OPEN: &str = "<a class=\"locale-link\" href=\"";
+pub(crate) const HTML_LOCALE_LINK_ACTIVE_OPEN: &str =
+    "<a class=\"locale-link active\" aria-current=\"true\" href=\"";
+pub(crate) const HTML_LOCALE_CLOSE: &str = "</div></details>";
 pub(crate) const BRAND_PREFIX_EUV: &str = "euv";
-pub(crate) const HTML_TOPBAR_DIR_OPEN: &str =
-    "</span></a><div class=\"top-actions\"><a class=\"btn dir-btn\" href=\"";
 pub(crate) const HTML_TOPBAR_DIR_CLOSE: &str = "\" aria-label=\"Open full documentation directory\"><span class=\"btn-icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><path d=\"M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v6H4zM14 15h6v6h-6z\"/></svg></span><span class=\"btn-label\">Directory</span></a><div class=\"search-wrap\"><span class=\"search-icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"m20 20-4-4\"/></svg></span><input id=\"euv-search\" class=\"search-input\" type=\"search\" placeholder=\"Search... (/)\" autocomplete=\"off\" role=\"combobox\" aria-autocomplete=\"list\" aria-controls=\"euv-search-res\" aria-expanded=\"false\" aria-activedescendant=\"\" aria-label=\"Search documentation\"><kbd class=\"search-kbd\">/</kbd><div id=\"euv-search-res\" class=\"search-results\" role=\"listbox\"></div></div><button id=\"euv-theme\" class=\"btn theme-btn\" type=\"button\" aria-label=\"Toggle theme\"><span class=\"btn-icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><circle cx=\"12\" cy=\"12\" r=\"8\"/><path d=\"M12 4v16\"/></svg></span><span id=\"euv-theme-label\" class=\"btn-label\">Theme</span></button><button id=\"euv-menu\" class=\"btn menu-btn\" type=\"button\" aria-label=\"Open navigation menu\" aria-expanded=\"false\" aria-controls=\"euv-mobile-nav\"><span class=\"btn-icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M4 7h16M4 12h16M4 17h16\"/></svg></span><span class=\"btn-label\">Menu</span></button></div></header><div id=\"euv-backdrop\" class=\"backdrop\"></div>";
 pub(crate) const HTML_MOBILE_NAV_OPEN: &str = "<aside id=\"euv-mobile-nav\" class=\"mobile-nav\" aria-label=\"Mobile navigation\"><nav class=\"mobile-nav-primary\" aria-label=\"Primary navigation\">";
 pub(crate) const HTML_MOBILE_NAV_HOME_LINK_OPEN: &str = "<a class=\"nav-link\" href=\"";
@@ -384,20 +427,54 @@ pub(crate) const HTML_ALIGN_CENTER: &str = " style=\"text-align:center\"";
 pub(crate) const HTML_ALIGN_RIGHT: &str = " style=\"text-align:right\"";
 pub(crate) const HTML_PAGER_OPEN: &str = "<nav class=\"pager\" aria-label=\"Pagination\">";
 pub(crate) const HTML_PAGER_PREV_OPEN: &str = "<a class=\"pager-card\" href=\"";
-pub(crate) const HTML_PAGER_PREV_LABEL: &str =
-    "\"><div class=\"pager-label\">Previous</div><div class=\"pager-title\">";
 pub(crate) const HTML_PAGER_NEXT_OPEN: &str = "<a class=\"pager-card pager-next\" href=\"";
-pub(crate) const HTML_PAGER_NEXT_LABEL: &str =
-    "\"><div class=\"pager-label\">Next</div><div class=\"pager-title\">";
+pub(crate) const HTML_PAGER_LABEL_OPEN: &str = "\"><div class=\"pager-label\">";
+pub(crate) const HTML_PAGER_TITLE_OPEN: &str = "</div><div class=\"pager-title\">";
 pub(crate) const HTML_PAGER_CARD_CLOSE: &str = "</div></a>";
 pub(crate) const HTML_PAGER_EMPTY: &str = "<div></div>";
 pub(crate) const HTML_PAGER_CLOSE: &str = "</nav>";
-pub(crate) const HTML_FOOTER_PREFIX: &str = "<footer>Generated by Euv Docs &middot; ";
+pub(crate) const HTML_FOOTER_OPEN: &str = "<footer>";
+pub(crate) const HTML_FOOTER_DEFAULT_PREFIX: &str = "Generated by Euv Docs &middot; ";
+pub(crate) const HTML_FOOTER_SEP: &str = " &middot; ";
+pub(crate) const HTML_FOOTER_ITEM_OPEN: &str = "<span class=\"footer-item\">";
+pub(crate) const HTML_FOOTER_LINK_OPEN: &str = "<a class=\"footer-item\" href=\"";
+pub(crate) const HTML_FOOTER_ICON_OPEN: &str = "<img class=\"footer-icon\" src=\"";
+pub(crate) const HTML_FOOTER_ICON_CLOSE: &str = "\" width=\"14\" height=\"14\">";
 pub(crate) const HTML_FOOTER_SUFFIX: &str = "</footer></main>";
-pub(crate) const HTML_TOC_DISCLOSURE_OPEN: &str = "<details class=\"toc-disclosure\"><summary>On this page</summary><div class=\"toc-disclosure-links\">";
+pub(crate) const HTML_TOC_DISCLOSURE_PREFIX: &str = "<details class=\"toc-disclosure\"><summary>";
+pub(crate) const HTML_TOC_DISCLOSURE_MID: &str = "</summary><div class=\"toc-disclosure-links\">";
 pub(crate) const HTML_TOC_DISCLOSURE_CLOSE: &str = "</div></details>";
-pub(crate) const HTML_TOC_OPEN: &str = "<aside class=\"toc\" aria-label=\"Table of contents\"><div class=\"toc-title\">On this page</div>";
+pub(crate) const HTML_TOC_PREFIX: &str =
+    "<aside class=\"toc\" aria-label=\"Table of contents\"><div class=\"toc-title\">";
 pub(crate) const HTML_TOC_CLOSE: &str = "</aside>";
+pub(crate) const HTML_HOME_HERO_OPEN: &str = "<section class=\"home-hero\">";
+pub(crate) const HTML_SECTION_CLOSE: &str = "</section>";
+pub(crate) const HTML_HOME_ACTIONS_OPEN: &str = "<div class=\"home-actions\">";
+pub(crate) const HTML_HOME_BTN_PRIMARY_OPEN: &str = "<a class=\"home-btn primary\" href=\"";
+pub(crate) const HTML_HOME_BTN_OPEN: &str = "<a class=\"home-btn\" href=\"";
+pub(crate) const HTML_DIR_SUB_OPEN: &str = "<li class=\"dir-sub\">";
+pub(crate) const HTML_DIR_GROUP_OPEN: &str = "<li class=\"dir-group\">";
+pub(crate) const HTML_DIR_BADGE_OPEN: &str = "<span class=\"dir-badge\">";
+pub(crate) const HTML_DIR_FILTER_INPUT: &str = "<input id=\"euv-dir-filter\" class=\"dir-filter\" type=\"search\" placeholder=\"Filter projects or pages...\" autocomplete=\"off\" aria-label=\"Filter documentation directory\">";
+pub(crate) const HTML_LOCKED_CARD_OPEN: &str =
+    "<section class=\"locked-notice\" role=\"status\"><h2>";
+pub(crate) const HTML_LOCKED_CARD_MID: &str = "</h2><p>";
+pub(crate) const HTML_LOCKED_CARD_CLOSE: &str = "</p></section>";
+pub(crate) const STATIC_LOCK_TITLE_EN: &str = "Password Protected Page";
+pub(crate) const STATIC_LOCK_DESC_EN: &str = "This page is password-protected and redacted in static HTML output. Open this site in the interactive WASM viewer to unlock it.";
+pub(crate) const STATIC_LOCK_TITLE_ZH: &str = "受密码保护的页面";
+pub(crate) const STATIC_LOCK_DESC_ZH: &str =
+    "此页面受密码保护，在静态 HTML 构建中已隐藏正文内容。请在交互式 WASM 文档视图中解锁阅读。";
+pub(crate) const STATIC_LOCK_TITLE_JA: &str = "パスワードで保護されたページ";
+pub(crate) const STATIC_LOCK_DESC_JA: &str = "このページはパスワードで保護されているため、静的 HTML 出力では本文を非表示にしています。インタラクティブな WASM ビューアでロックを解除して閲覧してください。";
+pub(crate) const STATIC_LOCK_TITLE_KO: &str = "비밀번호로 보호된 페이지";
+pub(crate) const STATIC_LOCK_DESC_KO: &str = "이 페이지는 비밀번호로 보호되어 정적 HTML 출력에서 본문이 숨겨집니다. 대화형 WASM 뷰어에서 잠금을 해제하여 확인하세요.";
+pub(crate) const HTML_NOT_FOUND_TITLE: &str = "404 - Page Not Found";
+pub(crate) const HTML_NOT_FOUND_HEADING: &str = "Page Not Found";
+pub(crate) const HTML_NOT_FOUND_SUBTITLE: &str =
+    "The requested documentation page does not exist or has moved.";
+pub(crate) const HTML_NOT_FOUND_HOME_LABEL: &str = "Return Home";
+pub(crate) const HTML_NOT_FOUND_DIR_LABEL: &str = "Browse Directory";
 pub(crate) const HTML_SHELL_CLOSE: &str = "</div>";
 pub(crate) const HTML_SCRIPT_PREFIX: &str = "<script>window.__EUV_DOCS_INDEX__=";
 pub(crate) const HTML_SCRIPT_BASE_PREFIX: &str = ";window.__EUV_DOCS_BASE__=";
@@ -418,10 +495,10 @@ window.addEventListener('popstate',function(){closeNav();revealChrome();});
 window.addEventListener('pageshow',function(){closeNav();revealChrome();});
 document.querySelectorAll('.copy-btn').forEach(function(b){b.onclick=function(){var w=b.closest('.code-wrap'),c=w&&w.querySelector('code');if(!c)return;var lines=c.querySelectorAll('.code-txt');var txt=lines.length?Array.prototype.map.call(lines,function(n){return n.textContent||'';}).join('\n'):(c.textContent||'');var done=function(ok){b.textContent=ok?'Copied':'Copy failed';setTimeout(function(){b.textContent='Copy';},1800);};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(function(){done(true);},function(){done(fallbackCopy(txt,b));});}else{done(fallbackCopy(txt,b));}};});
 function fallbackCopy(t,b){var ta=document.createElement('textarea');try{ta.value=t;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();var copied=document.execCommand('copy');document.body.removeChild(ta);b.focus();return copied===true;}catch(e){if(ta&&ta.parentNode)ta.parentNode.removeChild(ta);if(b)b.focus();return false;}}
-var inp=document.getElementById('euv-search'),res=document.getElementById('euv-search-res'),idx=window.__EUV_DOCS_INDEX__,base=window.__EUV_DOCS_BASE__||'',sel=-1,idxLoading=false;
+var inp=document.getElementById('euv-search'),res=document.getElementById('euv-search-res'),idx=window.__EUV_DOCS_INDEX__,base=window.__EUV_DOCS_BASE__||'',sel=-1,idxLoading=false,idxCallbacks=[];
 function routeHref(r){if(!r)return base?base+'/':'/';var p=r.charAt(0)==='/'?r:'/'+r;if(/\.html$/.test(p))return base+p;if(p==='/')return base?base+'/':'/';return base+p+'/';}
 function clearEl(el){while(el.firstChild){el.removeChild(el.firstChild);}}
-function ensureIdx(cb){if(Array.isArray(idx)){cb();return;}if(idxLoading)return;idxLoading=true;fetch((base?base+'/':'/')+'search-index.json').then(function(r){return r.ok?r.json():[];}).then(function(d){idx=Array.isArray(d)?d:[];idxLoading=false;cb();}).catch(function(){idx=[];idxLoading=false;cb();});}
+function ensureIdx(cb){if(Array.isArray(idx)){cb();return;}if(typeof cb==='function')idxCallbacks.push(cb);if(idxLoading)return;idxLoading=true;fetch((base?base+'/':'/')+'search-index.json').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}).then(function(d){if(!Array.isArray(d))throw new Error('Invalid search index');idx=d;idxLoading=false;var q=idxCallbacks.slice();idxCallbacks=[];q.forEach(function(fn){fn();});}).catch(function(){idx=null;idxLoading=false;idxCallbacks=[];});}
 function closeSearch(){res.classList.remove('open');if(inp){inp.setAttribute('aria-expanded','false');inp.removeAttribute('aria-activedescendant');}}
 function updateSel(){var items=res?res.querySelectorAll('a.search-item'):[];items.forEach(function(el,i){var selected=i===sel;el.classList.toggle('selected',selected);el.setAttribute('aria-selected',selected?'true':'false');});if(inp){if(sel>=0&&items[sel])inp.setAttribute('aria-activedescendant',items[sel].id);else inp.removeAttribute('aria-activedescendant');}}
 function renderHits(q){var s=(q||'').trim().toLowerCase();sel=-1;clearEl(res);closeSearch();if(!s){return;}
@@ -429,14 +506,15 @@ if(!Array.isArray(idx)){ensureIdx(function(){renderHits(inp?inp.value:q);});retu
 var hits=idx.filter(function(p){var hay=(p.title+' '+p.section+' '+p.summary+' '+(p.headings||[]).join(' ')+' '+p.excerpt).toLowerCase();return hay.indexOf(s)!==-1;}).slice(0,12);
 if(!hits.length){var empty=document.createElement('div');empty.className='search-item';var em=document.createElement('div');em.className='search-item-meta';em.textContent='No matching pages';empty.appendChild(em);res.appendChild(empty);}else{hits.forEach(function(p,i){var a=document.createElement('a');a.id='euv-search-option-'+i;a.className='search-item';a.href=routeHref(p.route);a.setAttribute('role','option');a.setAttribute('aria-selected','false');var t=document.createElement('div');t.className='search-item-title';t.textContent=p.title||'';var m=document.createElement('div');m.className='search-item-meta';m.textContent=(p.section||'')+' · '+(p.route||'/');a.appendChild(t);a.appendChild(m);var sn=p.summary||p.excerpt||'';if(sn){var d=document.createElement('div');d.className='search-item-snip';d.textContent=Array.from(sn).slice(0,120).join('');a.appendChild(d);}res.appendChild(a);});}
 res.classList.add('open');if(inp)inp.setAttribute('aria-expanded','true');}
-if(inp&&res){inp.addEventListener('focus',function(){if(!Array.isArray(idx))ensureIdx(function(){});});inp.addEventListener('input',function(){renderHits(inp.value);});inp.addEventListener('keydown',function(e){var items=res.querySelectorAll('a.search-item');if(e.key==='ArrowDown'&&items.length){e.preventDefault();sel=(sel+1)%items.length;updateSel();}else if(e.key==='ArrowUp'&&items.length){e.preventDefault();sel=(sel<=0?items.length-1:sel-1);updateSel();}else if(e.key==='Enter'&&sel>=0&&items[sel]){e.preventDefault();items[sel].click();}else if(e.key==='Escape'){closeSearch();inp.blur();}});document.addEventListener('keydown',function(e){if((e.key==='/'||(e.key.toLowerCase()==='k'&&(e.metaKey||e.ctrlKey)))&&document.activeElement!==inp){e.preventDefault();inp.focus();inp.select();}else if(e.key==='Escape'){closeNav();closeSearch();}});document.addEventListener('click',function(e){if(!e.target.closest('.search-wrap'))closeSearch();});}
+if(inp&&res){inp.addEventListener('focus',function(){if(!Array.isArray(idx))ensureIdx(function(){});});inp.addEventListener('input',function(){renderHits(inp.value);});inp.addEventListener('keydown',function(e){var items=res.querySelectorAll('a.search-item');if(e.key==='ArrowDown'&&items.length){e.preventDefault();sel=(sel+1)%items.length;updateSel();}else if(e.key==='ArrowUp'&&items.length){e.preventDefault();sel=(sel<=0?items.length-1:sel-1);updateSel();}else if(e.key==='Enter'&&sel>=0&&items[sel]){e.preventDefault();items[sel].click();}else if(e.key==='Escape'){closeSearch();inp.blur();}});document.addEventListener('keydown',function(e){var ae=document.activeElement,tag=ae&&ae.tagName?ae.tagName.toLowerCase():'',inField=!!(ae&&(tag==='input'||tag==='textarea'||tag==='select'||ae.isContentEditable));if(((!inField&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.key==='/')||(e.key.toLowerCase()==='k'&&(e.metaKey||e.ctrlKey)))&&ae!==inp){e.preventDefault();inp.focus();inp.select();}else if(e.key==='Escape'){closeNav();closeSearch();}});document.addEventListener('click',function(e){if(!e.target.closest('.search-wrap'))closeSearch();});}
 var dirInp=document.getElementById('euv-dir-filter');
-if(dirInp){dirInp.addEventListener('input',function(){var q=(dirInp.value||'').trim().toLowerCase();document.querySelectorAll('.dir-card').forEach(function(card){var head=(card.querySelector('.dir-card-head')&&card.querySelector('.dir-card-head').textContent||'').toLowerCase();var headHit=!q||head.indexOf(q)!==-1;var anyHit=headHit;card.querySelectorAll('.dir-list li').forEach(function(li){var hit=headHit||((li.textContent||'').toLowerCase().indexOf(q)!==-1);li.style.display=hit?'':'none';if(hit)anyHit=true;});card.style.display=anyHit?'':'none';if(q&&anyHit)card.open=true;});});}
+if(dirInp){dirInp.addEventListener('input',function(){var q=(dirInp.value||'').trim().toLowerCase();document.querySelectorAll('.dir-card').forEach(function(card){var headEl=card.querySelector('.dir-card-head'),head='';if(headEl){headEl.childNodes.forEach(function(n){if(n.nodeType===3||(n.nodeType===1&&!n.classList.contains('dir-badge'))){head+=(n.textContent||'');}});}head=head.trim().toLowerCase();var headHit=!q||head.indexOf(q)!==-1;var anyHit=headHit;card.querySelectorAll('.dir-list li').forEach(function(li){var hit=headHit||((li.textContent||'').toLowerCase().indexOf(q)!==-1);li.style.display=hit?'':'none';if(hit)anyHit=true;});card.style.display=anyHit?'':'none';if(q&&anyHit)card.open=true;});});}
 var tocLinks=Array.prototype.slice.call(document.querySelectorAll('.toc a[href^="#"],.toc-disclosure a[href^="#"]'));
-if(tocLinks.length){var tocPairs=[];tocLinks.forEach(function(a){var id=decodeURIComponent(a.getAttribute('href').slice(1));var h=document.getElementById(id);if(h)tocPairs.push({a:a,h:h});});var tocRaf=0;var syncToc=function(){tocRaf=0;if(!tocPairs.length)return;var atBottom=(window.innerHeight+window.scrollY)>=document.documentElement.scrollHeight-6;var active=atBottom?tocPairs[tocPairs.length-1].a:tocPairs[0].a;if(!atBottom){for(var i=0;i<tocPairs.length;i++){if(tocPairs[i].h.getBoundingClientRect().top<=96){active=tocPairs[i].a;}else{break;}}}tocLinks.forEach(function(l){l.classList.toggle('active',l===active);});};var onTocScroll=function(){if(!tocRaf)tocRaf=requestAnimationFrame(syncToc);};window.addEventListener('scroll',onTocScroll,{passive:true});window.addEventListener('resize',onTocScroll,{passive:true});syncToc();}
+function decHrefId(a){var r=(a.getAttribute('href')||'').slice(1);try{return decodeURIComponent(r);}catch(e){return r;}}
+if(tocLinks.length){var tocSeen={},tocHeadings=[];tocLinks.forEach(function(a){var id=decHrefId(a);if(tocSeen[id])return;var h=document.getElementById(id);if(h){tocSeen[id]=true;tocHeadings.push({id:id,h:h});}});var tocRaf=0;var syncToc=function(){tocRaf=0;if(!tocHeadings.length)return;var atBottom=(window.innerHeight+window.scrollY)>=document.documentElement.scrollHeight-6;var activeId=atBottom?tocHeadings[tocHeadings.length-1].id:tocHeadings[0].id;if(!atBottom){for(var i=0;i<tocHeadings.length;i++){if(tocHeadings[i].h.getBoundingClientRect().top<=96){activeId=tocHeadings[i].id;}else{break;}}}tocLinks.forEach(function(l){l.classList.toggle('active',decHrefId(l)===activeId);});};var onTocScroll=function(){if(!tocRaf)tocRaf=requestAnimationFrame(syncToc);};window.addEventListener('scroll',onTocScroll,{passive:true});window.addEventListener('resize',onTocScroll,{passive:true});syncToc();}
 })();</script>"##;
-pub(crate) const HTML_HMR_PREFIX: &str = "<script>(function(){try{var es=new EventSource('";
-pub(crate) const HTML_HMR_SUFFIX: &str = "');var showErr=function(msg){var el=document.getElementById('euv-hmr-err');if(!el){el=document.createElement('div');el.id='euv-hmr-err';el.className='hmr-err';document.body.appendChild(el);}el.textContent='Build error: '+msg;};es.addEventListener('reload',function(){location.reload();});es.addEventListener('ota',function(){location.reload();});es.addEventListener('error',function(ev){if(ev&&ev.data){try{var d=JSON.parse(ev.data);showErr(d.message||ev.data);}catch(e){showErr(ev.data);}}});}catch(e){}})();</script>";
+pub(crate) const HTML_HMR_PREFIX: &str = "<script>(function(){try{var es=new EventSource(";
+pub(crate) const HTML_HMR_SUFFIX: &str = ");var showErr=function(msg){var el=document.getElementById('euv-hmr-err');if(!el){el=document.createElement('div');el.id='euv-hmr-err';el.className='hmr-err';document.body.appendChild(el);}el.textContent='Build error: '+msg;};es.addEventListener('reload',function(){location.reload();});es.addEventListener('ota',function(){location.reload();});es.addEventListener('error',function(ev){if(ev&&ev.data){try{var d=JSON.parse(ev.data);showErr(d.message||ev.data);}catch(e){showErr(ev.data);}}});}catch(e){}})();</script>";
 pub(crate) const HTML_BODY_END: &str = "</body></html>";
 pub(crate) const HTML_ESC_AMP: &str = "&amp;";
 pub(crate) const HTML_ESC_LT: &str = "&lt;";
@@ -444,6 +522,7 @@ pub(crate) const HTML_ESC_GT: &str = "&gt;";
 pub(crate) const HTML_ESC_QUOT: &str = "&quot;";
 pub(crate) const SCRIPT_ESC_CLOSE_FROM: &str = "</";
 pub(crate) const SCRIPT_ESC_CLOSE_TO: &str = "<\\/";
+pub(crate) const SCRIPT_ESC_LT_TO: &str = "\\u003c";
 pub(crate) const HTML_DL_OPEN: &str = "<dl>";
 pub(crate) const HTML_DL_CLOSE: &str = "</dl>";
 pub(crate) const HTML_DT_OPEN: &str = "<dt>";
@@ -521,15 +600,6 @@ pub(crate) const MERMAID_SVG_PALETTE: [&str; 6] = [
     "var(--tok-op)",
 ];
 pub(crate) const MERMAID_SVG_DASH_ATTR: &str = " stroke-dasharray=\"5 4\"";
-pub(crate) const MERMAID_SVG_MARKER_ATTR: &str = " marker-end=\"url(#euv-m-arrow)\"";
-pub(crate) const MERMAID_SVG_MARKER_START_ATTR: &str = " marker-start=\"url(#euv-m-arrow)\"";
-pub(crate) const MERMAID_SVG_MARKER_CIRCLE_END: &str = " marker-end=\"url(#euv-m-circle)\"";
-pub(crate) const MERMAID_SVG_MARKER_CIRCLE_START: &str = " marker-start=\"url(#euv-m-circle)\"";
-pub(crate) const MERMAID_SVG_MARKER_CROSS_END: &str = " marker-end=\"url(#euv-m-cross)\"";
-pub(crate) const MERMAID_SVG_MARKER_CROSS_START: &str = " marker-start=\"url(#euv-m-cross)\"";
-pub(crate) const MERMAID_SVG_MARKER_INHERIT_END: &str = " marker-end=\"url(#euv-m-inherit)\"";
-pub(crate) const MERMAID_SVG_MARKER_COMP_START: &str = " marker-start=\"url(#euv-m-comp)\"";
-pub(crate) const MERMAID_SVG_MARKER_AGGR_START: &str = " marker-start=\"url(#euv-m-aggr)\"";
 pub(crate) const MERMAID_SVG_VAR_TIP: &str = "var(--tip)";
 pub(crate) const MERMAID_SVG_VAR_LINK: &str = "var(--link)";
 pub(crate) const MERMAID_SVG_VAR_WARN: &str = "var(--warn)";
@@ -538,10 +608,16 @@ pub(crate) const MERMAID_SVG_VAR_IMPORTANT: &str = "var(--important)";
 pub(crate) const MERMAID_SVG_VAR_FG: &str = "var(--fg)";
 pub(crate) const MERMAID_SVG_VAR_MUTED: &str = "var(--muted)";
 pub(crate) const MERMAID_SVG_VAR_MUTED_FG: &str = "var(--muted-fg)";
-pub(crate) const MERMAID_SVG_ARROW_MARKER: &str = "<defs><marker id=\"euv-m-arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\"><path d=\"M0,1 L10,5 L0,9 z\" fill=\"var(--muted-fg)\"/></marker><marker id=\"euv-m-circle\" viewBox=\"0 0 10 10\" refX=\"5\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><circle cx=\"5\" cy=\"5\" r=\"3.5\" fill=\"var(--card)\" stroke=\"var(--muted-fg)\" stroke-width=\"1.6\"/></marker><marker id=\"euv-m-cross\" viewBox=\"0 0 10 10\" refX=\"5\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M2,2 L8,8 M8,2 L2,8\" stroke=\"var(--muted-fg)\" stroke-width=\"1.8\" fill=\"none\"/></marker><marker id=\"euv-m-inherit\" viewBox=\"0 0 12 10\" refX=\"11\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto-start-reverse\"><path d=\"M1,1 L11,5 L1,9 Z\" fill=\"var(--card)\" stroke=\"var(--muted-fg)\" stroke-width=\"1.4\"/></marker><marker id=\"euv-m-comp\" viewBox=\"0 0 12 10\" refX=\"1\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto\"><path d=\"M1,5 L6,1 L11,5 L6,9 Z\" fill=\"var(--muted-fg)\"/></marker><marker id=\"euv-m-aggr\" viewBox=\"0 0 12 10\" refX=\"1\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto\"><path d=\"M1,5 L6,1 L11,5 L6,9 Z\" fill=\"var(--card)\" stroke=\"var(--muted-fg)\" stroke-width=\"1.4\"/></marker></defs>";
+pub(crate) const MERMAID_MARKER_ARROW: &str = "euv-m-arrow";
+pub(crate) const MERMAID_MARKER_CIRCLE: &str = "euv-m-circle";
+pub(crate) const MERMAID_MARKER_CROSS: &str = "euv-m-cross";
+pub(crate) const MERMAID_MARKER_INHERIT: &str = "euv-m-inherit";
+pub(crate) const MERMAID_MARKER_COMP: &str = "euv-m-comp";
+pub(crate) const MERMAID_MARKER_AGGR: &str = "euv-m-aggr";
 pub(crate) const MERMAID_SVG_CLOSE: &str = "</svg>";
 pub(crate) const BYTE_LOWER_O: u8 = b'o';
 pub(crate) const BYTE_LOWER_N: u8 = b'n';
+pub(crate) const BYTE_BACKTICK: u8 = b'`';
 pub(crate) const BYTE_AMP: u8 = b'&';
 pub(crate) const BYTE_LT: u8 = b'<';
 pub(crate) const BYTE_GT: u8 = b'>';
@@ -553,6 +629,15 @@ pub(crate) const BYTE_COLON: u8 = b':';
 pub(crate) const BYTE_UNDERSCORE: u8 = b'_';
 pub(crate) const BYTE_DASH: u8 = b'-';
 pub(crate) const BYTE_HASH: u8 = b'#';
+pub(crate) const HTML_ENTITY_COLON: &str = "colon";
+pub(crate) const HTML_ENTITY_TAB: &str = "tab";
+pub(crate) const HTML_ENTITY_NEWLINE: &str = "newline";
+pub(crate) const HTML_ENTITY_AMP: &str = "amp";
+pub(crate) const HTML_ENTITY_LT: &str = "lt";
+pub(crate) const HTML_ENTITY_GT: &str = "gt";
+pub(crate) const HTML_ENTITY_QUOT: &str = "quot";
+pub(crate) const HTML_ENTITY_APOS: &str = "apos";
+pub(crate) const HTML_ENTITY_NBSP: &str = "nbsp";
 pub(crate) const HTML_SPAN_CLASS_OPEN: &str = "<span class=\"";
 pub(crate) const HTML_TOC_A_OPEN: &str = "<a class=\"";
 pub(crate) const HTML_TOC_HREF_HASH: &str = "\" href=\"#";
@@ -581,3 +666,10 @@ pub(crate) const HTML_ANCHOR_MID: &str = "<a class=\"anchor\" href=\"#";
 pub(crate) const HTML_ANCHOR_CLOSE: &str = "\" aria-label=\"Anchor\">#</a>";
 pub(crate) const SVG_TEXT_CLOSE: &str = "</text>";
 pub(crate) const SVG_BRACKET_TEXT_CLOSE: &str = "]</text>";
+pub(crate) const SVG_ATTR_MARKER_START: &str = "marker-start";
+pub(crate) const SVG_ATTR_MARKER_END: &str = "marker-end";
+pub(crate) const SVG_SERIES_PREFIX: &str = "Series";
+pub(crate) const UNICODE_LINE_SEP: &str = "\u{2028}";
+pub(crate) const UNICODE_LINE_SEP_ESC: &str = "\\u2028";
+pub(crate) const UNICODE_PARA_SEP: &str = "\u{2029}";
+pub(crate) const UNICODE_PARA_SEP_ESC: &str = "\\u2029";

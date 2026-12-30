@@ -1,6 +1,6 @@
 ---
 title: Guide
-order: 0
+order: 1
 section: guide
 tagline: Declarative Rust UI architecture, native rendering, GPU fonts, and Eva Bold Markdown.
 ---

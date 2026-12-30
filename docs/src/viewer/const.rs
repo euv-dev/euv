@@ -158,15 +158,40 @@ pub(crate) const DOCS_DIR_MAX_INDENT_DEPTH: usize = 3;
 pub(crate) const DOCS_DIR_QUICK_FILTER_MAX_CHIPS: usize = 10;
 pub(crate) const DOCS_LOCK_TITLE_EN: &str = "Protected Document";
 pub(crate) const DOCS_LOCK_TITLE_ZH: &str = "受保护的文档";
+pub(crate) const DOCS_LOCK_TITLE_JA: &str = "保護されたドキュメント";
+pub(crate) const DOCS_LOCK_TITLE_KO: &str = "보호된 문서";
 pub(crate) const DOCS_LOCK_DESC_EN: &str =
     "Enter the password configured for this section to unlock and read.";
 pub(crate) const DOCS_LOCK_DESC_ZH: &str = "请输入该目录设置的访问密码以解锁阅读。";
+pub(crate) const DOCS_LOCK_DESC_JA: &str =
+    "このセクションに設定されたパスワードを入力してロックを解除してください。";
+pub(crate) const DOCS_LOCK_DESC_KO: &str =
+    "이 섹션에 설정된 비밀번호를 입력하여 잠금을 해제하세요.";
 pub(crate) const DOCS_LOCK_PLACEHOLDER_EN: &str = "Enter password...";
 pub(crate) const DOCS_LOCK_PLACEHOLDER_ZH: &str = "请输入密码...";
+pub(crate) const DOCS_LOCK_PLACEHOLDER_JA: &str = "パスワードを入力...";
+pub(crate) const DOCS_LOCK_PLACEHOLDER_KO: &str = "비밀번호를 입력하세요...";
 pub(crate) const DOCS_LOCK_BTN_EN: &str = "Unlock";
 pub(crate) const DOCS_LOCK_BTN_ZH: &str = "解锁";
+pub(crate) const DOCS_LOCK_BTN_JA: &str = "ロック解除";
+pub(crate) const DOCS_LOCK_BTN_KO: &str = "잠금 해제";
 pub(crate) const DOCS_LOCK_ERR_EN: &str = "Incorrect password. Please try again.";
 pub(crate) const DOCS_LOCK_ERR_ZH: &str = "密码错误，请重试。";
+pub(crate) const DOCS_LOCK_ERR_JA: &str = "パスワードが正しくありません。もう一度お試しください。";
+pub(crate) const DOCS_LOCK_ERR_KO: &str = "비밀번호가 올바르지 않습니다. 다시 시도해 주세요.";
+/// Right-side inner padding in logical pixels reserving clear gutter for desktop overlay scrollbars.
+pub(crate) const DOCS_SCROLLBAR_GUTTER_PX: f32 = 10.0;
+/// Minimum desktop viewport width in logical pixels required to render configured navbar links in the top bar.
+pub(crate) const DOCS_NAVBAR_MIN_WIDTH: f32 = 1024.0;
+/// Environment flag indicating headless verification mode on desktop targets.
+#[cfg(all(not(target_arch = "wasm32"), test))]
+pub(crate) const DOCS_ENV_HEADLESS: &str = "EUV_HEADLESS";
+/// Case-insensitive Content-Type substring identifying JSON HTTP responses for `/api/page-artifacts`.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) const DOCS_CATALOG_JSON_TOKEN: &str = "json";
+/// Leading character prefix identifying HTML SPA fallback payloads on static origins.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) const DOCS_CATALOG_HTML_PREFIX: &str = "<";
 pub(crate) const DOCS_HOME_FEATURES_TITLE: &str = "Highlights";
 pub(crate) const DOCS_HOME_FEATURES_TITLE_ZH: &str = "核心亮点";
 pub(crate) const DOCS_HOME_FEATURES_TITLE_JA: &str = "主な特徴";
@@ -322,9 +347,19 @@ pub(crate) const WEB_SELECTOR_CANVAS: &str = "canvas";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_JS_FETCH: &str = "fetch";
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_JS_OK: &str = "ok";
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_JS_TEXT: &str = "text";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_JS_HEADERS_GET: &str = "get";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_STATUS: &str = "status";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_HEADERS: &str = "headers";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_HEADER_CONTENT_TYPE: &str = "content-type";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_PERSISTED: &str = "persisted";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_TYPE: &str = "type";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_JS_OPEN: &str = "open";
 #[cfg(target_arch = "wasm32")]
@@ -344,8 +379,6 @@ pub(crate) const WEB_EVENT_FULLSCREEN_CHANGE: &str = "fullscreenchange";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_WEBKIT_FULLSCREEN_CHANGE: &str = "webkitfullscreenchange";
 #[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_EVENT_PASTE: &str = "paste";
-#[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_TOUCH_CANCEL: &str = "touchcancel";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_CHANGE: &str = "change";
@@ -353,12 +386,6 @@ pub(crate) const WEB_EVENT_CHANGE: &str = "change";
 pub(crate) const WEB_MEDIA_PREFERS_DARK: &str = "(prefers-color-scheme: dark)";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PROP_WEBKIT_FULLSCREEN_ELEMENT: &str = "webkitFullscreenElement";
-#[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_PROP_CLIPBOARD_DATA: &str = "clipboardData";
-#[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_PROP_GET_DATA: &str = "getData";
-#[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_MIME_TEXT_PLAIN: &str = "text/plain";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PROP_DOCS_WAKE: &str = "__euvDocsWake";
 /// Window callback invoked by `web_docs_native_action_bridge` to show, reposition, or hide the hidden browser IME proxy `<input>`.

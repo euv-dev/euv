@@ -343,22 +343,8 @@ impl EuvScrollArea {
                 style: area_st
             }
         };
-        let mut ctx: Context = Context::current();
-        let scene_clamp: WeakSceneHandle = ctx.get_scene().downgrade();
-        ctx.on_scroll(root, move |_: &Event| {
-            scene_clamp.with_write(
-                |tree: &mut SceneTree| {
-                    if let Some(cur) = tree.get_node(root).map(|scene_node: &SceneNode| {
-                        scene_node.get_layout_box().get_scroll_offset()
-                    }) && cur.get_x().abs() > 0.01
-                    {
-                        tree.set_scroll_offset(root, Point::new(0.0, cur.get_y()));
-                    }
-                },
-                (),
-            );
-        });
         if !children.is_empty() {
+            let mut ctx: Context = Context::current();
             ctx.append_many(root, children);
         }
         root

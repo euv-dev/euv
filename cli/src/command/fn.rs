@@ -266,6 +266,11 @@ pub(crate) fn execute_cli(cli: &Cli) -> io::Result<String> {
             release,
             path,
             out,
+            title,
+            base,
+            wasm,
+            static_html,
+            locale,
             package,
             server,
             ota,
@@ -279,14 +284,6 @@ pub(crate) fn execute_cli(cli: &Cli) -> io::Result<String> {
             plan,
             json,
         } => {
-            let src_dir: PathBuf = match path {
-                Some(project_path) => project_path.clone(),
-                None => env::current_dir()?,
-            };
-            let out_dir: PathBuf = match out {
-                Some(output_val) => output_val.clone(),
-                None => default_out_dir_for_dev(*target),
-            };
             let resolved_signing_key: String = signing_key
                 .clone()
                 .filter(|val: &String| !val.trim().is_empty())
@@ -297,12 +294,10 @@ pub(crate) fn execute_cli(cli: &Cli) -> io::Result<String> {
                 .set_target(*target)
                 .set_render(*render)
                 .set_release(*release)
-                .set_src_dir(src_dir)
-                .set_out_dir(out_dir)
                 .set_package(package.clone())
-                .set_host(server.get_host().clone())
-                .set_port(server.get_port())
-                .set_poll_ms(server.get_poll_ms())
+                .set_host(resolve_server_host(server))
+                .set_port(resolve_server_port(server))
+                .set_poll_ms(resolve_server_poll_ms(server))
                 .set_enable_ota(*ota)
                 .set_once(server.get_once())
                 .set_hot_ota(*hot_ota)
@@ -312,6 +307,42 @@ pub(crate) fn execute_cli(cli: &Cli) -> io::Result<String> {
                 .set_ota_channel(channel.clone())
                 .set_ota_signing_key(resolved_signing_key)
                 .set_debounce_ms(*debounce_ms);
+            if *target == DevTargetArg::Docs {
+                let docs_args: DocsBuildArgs = DocsBuildArgs {
+                    src: path.clone(),
+                    out: out.clone(),
+                    title: title.clone(),
+                    base: base.clone(),
+                    wasm: *wasm,
+                    static_html: *static_html,
+                    locale: locale.clone(),
+                    release: *release,
+                };
+                let resolved: ResolvedDocsSettings = resolve_docs_settings(&docs_args)?;
+                let _: &mut DevServerConfig = active_config
+                    .set_src_dir(resolved.get_src_dir().clone())
+                    .set_out_dir(resolved.get_out_dir().clone())
+                    .set_title(resolved.try_get_title().clone())
+                    .set_base_url(resolved.get_base_url().clone())
+                    .set_docs_wasm(resolved.get_use_wasm_site())
+                    .set_docs_static_html(resolved.get_static_html())
+                    .set_docs_locale(resolved.try_get_locale().clone())
+                    .set_spa_fallback(resolved.get_use_wasm_site());
+            } else {
+                let src_dir: PathBuf = match path {
+                    Some(project_path) => project_path.clone(),
+                    None => env::current_dir()?,
+                };
+                let out_dir: PathBuf = match out {
+                    Some(output_val) => output_val.clone(),
+                    None => default_out_dir_for_dev(*target),
+                };
+                let _: &mut DevServerConfig = active_config
+                    .set_src_dir(src_dir)
+                    .set_out_dir(out_dir)
+                    .set_title(title.clone())
+                    .set_base_url(base.clone().unwrap_or_default());
+            }
             if *plan {
                 serialize_json(&active_config)
             } else {
@@ -330,11 +361,18 @@ pub(crate) fn execute_cli(cli: &Cli) -> io::Result<String> {
             watch,
             server,
         } => match action {
-            Some(DocsAction::Build { build: sub_build }) => run_docs_build_args(sub_build),
+            Some(DocsAction::Build { build: sub_build }) => {
+                let merged_build: DocsBuildArgs = merge_docs_build_args(build, sub_build);
+                run_docs_build_args(&merged_build)
+            }
             Some(DocsAction::Dev {
                 build: sub_build,
                 server: sub_server,
-            }) => run_docs_dev_args(sub_build, sub_server),
+            }) => {
+                let merged_build: DocsBuildArgs = merge_docs_build_args(build, sub_build);
+                let merged_server: ServerBindArgs = merge_server_bind_args(server, sub_server);
+                run_docs_dev_args(&merged_build, &merged_server)
+            }
             None => {
                 if *watch {
                     run_docs_dev_args(build, server)
@@ -2841,43 +2879,233 @@ fn default_out_dir_for_dev(target: DevTargetArg) -> PathBuf {
     }
 }
 
-/// Builds static Markdown documentation from shared `DocsBuildArgs` and serializes the JSON report.
+/// Merges parent `euv docs` build arguments with subcommand `build`/`dev` arguments so child flags override parent flags without silent discard.
 ///
 /// # Arguments
 ///
-/// - `&DocsBuildArgs` - Source, output, title, and base URL CLI arguments.
+/// - `&DocsBuildArgs` - Flags parsed on the parent `euv docs` command.
+/// - `&DocsBuildArgs` - Flags parsed on the `build` or `dev` subcommand.
+///
+/// # Returns
+///
+/// - `DocsBuildArgs` - Merged documentation build arguments.
+#[must_use]
+fn merge_docs_build_args(parent: &DocsBuildArgs, child: &DocsBuildArgs) -> DocsBuildArgs {
+    DocsBuildArgs {
+        src: child
+            .try_get_src()
+            .clone()
+            .or_else(|| parent.try_get_src().clone()),
+        out: child
+            .try_get_out()
+            .clone()
+            .or_else(|| parent.try_get_out().clone()),
+        title: child
+            .try_get_title()
+            .clone()
+            .or_else(|| parent.try_get_title().clone()),
+        base: child
+            .try_get_base()
+            .clone()
+            .or_else(|| parent.try_get_base().clone()),
+        wasm: parent.get_wasm() || child.get_wasm(),
+        static_html: parent.get_static_html() || child.get_static_html(),
+        locale: child
+            .try_get_locale()
+            .clone()
+            .or_else(|| parent.try_get_locale().clone()),
+        release: parent.get_release() || child.get_release(),
+    }
+}
+
+/// Merges parent `euv docs` server bind arguments with subcommand `dev` arguments so child flags override parent flags without silent discard.
+///
+/// # Arguments
+///
+/// - `&ServerBindArgs` - Server flags parsed on the parent `euv docs` command.
+/// - `&ServerBindArgs` - Server flags parsed on the `dev` subcommand.
+///
+/// # Returns
+///
+/// - `ServerBindArgs` - Merged dev server bind arguments.
+#[must_use]
+fn merge_server_bind_args(parent: &ServerBindArgs, child: &ServerBindArgs) -> ServerBindArgs {
+    ServerBindArgs {
+        host: child
+            .try_get_host()
+            .clone()
+            .or_else(|| parent.try_get_host().clone()),
+        port: child.get_port().or_else(|| parent.get_port()),
+        poll_ms: child.get_poll_ms().or_else(|| parent.get_poll_ms()),
+        once: parent.get_once() || child.get_once(),
+    }
+}
+
+/// Resolves the effective dev server bind host from optional CLI arguments.
+///
+/// # Arguments
+///
+/// - `&ServerBindArgs` - Parsed server bind flags.
+///
+/// # Returns
+///
+/// - `String` - Effective bind host interface.
+#[must_use]
+fn resolve_server_host(server: &ServerBindArgs) -> String {
+    server
+        .try_get_host()
+        .clone()
+        .unwrap_or_else(|| DEFAULT_DEV_HOST.to_string())
+}
+
+/// Resolves the effective dev server bind TCP port from optional CLI arguments.
+///
+/// # Arguments
+///
+/// - `&ServerBindArgs` - Parsed server bind flags.
+///
+/// # Returns
+///
+/// - `u16` - Effective TCP bind port.
+#[must_use]
+fn resolve_server_port(server: &ServerBindArgs) -> u16 {
+    server.get_port().unwrap_or(DEFAULT_DEV_PORT)
+}
+
+/// Resolves the effective dev server file-watcher polling interval from optional CLI arguments.
+///
+/// # Arguments
+///
+/// - `&ServerBindArgs` - Parsed server bind flags.
+///
+/// # Returns
+///
+/// - `u64` - Effective poll interval in milliseconds.
+#[must_use]
+fn resolve_server_poll_ms(server: &ServerBindArgs) -> u64 {
+    server.get_poll_ms().unwrap_or(DEFAULT_DEV_POLL_MS)
+}
+
+/// Resolves a relative `[docs]` path from `euv.toml` against `project_root`.
+///
+/// # Arguments
+///
+/// - `&Path` - Directory containing `euv.toml`.
+/// - `&Path` - Configured relative or absolute path.
+///
+/// # Returns
+///
+/// - `PathBuf` - Resolved filesystem path.
+#[must_use]
+fn resolve_docs_config_path(project_root: &Path, configured: &Path) -> PathBuf {
+    if configured.is_absolute() {
+        configured.to_path_buf()
+    } else {
+        project_root.join(configured)
+    }
+}
+
+/// Resolves documentation build and dev settings with precedence: explicit CLI flag > `euv.toml` `[docs]` > default.
+///
+/// # Arguments
+///
+/// - `&DocsBuildArgs` - Parsed documentation CLI flags.
+///
+/// # Returns
+///
+/// - `io::Result<ResolvedDocsSettings>` - Effective documentation settings or config/I/O error.
+fn resolve_docs_settings(args: &DocsBuildArgs) -> io::Result<ResolvedDocsSettings> {
+    let probe_dir: PathBuf = match args.try_get_src() {
+        Some(src_path) => src_path.clone(),
+        None => env::current_dir()?,
+    };
+    let loaded: Option<LoadedEuvConfig> = load_euv_config(&probe_dir)?;
+    let docs_cfg: Option<&EuvDocsConfig> = loaded
+        .as_ref()
+        .map(|entry: &LoadedEuvConfig| entry.get_config().get_docs());
+    let project_root: Option<&Path> = loaded
+        .as_ref()
+        .map(|entry: &LoadedEuvConfig| entry.get_project_root().as_path());
+    let explicit_is_project_root: bool = args
+        .try_get_src()
+        .as_deref()
+        .is_some_and(|cli_src: &Path| cli_src.join(EUV_TOML_NAME).is_file());
+    let src_dir: PathBuf = match args.try_get_src() {
+        Some(cli_src) if !explicit_is_project_root => cli_src.clone(),
+        _ => match (
+            project_root,
+            docs_cfg.and_then(|cfg: &EuvDocsConfig| cfg.try_get_src().as_deref()),
+        ) {
+            (Some(root_dir), Some(cfg_src)) => resolve_docs_config_path(root_dir, cfg_src),
+            _ => probe_dir,
+        },
+    };
+    let out_dir: PathBuf = match args.try_get_out() {
+        Some(cli_out) => cli_out.clone(),
+        None => match (
+            project_root,
+            docs_cfg.and_then(|cfg: &EuvDocsConfig| cfg.try_get_out().as_deref()),
+        ) {
+            (Some(root_dir), Some(cfg_out)) => resolve_docs_config_path(root_dir, cfg_out),
+            _ => PathBuf::from(DEFAULT_DOCS_OUT_DIR),
+        },
+    };
+    let title: Option<String> = args.try_get_title().clone().or_else(|| {
+        docs_cfg
+            .and_then(|cfg: &EuvDocsConfig| cfg.try_get_title().clone())
+            .filter(|val: &String| !val.trim().is_empty())
+    });
+    let base_url: String = match args.try_get_base() {
+        Some(cli_base) => cli_base.clone(),
+        None => docs_cfg
+            .and_then(|cfg: &EuvDocsConfig| cfg.try_get_base().clone())
+            .unwrap_or_default(),
+    };
+    let config_prefers_wasm: bool = docs_cfg.is_some_and(EuvDocsConfig::get_wasm);
+    let has_multilocale_frontmatter: bool = DocSiteConfig::load(&src_dir)
+        .is_some_and(|site_cfg: DocSiteConfig| !site_cfg.get_locales().is_empty());
+    let explicit_wasm: bool = args.get_wasm() || config_prefers_wasm;
+    let wants_wasm_site: bool = explicit_wasm || has_multilocale_frontmatter;
+    let use_wasm_site: bool = !args.get_static_html() && wants_wasm_site;
+    Ok(ResolvedDocsSettings {
+        src_dir,
+        out_dir,
+        title,
+        base_url,
+        use_wasm_site,
+        static_html: args.get_static_html(),
+        locale: args.try_get_locale().clone(),
+        release: args.get_release(),
+    })
+}
+
+/// Builds static or multi-locale WASM Markdown documentation from shared `DocsBuildArgs` and serializes the JSON report.
+///
+/// # Arguments
+///
+/// - `&DocsBuildArgs` - Source, output, title, base URL, and WASM CLI arguments.
 ///
 /// # Returns
 ///
 /// - `io::Result<String>` - JSON-serialized `GeneratedSiteReport` or I/O error.
 fn run_docs_build_args(args: &DocsBuildArgs) -> io::Result<String> {
-    let root: PathBuf = match args.try_get_src() {
-        Some(src_path) => src_path.clone(),
-        None => env::current_dir()?,
-    };
-    let config_prefers_wasm: bool = load_euv_config(&root)
-        .ok()
-        .flatten()
-        .is_some_and(|loaded: LoadedEuvConfig| loaded.get_config().get_docs().get_wasm());
-    let has_multilocale_frontmatter: bool = DocSiteConfig::load(&root)
-        .is_some_and(|site_cfg: DocSiteConfig| !site_cfg.get_locales().is_empty());
-    let explicit_wasm: bool = args.get_wasm() || config_prefers_wasm;
-    let wants_wasm_site: bool = explicit_wasm || has_multilocale_frontmatter;
-    let use_wasm_site: bool = !args.get_static_html() && wants_wasm_site;
-    if use_wasm_site {
+    let resolved: ResolvedDocsSettings = resolve_docs_settings(args)?;
+    if resolved.get_use_wasm_site() {
         let report: GeneratedSiteReport = DocsBuildOptions::build_multilocale_wasm_site(
-            &root,
-            args.get_out(),
-            args.get_release(),
-            args.try_get_locale().as_deref(),
+            resolved.get_src_dir(),
+            resolved.get_out_dir(),
+            resolved.get_release(),
+            resolved.try_get_locale().as_deref(),
         )?;
         return serialize_json(&report);
     }
     let mut opts: DocsBuildOptions = DocsBuildOptions::default();
-    opts.set_title(args.try_get_title().clone())
-        .set_base_url(args.get_base().clone())
+    let _: &mut DocsBuildOptions = opts
+        .set_title(resolved.try_get_title().clone())
+        .set_base_url(resolved.get_base_url().clone())
         .set_clean_urls(true);
-    let report: GeneratedSiteReport = build_docs_site(&root, args.get_out(), &opts)?;
+    let report: GeneratedSiteReport =
+        build_docs_site(resolved.get_src_dir(), resolved.get_out_dir(), &opts)?;
     serialize_json(&report)
 }
 
@@ -2885,29 +3113,31 @@ fn run_docs_build_args(args: &DocsBuildArgs) -> io::Result<String> {
 ///
 /// # Arguments
 ///
-/// - `&DocsBuildArgs` - Source, output, title, and base URL CLI arguments.
+/// - `&DocsBuildArgs` - Source, output, title, base URL, and WASM CLI arguments.
 /// - `&ServerBindArgs` - Host, port, poll interval, and smoke-run CLI arguments.
 ///
 /// # Returns
 ///
 /// - `io::Result<String>` - JSON-serialized `DevServerReport` or I/O error.
 fn run_docs_dev_args(build: &DocsBuildArgs, server: &ServerBindArgs) -> io::Result<String> {
-    let root: PathBuf = match build.try_get_src() {
-        Some(point_val) => point_val.clone(),
-        None => env::current_dir()?,
-    };
+    let resolved: ResolvedDocsSettings = resolve_docs_settings(build)?;
     let mut config_spec: DevServerConfig = DevServerConfig::default();
-    config_spec
+    let _: &mut DevServerConfig = config_spec
         .set_target(DevTargetArg::Docs)
-        .set_src_dir(root)
-        .set_out_dir(build.get_out().clone())
-        .set_title(build.try_get_title().clone())
-        .set_base_url(build.get_base().clone())
-        .set_host(server.get_host().clone())
-        .set_port(server.get_port())
-        .set_poll_ms(server.get_poll_ms())
+        .set_release(resolved.get_release())
+        .set_src_dir(resolved.get_src_dir().clone())
+        .set_out_dir(resolved.get_out_dir().clone())
+        .set_title(resolved.try_get_title().clone())
+        .set_base_url(resolved.get_base_url().clone())
+        .set_host(resolve_server_host(server))
+        .set_port(resolve_server_port(server))
+        .set_poll_ms(resolve_server_poll_ms(server))
         .set_enable_ota(true)
-        .set_once(server.get_once());
+        .set_once(server.get_once())
+        .set_docs_wasm(resolved.get_use_wasm_site())
+        .set_docs_static_html(resolved.get_static_html())
+        .set_docs_locale(resolved.try_get_locale().clone())
+        .set_spa_fallback(resolved.get_use_wasm_site());
     let report: DevServerReport = run_dev_blocking(config_spec)?;
     serialize_json(&report)
 }

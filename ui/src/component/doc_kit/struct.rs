@@ -84,6 +84,11 @@ pub struct EuvDocPager {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_navigate: Option<MarkdownStrCallback>,
+    /// Optional viewport width breakpoint (in logical pixels) below which pager cards stack vertically (`640.0` when `None`).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) stack_breakpoint: Option<f32>,
     /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
     #[new(skip)]
     #[get(type(copy))]

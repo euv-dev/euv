@@ -3,34 +3,43 @@ title: Card
 order: 13
 ---
 
-A surface that gathers one piece of content.
+An elevated surface container (`EuvCard`) with an optional title, muted subtitle, and nested child nodes, alongside companion `EuvHeader` and `EuvStatCard` surfaces.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
+```
+
+## Declarative Macro Usage
+
+```rust
+view! {
+    EuvCard {
+        title: "Storage Usage"
+        subtitle: "Local workspace cache"
+        tokens: tokens
+        text { "12.4 MB used across 4 active bundles." }
+    }
+}
 ```
 
 ## Composition
 
 ```text
-Card
-├── CardHeader
-├── CardTitle
-├── CardDescription
-├── CardAction
-├── CardContent
-├── CardFooter
+EuvCard
+├── Card Title (EuvUiPart::Title)
+├── Card Subtitle (EuvUiPart::Subtitle)
+└── Card Children (children: Vec<NodeId>)
 ```
 
 ## Parts
 
-| Part            | Component              | Slot               |
-| --------------- | ---------------------- | ------------------ |
-| Card            | `euv_card`             | `card`             |
-| CardAction      | `euv_card_action`      | `card-action`      |
-| CardContent     | `euv_card_content`     | `card-content`     |
-| CardDescription | `euv_card_description` | `card-description` |
-| CardFooter      | `euv_card_footer`      | `card-footer`      |
-| CardHeader      | `euv_card_header`      | `card-header`      |
-| CardTitle       | `euv_card_title`       | `card-title`       |
+| Part        | Export / Slot         | Purpose                                                                       |
+| ----------- | --------------------- | ----------------------------------------------------------------------------- |
+| Card        | `EuvCard`             | Elevated card surface accepting `title`, optional `subtitle`, and child nodes |
+| Page Header | `EuvHeader`           | Companion header banner with `title` and `subtitle`                           |
+| Stat Card   | `EuvStatCard`         | Companion KPI metric card (`label`, `value`, `caption`)                       |
+| Root        | `EuvUiPart::Root`     | Outer bordered card surface slot                                              |
+| Title       | `EuvUiPart::Title`    | Card heading text slot                                                        |
+| Subtitle    | `EuvUiPart::Subtitle` | Muted subtitle caption slot                                                   |

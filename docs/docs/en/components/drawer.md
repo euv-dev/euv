@@ -54,3 +54,24 @@ view! {
 - **Monotonic Zero-Overshoot Easing**: Opens with `Easing::EaseOutQuint` and closes with `Easing::EaseOutCubic` — never leaves an edge gap or bounces back.
 - **Interactive Floating Grabber**: Dragging inward expands the panel smoothly to `min(92% viewport, 560px)`; dragging outward collapses or dismisses the drawer.
 - **System Back Stack**: Automatically registers with `EuvOverlayStack` so hardware/OS Back dismisses the drawer before popping routes.
+
+## Composition
+
+```text
+EuvDrawer
+├── Scrim Portal (EuvUiPart::Root, EuvUiPart::Overlay, EuvUiPart::Backdrop)
+├── Sliding Drawer Surface (EuvUiPart::Panel, EuvUiPart::Dialog)
+├── Drag Grabber Pill (EuvUiPart::Handle)
+├── Drawer Heading (EuvUiPart::Title)
+└── Scrollable Body Region (EuvUiPart::Body, EuvUiPart::Content)
+```
+
+## Parts
+
+| Part                   | Export / Slot                                                  | Purpose                                                              |
+| ---------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Drawer                 | `EuvDrawer`                                                    | Side slide-over portal component (`open`, `title`, `body`, `tokens`) |
+| Overlay / Backdrop     | `EuvUiPart::Root`, `EuvUiPart::Overlay`, `EuvUiPart::Backdrop` | Fixed portal layer and backdrop scrim slots                          |
+| Panel / Dialog         | `EuvUiPart::Panel`, `EuvUiPart::Dialog`                        | Animated sliding side panel container slots                          |
+| Handle                 | `EuvUiPart::Handle`                                            | Vertical drag-to-expand / drag-to-dismiss grabber pill slot          |
+| Title / Body / Content | `EuvUiPart::Title`, `EuvUiPart::Body`, `EuvUiPart::Content`    | Header heading and body viewport slots                               |

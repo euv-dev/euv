@@ -144,15 +144,15 @@ impl EuvLogViewer {
         };
         let msg_fg: Color = pal.readable_foreground_with(background_surface.get_fg(), zebra_bg);
         let row_st: Style = style! {
-            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Percent(100.0))
             Height::Size(Length::Number(effective_row_height))
             Flex::Shrink(FlexFactor::None)
             Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::NoWrap)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
             Space::Padding(Edges::symmetric(0.0, SPACE_XS))
             Paint::Background(zebra_bg)
-            Layout::Overflow(Overflow::Hidden)
         };
         let ts_st: Style = style! {
             Width::Size(Length::Number(LOG_TS_COL_WIDTH))
@@ -187,8 +187,7 @@ impl EuvLogViewer {
         };
         let src_st: Style = style! {
             Width::Size(Length::Number(LOG_SRC_COL_WIDTH))
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
+            Flex::Shrink(FlexFactor::None)
             Flex::AlignSelf(AlignSelf::Center)
             Text::Family(FontFamily::Monospace)
             Text::Size(Length::Number(11.0))
@@ -198,15 +197,12 @@ impl EuvLogViewer {
             Text::Overflow(TextOverflow::Ellipsis)
         };
         let msg_st: Style = style! {
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
+            Flex::Shrink(FlexFactor::None)
             Flex::AlignSelf(AlignSelf::Center)
             Text::Family(FontFamily::Monospace)
             Text::Size(Length::Number(12.0))
             Text::Color(msg_fg)
-            Layout::Overflow(Overflow::Hidden)
-            Text::Overflow(TextOverflow::Ellipsis)
+            Text::Overflow(TextOverflow::Clip)
         };
         let ts_text: String = entry.get_timestamp().clone();
         let src_text: String = entry.get_source().clone();
@@ -359,6 +355,7 @@ impl EuvLogViewer {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Number(viewport_height))
             Flex::Direction(FlexDirection::Column)
+            Flex::AlignItems(AlignItems::Start)
             Space::Padding(Edges::all(0.0))
             Paint::Background(init_pal.get_background())
             Paint::Border(Border::new(init_geom.get_border_width(), card_surf.get_border()))
@@ -367,8 +364,10 @@ impl EuvLogViewer {
         }
         .with_overrides(content_ov);
         let rows_host_st: Style = style! {
-            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Column)
+            Flex::AlignItems(AlignItems::Stretch)
+            Flex::Shrink(FlexFactor::None)
             Space::Gap(Length::Number(0.0))
         };
         let count_st: Style = style! {
@@ -481,6 +480,9 @@ impl EuvLogViewer {
         ctx.on_scroll(viewport_node, move |ui_event: &Event| {
             if let EventKind::Scroll(delta) = ui_event.get_kind() {
                 let scroll_delta: f32 = delta.get_y();
+                if scroll_delta.abs() <= 0.0001 {
+                    return;
+                }
                 let all_len: usize = if let Ok(guard) = cache_for_scroll.try_borrow() {
                     guard.get_filtered().len()
                 } else {
@@ -670,10 +672,16 @@ impl EuvLogViewer {
                 if !theme_changed && !data_changed && (win_start, win_end) == current_range {
                     handle_rows.with_write(
                         |tree: &mut SceneTree| {
+                            let cur_x: f32 = tree
+                                .get_node(viewport_node)
+                                .map(|node: &SceneNode| {
+                                    node.get_layout_box().get_scroll_offset().get_x()
+                                })
+                                .unwrap_or(0.0);
                             tree.set_virtual_scroll(viewport_node, effective_scroll, total_height);
                             tree.set_scroll_offset(
                                 viewport_node,
-                                Point::new(0.0, local_scroll_offset),
+                                Point::new(cur_x, local_scroll_offset),
                             );
                         },
                         (),
@@ -883,8 +891,17 @@ impl EuvLogViewer {
                         let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         let paint_dirty: u16 = DIRTY_CHILDREN | DIRTY_PAINT;
                         tree.mark_dirty(rows_host, layout_dirty | paint_dirty);
+                        let cur_x: f32 = tree
+                            .get_node(viewport_node)
+                            .map(|node: &SceneNode| {
+                                node.get_layout_box().get_scroll_offset().get_x()
+                            })
+                            .unwrap_or(0.0);
                         tree.set_virtual_scroll(viewport_node, effective_scroll, total_height);
-                        tree.set_scroll_offset(viewport_node, Point::new(0.0, local_scroll_offset));
+                        tree.set_scroll_offset(
+                            viewport_node,
+                            Point::new(cur_x, local_scroll_offset),
+                        );
                     },
                     (),
                 );

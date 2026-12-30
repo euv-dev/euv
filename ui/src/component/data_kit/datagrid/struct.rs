@@ -48,6 +48,13 @@ pub struct EuvDataGrid {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) page_size: Option<usize>,
+    /// Optional maximum logical scroll viewport height in pixels (`None` defaults to `420.0`).
+    #[new(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(pub(crate))]
+    #[prop(custom)]
+    pub(crate) max_height: Option<f32>,
     /// Enables row selection checkboxes and select-all header when `true` (`true` by default).
     #[new(skip)]
     #[get(skip)]

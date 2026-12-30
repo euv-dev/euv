@@ -7,12 +7,12 @@ tagline: Build a reactive Rust counter, run a desktop window, and verify it with
 
 ## Install
 
-Create a Rust 2024 binary crate. The example below uses the published `0.73.0` packages.
+Create a Rust 2024 binary crate and add the `0.78` series of `euv` and `euv-ui` (`euv = "0.78"`, `euv-ui = "0.78"`):
 
 ```sh
 cargo new --edition 2024 euv-counter
 cd euv-counter
-cargo add euv@0.73.0 euv-ui@0.73.0
+cargo add euv@0.78 euv-ui@0.78
 ```
 
 ## Minimal Cross-Platform App

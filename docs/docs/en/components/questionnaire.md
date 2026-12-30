@@ -3,48 +3,42 @@ title: Questionnaire
 order: 45
 ---
 
-A run of questions and the answers they collect.
+An interactive single-choice questionnaire card (`EuvQuestionnaire`) displaying a prompt and selectable answer options bound to `Signal<Option<usize>>`.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
+```
+
+## Declarative Macro Usage
+
+```rust
+let selected: Signal<Option<usize>> = Signal::new(None);
+view! {
+    EuvQuestionnaire {
+        prompt: "Which target are you shipping first?"
+        options: vec!["Desktop".to_string(), "Mobile".to_string(), "WebAssembly".to_string()]
+        selected: selected
+        tokens: tokens
+    }
+}
 ```
 
 ## Composition
 
 ```text
-Questionnaire
-├── QuestionnaireProgress
-├── QuestionnaireItem
-├── QuestionnaireTitle
-├── QuestionnaireDescription
-├── QuestionnaireChoices
-├── QuestionnaireChoice
-├── QuestionnaireInput
-├── QuestionnaireError
-├── QuestionnaireActions
-├── QuestionnairePrevious
-├── QuestionnaireSkip
-├── QuestionnaireNext
-├── QuestionnaireSubmit
+EuvQuestionnaire
+├── Prompt Title (EuvUiPart::Title)
+└── Choice Option Row (EuvUiPart::Item, EuvUiPart::ActiveItem, EuvUiPart::Label, EuvUiPart::Text)
 ```
 
 ## Parts
 
-| Part                     | Component                       | Slot                        |
-| ------------------------ | ------------------------------- | --------------------------- |
-| Questionnaire            | `euv_questionnaire`             | `questionnaire`             |
-| QuestionnaireActions     | `euv_questionnaire_actions`     | `questionnaire-actions`     |
-| QuestionnaireChoice      | `euv_questionnaire_choice`      | `questionnaire-choice`      |
-| QuestionnaireChoices     | `euv_questionnaire_choices`     | `questionnaire-choices`     |
-| QuestionnaireDescription | `euv_questionnaire_description` | `questionnaire-description` |
-| QuestionnaireError       | `euv_questionnaire_error`       | `questionnaire-error`       |
-| QuestionnaireInput       | `euv_questionnaire_input`       | `questionnaire-input`       |
-| QuestionnaireItem        | `euv_questionnaire_item`        | `questionnaire-item`        |
-| QuestionnaireNext        | `euv_questionnaire_next`        | `questionnaire-next`        |
-| QuestionnairePrevious    | `euv_questionnaire_previous`    | `questionnaire-previous`    |
-| QuestionnaireProgress    | `euv_questionnaire_progress`    | `questionnaire-progress`    |
-| QuestionnaireSkip        | `euv_questionnaire_skip`        | `questionnaire-skip`        |
-| QuestionnaireSubmit      | `euv_questionnaire_submit`      | `questionnaire-submit`      |
-| QuestionnaireTitle       | `euv_questionnaire_title`       | `questionnaire-title`       |
+| Part               | Export / Slot                              | Purpose                                                                                      |
+| ------------------ | ------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Questionnaire      | `EuvQuestionnaire`                         | Single-choice prompt card (`prompt`, `options`, `selected: Signal<Option<usize>>`, `tokens`) |
+| Root               | `EuvUiPart::Root`                          | Outer questionnaire card container slot                                                      |
+| Title              | `EuvUiPart::Title`                         | Question prompt heading slot                                                                 |
+| Item / Active Item | `EuvUiPart::Item`, `EuvUiPart::ActiveItem` | Choice button and selected option surface slots                                              |
+| Label / Text       | `EuvUiPart::Label`, `EuvUiPart::Text`      | Option label typography slots                                                                |

@@ -1177,3 +1177,197 @@ fn round5_right_toc_stays_within_viewport_before_sticky_and_scrolls_internally_o
     assert!((above_pin - fallback_none).abs() < 0.01);
     assert!((clamped_min - 160.0).abs() < 0.01);
 }
+
+fn srgb_channel_linear(c: u8) -> f64 {
+    let v: f64 = f64::from(c) / 255.0;
+    if v <= 0.03928 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn relative_luminance(col: Color) -> f64 {
+    0.2126 * srgb_channel_linear(col.get_red())
+        + 0.7152 * srgb_channel_linear(col.get_green())
+        + 0.0722 * srgb_channel_linear(col.get_blue())
+}
+
+fn contrast_ratio(fg: Color, bg: Color) -> f64 {
+    let l1: f64 = relative_luminance(fg);
+    let l2: f64 = relative_luminance(bg);
+    let (hi, lo): (f64, f64) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+fn composite_over(fg: Color, bg: Color) -> Color {
+    let a: f32 = f32::from(fg.get_alpha()) / 255.0;
+    let inv: f32 = 1.0 - a;
+    let r: u8 = (f32::from(fg.get_red()) * a + f32::from(bg.get_red()) * inv).round() as u8;
+    let g: u8 = (f32::from(fg.get_green()) * a + f32::from(bg.get_green()) * inv).round() as u8;
+    let b: u8 = (f32::from(fg.get_blue()) * a + f32::from(bg.get_blue()) * inv).round() as u8;
+    Color::rgba(r, g, b, 255)
+}
+
+fn effective_bg_color(tree: &SceneTree, node_id: NodeId, fallback: Color) -> Color {
+    let mut chain: Vec<Color> = Vec::new();
+    let mut cur: Option<NodeId> = Some(node_id);
+    while let Some(nid) = cur {
+        let Some(node) = tree.get_node(nid) else {
+            break;
+        };
+        if let Some(bg) = node.style_ref().get_paint().background_color()
+            && bg.get_alpha() > 0
+        {
+            chain.push(bg);
+            if bg.get_alpha() == 255 {
+                break;
+            }
+        }
+        cur = node.parent_id();
+    }
+    let mut resolved: Color = fallback;
+    for col in chain.into_iter().rev() {
+        resolved = composite_over(col, resolved);
+    }
+    resolved
+}
+
+fn audit_docs_scene_anomalies(
+    app: &App,
+    root: NodeId,
+    vp_w: u32,
+    vp_h: u32,
+    fallback_bg: Color,
+    route: &str,
+) -> Vec<String> {
+    let mut findings: Vec<String> = Vec::new();
+    let controls: Vec<Rect> = topbar_control_rects(app);
+    for rect in controls.iter() {
+        if rect.get_x() < -1.0 || rect.get_x() + rect.get_width() > vp_w as f32 + 1.0 {
+            findings.push(format!(
+                "{route}@{vp_w}x{vp_h}: topbar control out of bounds {rect:?}"
+            ));
+        }
+    }
+    for (i, left) in controls.iter().enumerate() {
+        for right in controls.iter().skip(i + 1) {
+            let ox: f32 = (left.get_x() + left.get_width()).min(right.get_x() + right.get_width())
+                - left.get_x().max(right.get_x());
+            let oy: f32 = (left.get_y() + left.get_height())
+                .min(right.get_y() + right.get_height())
+                - left.get_y().max(right.get_y());
+            if ox > 0.5 && oy > 0.5 {
+                findings.push(format!(
+                    "{route}@{vp_w}x{vp_h}: topbar overlap {left:?} vs {right:?}"
+                ));
+            }
+        }
+    }
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            if let Some(root_node) = tree.get_node(root) {
+                let rb: Rect = root_node.get_layout_box().get_bounds();
+                if !rb.get_width().is_finite()
+                    || !rb.get_height().is_finite()
+                    || rb.get_width() > vp_w as f32 + 1.5
+                {
+                    findings.push(format!("{route}@{vp_w}x{vp_h}: root overflow {rb:?}"));
+                }
+            }
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                let b: Rect = node.get_layout_box().get_bounds();
+                if !b.get_x().is_finite()
+                    || !b.get_y().is_finite()
+                    || !b.get_width().is_finite()
+                    || !b.get_height().is_finite()
+                {
+                    findings.push(format!("{route}@{vp_w}x{vp_h}: non-finite layout bounds {b:?}"));
+                    continue;
+                }
+                if let Some(screen_r) = tree.node_screen_bounds(nid) {
+                    let in_vp: bool = screen_r.get_y() + screen_r.get_height() > 0.0
+                        && screen_r.get_y() < vp_h as f32
+                        && screen_r.get_x() + screen_r.get_width() > 0.0
+                        && screen_r.get_x() < vp_w as f32;
+                    if in_vp
+                        && let NodeKind::Text(txt) = node.get_kind()
+                        && !txt.trim().is_empty()
+                    {
+                        if screen_r.get_width() < 0.5 || screen_r.get_height() < 0.5 {
+                            findings.push(format!(
+                                "{route}@{vp_w}x{vp_h}: collapsed visible text '{txt}' {screen_r:?}"
+                            ));
+                        }
+                        let fg_raw: Color = node.style_ref().get_text().get_color();
+                        let bg: Color = effective_bg_color(tree, nid, fallback_bg);
+                        if CodeThemePalette::is_eva_editor_surface(bg) {
+                            continue;
+                        }
+                        let fg: Color = composite_over(fg_raw, bg);
+                        let ratio: f64 = contrast_ratio(fg, bg);
+                        let min_ratio: f64 = 3.0;
+                        if fg_raw.get_alpha() > 0 && ratio < min_ratio {
+                            findings.push(format!(
+                                "{route}@{vp_w}x{vp_h}: low contrast ({ratio:.2}) on '{txt}' fg={fg:?} bg={bg:?}"
+                            ));
+                        }
+                    }
+                }
+            }
+        },
+        (),
+    );
+    findings
+}
+
+#[test]
+fn docs_live_en_site_layout_anomaly_sweep_desktop_and_mobile() {
+    let en_dir: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/en");
+    let mut site: DocSite = DocSite::load(&en_dir).expect("live docs/docs/en site must load");
+    let mut gated_page: DocPage = DocPage::parse_markdown(
+        "/guide/protected-audit",
+        "Guide",
+        "---\ntitle: Protected Audit\npassword: audit-pass\n---\nSecret content.\n",
+    );
+    gated_page.set_source_meta("guide/protected-audit.md".to_string(), false);
+    site.get_mut_pages().push(gated_page);
+    let routes: [&str; 5] = [
+        "/",
+        "/guide/getting-started",
+        "/components/button",
+        DOCS_DIRECTORY_ROUTE,
+        "/guide/protected-audit",
+    ];
+    let (mut app, state, root): (App, DocsViewerState, NodeId) =
+        mount_responsive_app(site, "/", 1280, 800);
+    let fallback_bg: Color = state
+        .get_theme()
+        .get_tokens()
+        .get()
+        .get_palette()
+        .get_background();
+    for &(vp_w, vp_h) in [(1280_u32, 800_u32), (390_u32, 844_u32)].iter() {
+        resize_app(&mut app, vp_w, vp_h);
+        for &route in routes.iter() {
+            let _: bool = state.get_active_route().set_if_changed(route.to_string());
+            let _: FrameStats = app.step_frame().expect("sweep route frame 1");
+            state.sync_post_layout_positions(app.get_scene());
+            let _: FrameStats = app.step_frame().expect("sweep route frame 2");
+            let findings: Vec<String> =
+                audit_docs_scene_anomalies(&app, root, vp_w, vp_h, fallback_bg, route);
+            assert!(
+                findings.is_empty(),
+                "layout/anomaly audit found {} issue(s) on {route}@{vp_w}x{vp_h}: {findings:#?}",
+                findings.len()
+            );
+        }
+    }
+}

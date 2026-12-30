@@ -2392,6 +2392,90 @@ impl PaintPass {
             && viewport.get_height() >= DESKTOP_SCROLLBAR_MIN_HEIGHT_DP
     }
 
+    /// Computes the minimum horizontal scrollbar thumb width shared identically between painting, hit-testing, and thumb dragging.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether the same scroll container also displays a vertical scrollbar.
+    /// - `f32` - Available horizontal scrollbar track width in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Clamped minimum horizontal thumb width in logical pixels.
+    #[must_use]
+    pub(crate) fn horizontal_scrollbar_min_thumb_w(has_v_bar: bool, track_w: f32) -> f32 {
+        let base_min_w: f32 = if has_v_bar { 20.0 } else { 24.0 };
+        base_min_w.min(track_w)
+    }
+
+    /// Computes bottom-right corner clearance for a horizontal scrollbar so it never overlaps a vertical scrollbar on the same container or a scrollable vertical ancestor.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `&SceneNode` - Scroll container rendering or hit-testing a horizontal scrollbar.
+    /// - `bool` - Whether this container itself displays a vertical scrollbar.
+    /// - `bool` - Whether this container displays a horizontal scrollbar.
+    /// - `f32` - Inner right screen coordinate of this container in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Right-edge track inset in logical pixels (`6.0` when meeting a vertical scrollbar, otherwise `0.0`).
+    #[must_use]
+    pub(crate) fn horizontal_scrollbar_corner_inset(
+        tree: &SceneTree,
+        node: &SceneNode,
+        has_v_bar: bool,
+        has_h_bar: bool,
+        node_inner_right: f32,
+    ) -> f32 {
+        if !has_h_bar {
+            return 0.0;
+        }
+        if has_v_bar {
+            return 6.0;
+        }
+        if matches!(node.get_kind(), NodeKind::Portal)
+            || node.style_ref().layout_ref().get_position() == Position::Fixed
+        {
+            return 0.0;
+        }
+        let mut anc_walk: Option<NodeId> = node.parent_id();
+        while let Some(anc_id) = anc_walk {
+            let Some(anc) = tree.get_node(anc_id) else {
+                break;
+            };
+            if anc.style_ref().layout_ref().get_overflow() == Overflow::Scroll {
+                let anc_rect: Rect = tree
+                    .node_screen_bounds(anc_id)
+                    .unwrap_or_else(|| anc.layout_box_ref().get_bounds());
+                let anc_view_h: f32 = anc
+                    .layout_box_ref()
+                    .get_content_bounds()
+                    .get_height()
+                    .max(1.0);
+                let anc_total_h: f32 = anc
+                    .virtual_scroll_metrics()
+                    .map(|(_, vh): (f32, f32)| vh)
+                    .unwrap_or_else(|| anc.layout_box_ref().get_content_size().get_height());
+                let anc_max_y: f32 = (anc_total_h - anc_view_h).max(0.0);
+                let anc_has_v_bar: bool = anc_max_y > 1.0 && anc_rect.get_height() > 24.0;
+                let anc_bw: f32 = anc.style_ref().paint_ref().get_border().get_width();
+                let anc_inner_right: f32 = anc_rect.right() - anc_bw;
+                if anc_has_v_bar && node_inner_right >= anc_inner_right - 10.0 {
+                    return 6.0;
+                }
+            }
+            if matches!(anc.get_kind(), NodeKind::Portal)
+                || anc.style_ref().layout_ref().get_position() == Position::Fixed
+            {
+                break;
+            }
+            anc_walk = anc.parent_id();
+        }
+        0.0
+    }
+
     /// Compiles `tree` into `display_list`, culling offscreen nodes and honoring z-index stacking.
     ///
     /// # Arguments
@@ -4744,11 +4828,19 @@ impl PaintPass {
                     } else {
                         3.0
                     };
+                    let h_corner_inset: f32 = Self::horizontal_scrollbar_corner_inset(
+                        tree,
+                        node,
+                        has_v_bar,
+                        has_h_bar,
+                        inner_x + inner_w,
+                    );
                     let track_y: f32 = (visible_bottom - thumb_h - edge_inset).max(inner_y);
                     let track_x: f32 = inner_x + track_margin;
-                    let track_w: f32 = (inner_w - track_margin * 2.0 - corner_inset).max(16.0);
+                    let track_w: f32 = (inner_w - track_margin * 2.0 - h_corner_inset).max(16.0);
                     let ratio: f32 = (view_w / total_w.max(view_w)).clamp(0.0, 1.0);
-                    let min_thumb_w: f32 = 24.0_f32.min(track_w);
+                    let min_thumb_w: f32 =
+                        Self::horizontal_scrollbar_min_thumb_w(has_v_bar, track_w);
                     let thumb_w: f32 = (track_w * ratio).clamp(min_thumb_w, track_w);
                     let scroll_frac: f32 = (scroll_x / max_scroll_x).clamp(0.0, 1.0);
                     let thumb_x: f32 = track_x + (track_w - thumb_w) * scroll_frac;

@@ -3,26 +3,40 @@ title: Marker
 order: 36
 ---
 
-The mark that points at a place on a plot.
+A status or annotation marker badge (`EuvMarker`) pairing a short index code, descriptive label, and semantic `EuvTone`.
 
 ## Installation
 
 ```shell
-cargo add euv-ui
+cargo add euv euv-ui
+```
+
+## Declarative Macro Usage
+
+```rust
+view! {
+    EuvMarker {
+        code: "01"
+        label: "Layout Cache Hit"
+        tone: EuvTone::Success
+        tokens: tokens
+    }
+}
 ```
 
 ## Composition
 
 ```text
-Marker
-├── MarkerIcon
-├── MarkerContent
+EuvMarker
+├── Code Pill (EuvUiPart::Badge, EuvUiPart::Indicator)
+└── Marker Label (EuvUiPart::Label)
 ```
 
 ## Parts
 
-| Part          | Component            | Slot             |
-| ------------- | -------------------- | ---------------- |
-| Marker        | `euv_marker`         | `marker`         |
-| MarkerContent | `euv_marker_content` | `marker-content` |
-| MarkerIcon    | `euv_marker_icon`    | `marker-icon`    |
+| Part                     | Export / Slot                                                 | Purpose                                                              |
+| ------------------------ | ------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Marker                   | `EuvMarker`                                                   | Annotation marker badge (`code`, `label`, `tone: EuvTone`, `tokens`) |
+| Tone                     | `EuvTone`                                                     | Semantic status tone for the marker indicator                        |
+| Root / Badge / Indicator | `EuvUiPart::Root`, `EuvUiPart::Badge`, `EuvUiPart::Indicator` | Outer badge wrapper and code pill slots                              |
+| Label                    | `EuvUiPart::Label`                                            | Descriptive marker caption slot                                      |

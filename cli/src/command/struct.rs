@@ -137,3 +137,32 @@ pub struct GuestWasmBuildReport {
     /// Exact Cargo arguments resolved for the guest WASM build.
     pub(crate) cargo_args: Vec<String>,
 }
+
+/// Effective documentation build and dev settings resolved from CLI flags, `euv.toml`, and defaults.
+#[derive(Clone, Debug, Eq, Getter, PartialEq)]
+pub(crate) struct ResolvedDocsSettings {
+    /// Resolved source Markdown documentation directory.
+    #[get(pub(crate))]
+    pub(crate) src_dir: PathBuf,
+    /// Resolved destination output directory.
+    #[get(pub(crate))]
+    pub(crate) out_dir: PathBuf,
+    /// Optional effective site brand title override.
+    #[get(pub(crate))]
+    pub(crate) title: Option<String>,
+    /// Effective URL base prefix (empty string for root hosting).
+    #[get(pub(crate))]
+    pub(crate) base_url: String,
+    /// Whether multi-locale WASM site bundling should be used instead of static HTML.
+    #[get(pub(crate), type(copy))]
+    pub(crate) use_wasm_site: bool,
+    /// Whether `--static-html` explicitly forced static HTML mode.
+    #[get(pub(crate), type(copy))]
+    pub(crate) static_html: bool,
+    /// Optional single-locale filter forwarded to WASM docs builds.
+    #[get(pub(crate))]
+    pub(crate) locale: Option<String>,
+    /// Whether WASM docs builds should compile with the release profile.
+    #[get(pub(crate), type(copy))]
+    pub(crate) release: bool,
+}
