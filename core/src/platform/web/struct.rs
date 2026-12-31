@@ -347,7 +347,7 @@ pub(crate) struct WebGl2BlitPipeline {
 pub(crate) struct WebCanvasSurface {
     /// Mounted `<canvas>` element.
     pub(crate) canvas: HtmlCanvasElement,
-    /// Selected graphics context tier (`WebGpu`, `WebGl2`, or fallback `Canvas2d`).
+    /// Selected graphics context tier (`WebGl2` or fallback `Canvas2d`).
     pub(crate) context_kind: WebCanvasContextKind,
     /// Active presentation mode (`GpuDirect`, `GpuUpload`, or `Software`).
     pub(crate) presentation_mode: WebPresentationMode,
@@ -426,7 +426,7 @@ pub(crate) struct WebStandbyCanvasTarget {
     /// Target presentation mode (`GpuDirect`, `GpuUpload`, or `Software`).
     #[get(type(copy))]
     pub(crate) target_mode: WebPresentationMode,
-    /// Locked browser context family (`WebGpu`, `WebGl2`, or `Canvas2d`).
+    /// Locked browser context family (`WebGl2` or `Canvas2d`).
     #[get(type(copy))]
     pub(crate) context_kind: WebCanvasContextKind,
     /// Backing DOM `<canvas>` element mounted hidden behind the active canvas.
@@ -533,7 +533,7 @@ pub struct WebWindowRecord {
     /// Assigned canvas registration identifier.
     #[get(type(copy))]
     pub(crate) canvas_id: u32,
-    /// Active graphics context tier (`WebGpu`, `WebGl2`, or last-resort `Canvas2d`).
+    /// Active graphics context tier (`WebGl2` or last-resort `Canvas2d`).
     #[get(type(copy))]
     pub(crate) context_kind: WebCanvasContextKind,
     /// Active presentation mode (`GpuDirect`, `GpuUpload`, or `Software`).

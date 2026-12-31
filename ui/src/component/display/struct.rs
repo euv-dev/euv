@@ -100,6 +100,17 @@ pub struct EuvVirtualList {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the virtual list scroll container (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
+    /// When `true`, blocks boundary overscroll from chaining into enclosing scroll containers (`Interact::StopScroll(Toggle::On)`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) contain_scroll: bool,
 }
 
 /// Mounted `EuvVirtualList` controller enabling O(1) stable-ID single-row patches and refreshes without rebuilding sibling rows.

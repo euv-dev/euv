@@ -10,6 +10,13 @@ pub enum EuvDateRangePreset {
     Last30Days,
     /// Selects the full calendar month containing `anchor`.
     ThisMonth,
+    /// Caller-defined trailing preset selecting `[anchor - days_back, anchor]` with a custom chip label.
+    Custom {
+        /// Human-readable preset chip label.
+        label: &'static str,
+        /// Number of days prior to `anchor` included in the range.
+        days_back: u16,
+    },
 }
 
 /// Transfer lifecycle state of a single file in `EuvFileUpload`.

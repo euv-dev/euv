@@ -11147,10 +11147,11 @@ fn theme_mode_preference_persistence_across_restart_and_live_system_color_scheme
         .set_render(RenderConfig::software());
     let platform1: HeadlessPlatform = {
         let mut item_val: HeadlessPlatform = HeadlessPlatform::default();
-        let _: &mut HeadlessPlatform = item_val.set_storage(shared_storage.clone());
+        let _: &mut HeadlessPlatform = item_val
+            .set_storage(shared_storage.clone())
+            .set_theme(ThemeMode::Light);
         item_val
-    }
-    .with_system_dark_mode(false);
+    };
     let mut app1: App = App::with_platform(cfg1, Box::new(platform1)).expect("app1 with storage");
     let theme1: UiThemeState =
         UiThemeState::new_with_preference(DesignScheme::Shadcn, ThemeModePreference::System, false);
@@ -11229,10 +11230,11 @@ fn theme_mode_preference_persistence_across_restart_and_live_system_color_scheme
         .set_render(RenderConfig::software());
     let platform2: HeadlessPlatform = {
         let mut item_val: HeadlessPlatform = HeadlessPlatform::default();
-        let _: &mut HeadlessPlatform = item_val.set_storage(shared_storage);
+        let _: &mut HeadlessPlatform = item_val
+            .set_storage(shared_storage)
+            .set_theme(ThemeMode::Light);
         item_val
-    }
-    .with_system_dark_mode(false);
+    };
     let mut app2: App = App::with_platform(cfg2, Box::new(platform2)).expect("app2 restarted");
     let theme2: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let theme2_mount: UiThemeState = theme2.clone();

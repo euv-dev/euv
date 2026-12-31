@@ -232,6 +232,7 @@ pub(crate) fn node_blocks_scroll_chaining(
 /// - `&SceneTree` - Retained scene tree.
 /// - `Option<NodeId>` - Starting hit node handle.
 /// - `Point` - Desired scroll delta `(dx, dy)`.
+/// - `Option<Point>` - Optional logical pointer coordinates guarding horizontal child/grandchild forwarding.
 ///
 /// # Returns
 ///
@@ -241,6 +242,7 @@ pub(crate) fn find_scroll_chain_target(
     tree: &SceneTree,
     start: Option<NodeId>,
     delta: Point,
+    pointer_pos: Option<Point>,
 ) -> Option<NodeId> {
     let dx: f32 = delta.get_x();
     let dy: f32 = delta.get_y();
@@ -267,6 +269,7 @@ pub(crate) fn find_scroll_chain_target(
         cursor = node.parent_id();
     }
     if let Some(container_id) = first_scroll_box
+        && let Some(pt) = pointer_pos
         && dx.abs() > SCROLL_DELTA_EPS
         && tree.child_count(container_id) == 1
         && tree
@@ -275,7 +278,11 @@ pub(crate) fn find_scroll_chain_target(
             .is_some_and(|m: ScrollAxisMetrics| m.get_max_x() <= SCROLL_OVERFLOW_EPS)
     {
         for child_id in tree.children_iter(container_id) {
-            if !tree.is_node_visible(child_id) {
+            if !tree.is_node_visible(child_id)
+                || !tree
+                    .node_screen_bounds(child_id)
+                    .is_some_and(|rect: Rect| rect.contains(pt))
+            {
                 continue;
             }
             if let Some(child) = tree.get_node(child_id) {
@@ -298,7 +305,11 @@ pub(crate) fn find_scroll_chain_target(
                     continue;
                 }
                 for grand_id in tree.children_iter(child_id) {
-                    if !tree.is_node_visible(grand_id) {
+                    if !tree.is_node_visible(grand_id)
+                        || !tree
+                            .node_screen_bounds(grand_id)
+                            .is_some_and(|rect: Rect| rect.contains(pt))
+                    {
                         continue;
                     }
                     if let Some(grand) = tree.get_node(grand_id) {

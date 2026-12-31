@@ -56,6 +56,9 @@ pub(crate) const DATE_PRESET_LAST_30_LABEL: &str = "Last 30 Days";
 /// Quick preset label for selecting the active calendar month.
 pub(crate) const DATE_PRESET_THIS_MONTH_LABEL: &str = "This Month";
 
+/// Fallback quick preset label for `EuvDateRangePreset::Custom` when the caller leaves `label` empty.
+pub(crate) const DATE_PRESET_CUSTOM_LABEL: &str = "Custom";
+
 /// Glyph displayed on the previous-month navigation button.
 pub(crate) const GLYPH_PREV_MONTH: &str = "<";
 

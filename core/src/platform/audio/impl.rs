@@ -17,6 +17,30 @@ impl Default for AudioInputConfig {
     }
 }
 
+/// Human-readable diagnostic formatting for `AudioCaptureError`.
+impl fmt::Display for AudioCaptureError {
+    /// Formats `self` into a human-readable diagnostic message.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Capture error variant.
+    /// - `&mut Formatter<'_>` - Destination text formatter.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting status.
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotStarted => formatter.write_str(AUDIO_CAPTURE_ERR_NOT_STARTED),
+            Self::Disconnected => formatter.write_str(AUDIO_CAPTURE_ERR_DISCONNECTED),
+            Self::DeviceError(msg) => write!(formatter, "audio capture device error: {msg}"),
+        }
+    }
+}
+
+/// Standard error trait marker for `AudioCaptureError`.
+impl Error for AudioCaptureError {}
+
 /// Validation and sizing helpers for `AudioInputConfig`.
 impl AudioInputConfig {
     /// Returns a clamped copy of this configuration with valid sample rate, channel count, and frame duration.
@@ -214,6 +238,34 @@ impl PlatformAudioBridge {
             guard.capture_read_hook = None;
             guard.capture_stop_hook = None;
             guard.fallback_queue.clear();
+            guard.fallback_loopback_enabled = false;
+            guard.pending_capture_error = None;
+        }
+    }
+
+    /// Explicitly enables or disables the synthetic in-memory loopback fallback queue when no real OS capture hook is registered.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to permit `audio_capture_start` to succeed using the synthetic loopback queue without OS hooks; `false` (default) to fail honestly when unhooked.
+    pub fn audio_capture_enable_fallback_loopback(enabled: bool) {
+        if let Some(mut guard) = safe_rwlock_write(Self::state()) {
+            guard.fallback_loopback_enabled = enabled;
+        }
+    }
+
+    /// Records an OS audio capture error (`Disconnected` or `DeviceError`) to be delivered by the next `audio_capture_read_pcm` call.
+    ///
+    /// # Arguments
+    ///
+    /// - `AudioCaptureError` - Capture stream disconnect or device fault reported by the host backend.
+    pub fn audio_capture_report_error(err: AudioCaptureError) {
+        if let Some(mut guard) = safe_rwlock_write(Self::state()) {
+            if matches!(err, AudioCaptureError::Disconnected) {
+                guard.capturing = false;
+                guard.active_config = None;
+            }
+            guard.pending_capture_error = Some(err);
         }
     }
 
@@ -318,18 +370,24 @@ impl PlatformAudioBridge {
     /// - `bool` - `true` when capture started cleanly.
     pub fn audio_capture_start(config: AudioInputConfig) -> bool {
         let clean: AudioInputConfig = config.sanitized();
-        let start_hook_opt: Option<AudioCaptureStartHook> = safe_rwlock_read(Self::state())
-            .and_then(|guard: RwLockReadGuard<'_, PlatformAudioBridgeState>| {
-                guard.capture_start_hook.clone()
-            });
+        let (start_hook_opt, loopback_enabled): (Option<AudioCaptureStartHook>, bool) =
+            safe_rwlock_read(Self::state())
+                .map(|guard: RwLockReadGuard<'_, PlatformAudioBridgeState>| {
+                    (
+                        guard.capture_start_hook.clone(),
+                        guard.fallback_loopback_enabled,
+                    )
+                })
+                .unwrap_or((None, false));
         let started: bool = if let Some(hook) = start_hook_opt {
             hook(&clean)
         } else {
-            true
+            loopback_enabled
         };
         if started && let Some(mut guard) = safe_rwlock_write(Self::state()) {
             guard.capturing = true;
             guard.active_config = Some(clean);
+            guard.pending_capture_error = None;
         }
         started
     }
@@ -378,12 +436,22 @@ impl PlatformAudioBridge {
     ///
     /// # Returns
     ///
-    /// - `Option<AudioCaptureFrame>` - Captured PCM frame when active and data is available, or `None`.
-    #[must_use]
-    pub fn audio_capture_read_pcm(max_samples: usize) -> Option<AudioCaptureFrame> {
+    /// - `Result<Option<AudioCaptureFrame>, AudioCaptureError>` - `Ok(Some(frame))` when PCM samples are ready, `Ok(None)` when active with no frame queued yet, or `Err(AudioCaptureError)` on unstarted/disconnected/device failure.
+    pub fn audio_capture_read_pcm(
+        max_samples: usize,
+    ) -> Result<Option<AudioCaptureFrame>, AudioCaptureError> {
+        let pending_err: Option<AudioCaptureError> = safe_rwlock_write(Self::state()).and_then(
+            |mut guard: RwLockWriteGuard<'_, PlatformAudioBridgeState>| {
+                guard.pending_capture_error.take()
+            },
+        );
+        if let Some(err) = pending_err {
+            return Err(err);
+        }
         let (is_active, cap_limit, read_hook_opt): (bool, usize, Option<AudioCaptureReadHook>) = {
-            let guard: RwLockReadGuard<'_, PlatformAudioBridgeState> =
-                safe_rwlock_read(Self::state())?;
+            let Some(guard) = safe_rwlock_read(Self::state()) else {
+                return Err(AudioCaptureError::NotStarted);
+            };
             let fallback_limit: usize = guard
                 .active_config
                 .map_or(320, |cfg: AudioInputConfig| cfg.expected_frame_samples());
@@ -395,18 +463,21 @@ impl PlatformAudioBridge {
             (guard.capturing, limit, guard.capture_read_hook.clone())
         };
         if !is_active {
-            return None;
+            return Err(AudioCaptureError::NotStarted);
         }
         if let Some(hook) = read_hook_opt {
-            return hook(cap_limit);
+            return Ok(hook(cap_limit));
         }
-        let mut frame: AudioCaptureFrame = safe_rwlock_write(Self::state())?
-            .fallback_queue
-            .pop_front()?;
+        let Some(mut guard) = safe_rwlock_write(Self::state()) else {
+            return Err(AudioCaptureError::NotStarted);
+        };
+        let Some(mut frame) = guard.fallback_queue.pop_front() else {
+            return Ok(None);
+        };
         if frame.samples_i16.len() > cap_limit {
             frame.samples_i16.truncate(cap_limit);
         }
-        Some(frame)
+        Ok(Some(frame))
     }
 
     /// Stops the active cross-platform microphone PCM capture session and clears buffered fallback frames.
@@ -416,6 +487,7 @@ impl PlatformAudioBridge {
                 guard.capturing = false;
                 guard.active_config = None;
                 guard.fallback_queue.clear();
+                guard.pending_capture_error = None;
                 guard.capture_stop_hook.clone()
             } else {
                 None

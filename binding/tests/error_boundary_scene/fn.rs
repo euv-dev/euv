@@ -90,18 +90,16 @@ fn scene_error_boundary_isolates_mount_panic_and_recovers_on_retry_and_reset_key
         });
         sibling_id_mount.set(sibling_btn);
         ctx.append(root_node, sibling_btn);
-        let cfg: SceneErrorBoundaryConfig = {
-            let mut item_val: SceneErrorBoundaryConfig =
-                SceneErrorBoundaryConfig::named("mount-iso").with_max_consecutive_faults(2);
-            let _: &mut SceneErrorBoundaryConfig = item_val.set_reset_key(Some(reset_key));
-            item_val
-        }
-        .with_on_error(Rc::new(
-            move |rec: &FaultRecord, _: ErrorBoundaryTelemetry| {
-                assert_eq!(rec.get_origin(), FaultOrigin::ComponentMount);
-                notice_clone.set(notice_clone.get().saturating_add(1));
-            },
-        ));
+        let mut cfg: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("mount-iso");
+        let _: &mut SceneErrorBoundaryConfig = cfg
+            .set_max_consecutive_faults(2)
+            .set_reset_key(Some(reset_key))
+            .set_on_error(Some(Rc::new(
+                move |rec: &FaultRecord, _: ErrorBoundaryTelemetry| {
+                    assert_eq!(rec.get_origin(), FaultOrigin::ComponentMount);
+                    notice_clone.set(notice_clone.get().saturating_add(1));
+                },
+            )));
         let boundary_host: NodeId = ctx.mount_error_boundary(
             cfg,
             move || {
@@ -667,12 +665,12 @@ fn error_boundary_isolates_reused_callbacks_scope_dispose_lifecycle_memo_and_rep
                 .width(Length::Number(640.0))
                 .height(Length::Number(400.0)),
         );
-        let cfg_move: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("move-iso")
-            .with_on_error(Rc::new(
-                move |_: &FaultRecord, _: ErrorBoundaryTelemetry| {
-                    faults_move_cb.set(faults_move_cb.get().saturating_add(1));
-                },
-            ));
+        let mut cfg_move: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("move-iso");
+        let _: &mut SceneErrorBoundaryConfig = cfg_move.set_on_error(Some(Rc::new(
+            move |_: &FaultRecord, _: ErrorBoundaryTelemetry| {
+                faults_move_cb.set(faults_move_cb.get().saturating_add(1));
+            },
+        )));
         let move_host: NodeId = ctx.mount_error_boundary(
             cfg_move,
             move || {
@@ -693,12 +691,13 @@ fn error_boundary_isolates_reused_callbacks_scope_dispose_lifecycle_memo_and_rep
             },
         );
         ctx.append(root, move_host);
-        let cfg_canvas: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("canvas-report")
-            .with_on_error(Rc::new(
-                move |_: &FaultRecord, _: ErrorBoundaryTelemetry| {
-                    faults_canvas_cb.set(faults_canvas_cb.get().saturating_add(1));
-                },
-            ));
+        let mut cfg_canvas: SceneErrorBoundaryConfig =
+            SceneErrorBoundaryConfig::named("canvas-report");
+        let _: &mut SceneErrorBoundaryConfig = cfg_canvas.set_on_error(Some(Rc::new(
+            move |_: &FaultRecord, _: ErrorBoundaryTelemetry| {
+                faults_canvas_cb.set(faults_canvas_cb.get().saturating_add(1));
+            },
+        )));
         let canvas_host: NodeId = ctx.mount_error_boundary(
             cfg_canvas,
             move || {
@@ -720,12 +719,12 @@ fn error_boundary_isolates_reused_callbacks_scope_dispose_lifecycle_memo_and_rep
             },
         );
         ctx.append(root, canvas_host);
-        let cfg_memo: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("memo-iso")
-            .with_on_error(Rc::new(
-                move |_: &FaultRecord, _: ErrorBoundaryTelemetry| {
-                    faults_memo_cb.set(faults_memo_cb.get().saturating_add(1));
-                },
-            ));
+        let mut cfg_memo: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("memo-iso");
+        let _: &mut SceneErrorBoundaryConfig = cfg_memo.set_on_error(Some(Rc::new(
+            move |_: &FaultRecord, _: ErrorBoundaryTelemetry| {
+                faults_memo_cb.set(faults_memo_cb.get().saturating_add(1));
+            },
+        )));
         let memo_set_inner: Rc<Cell<Option<Memo<i32>>>> = Rc::clone(&memo_set);
         let memo_host: NodeId = ctx.mount_error_boundary(
             cfg_memo,
@@ -830,8 +829,8 @@ fn scene_tree_error_boundary_snapshots_returns_sorted_active_entries_excluding_d
                 inner.text("fb".to_string(), Style::default())
             },
         );
-        let tripped_cfg: SceneErrorBoundaryConfig =
-            SceneErrorBoundaryConfig::named("eb-two").with_max_consecutive_faults(1);
+        let mut tripped_cfg: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("eb-two");
+        let _: &mut SceneErrorBoundaryConfig = tripped_cfg.set_max_consecutive_faults(1);
         let tripped_id: NodeId = ctx.mount_error_boundary(
             tripped_cfg,
             || -> NodeId {

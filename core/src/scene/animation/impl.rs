@@ -98,94 +98,6 @@ impl NodeTransition {
         }
     }
 
-    /// Sets an initial hold delay in seconds before interpolation begins.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source transition.
-    /// - `f32` - Delay duration in seconds (clamped to `>= 0.0`).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated transition with start delay.
-    #[must_use]
-    pub fn with_delay(mut self, delay_secs: f32) -> Self {
-        self.set_delay(delay_secs.max(0.0));
-        self
-    }
-
-    /// Sets transition duration in seconds.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source transition.
-    /// - `f32` - Duration in seconds (minimum `16ms`).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated transition.
-    #[must_use]
-    pub fn with_duration(mut self, duration_secs: f32) -> Self {
-        self.set_duration(duration_secs.max(0.016));
-        self
-    }
-
-    /// Configures start and end opacity values in `[0.0, 1.0]`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source transition.
-    /// - `f32` - Starting opacity.
-    /// - `f32` - Ending opacity.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated transition.
-    #[must_use]
-    pub fn with_opacity(mut self, from: f32, to: f32) -> Self {
-        self.set_from_opacity(from.clamp(0.0, 1.0));
-        self.set_to_opacity(to.clamp(0.0, 1.0));
-        self
-    }
-
-    /// Configures start and end 2D translation offsets in logical pixels.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source transition.
-    /// - `Point` - Starting `(tx, ty)` offset.
-    /// - `Point` - Ending `(tx, ty)` offset.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated transition.
-    #[must_use]
-    pub fn with_offset(mut self, from: Point, to: Point) -> Self {
-        self.set_from_tx(from.get_x());
-        self.set_from_ty(from.get_y());
-        self.set_to_tx(to.get_x());
-        self.set_to_ty(to.get_y());
-        self
-    }
-
-    /// Configures uniform start and end scale multipliers.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source transition.
-    /// - `f32` - Starting scale factor.
-    /// - `f32` - Ending scale factor.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated transition.
-    #[must_use]
-    pub fn with_scale(mut self, from: f32, to: f32) -> Self {
-        self.set_from_scale(from.clamp(0.05, 4.0));
-        self.set_to_scale(to.clamp(0.05, 4.0));
-        self
-    }
-
     /// Creates a standard route-switch entrance transition (`240ms EaseOutQuint`, fade + 14px upward glide).
     ///
     /// # Arguments
@@ -1004,10 +916,14 @@ impl FlipSnapshot {
             if dx.abs() < FLIP_MIN_DELTA_PX && dy.abs() < FLIP_MIN_DELTA_PX {
                 continue;
             }
-            let mut transition: NodeTransition = NodeTransition::for_node(node_id)
-                .with_duration(duration_secs)
-                .with_offset(Point::new(dx, dy), Point::new(0.0, 0.0));
-            let _: &mut NodeTransition = transition.set_easing(easing);
+            let mut transition: NodeTransition = NodeTransition::for_node(node_id);
+            let _: &mut NodeTransition = transition
+                .set_duration(duration_secs.max(0.016))
+                .set_from_tx(dx)
+                .set_from_ty(dy)
+                .set_to_tx(0.0)
+                .set_to_ty(0.0)
+                .set_easing(easing);
             tree.start_transition(transition);
             animated += 1;
         }

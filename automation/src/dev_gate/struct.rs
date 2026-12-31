@@ -210,38 +210,79 @@ pub struct AiObservationFrame {
 /// Dev-only live non-blocking AI Schema v1/v2 loopback inspector bridge; compiles to a zero-sized no-op in release builds.
 #[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(CustomDebug)]
+#[derive(CustomDebug, Data)]
 pub struct DevAutomationBridge {
     /// Bound socket address string.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) bound_addr: String,
     /// Fixed bounded control queue capacity.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) queue_capacity: usize,
     /// Whether the resident background TCP worker is active.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) active: bool,
     /// Shared atomic count of total served requests.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) requests_served: Arc<AtomicU64>,
     /// Shared atomic count of requests rejected due to bounded queue saturation.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) backpressure_rejected: Arc<AtomicU64>,
     /// Shared atomic count of requests rejected due to capability/session policy.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) auth_rejected: Arc<AtomicU64>,
     /// Shared approximate pending queue depth.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) pending_count: Arc<AtomicUsize>,
     /// Shared security policy and capability session registry.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) security: Arc<RwLock<DevBridgeSecurityState>>,
     /// Shared coalesced latest-frame observation mailbox.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) observation_slot: Arc<RwLock<DevBridgeObservationSlot>>,
     /// Per-bridge incremental revision delta tracker owned by the UI thread.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) delta_tracker: AiDeltaTracker,
     /// Cooperative shutdown flag stopping the background worker cleanly on drop.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) shutdown: Arc<AtomicBool>,
     /// Non-blocking UI-thread command receiver drained strictly within frame budgets.
     #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) ui_rx: Option<Receiver<BridgeUiCommand>>,
     /// Resident background network/JSON worker thread handle.
     #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) worker: Option<JoinHandle<()>>,
     /// Optional host-application telemetry and control hooks.
     #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
     pub(crate) hooks: Option<AiAppHooks>,
 }
 

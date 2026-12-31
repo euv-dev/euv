@@ -435,7 +435,8 @@ pub(crate) fn mermaid_measure_node_box(
         | MermaidNodeShape::Rounded
         | MermaidNodeShape::StateStart
         | MermaidNodeShape::StateEnd
-        | MermaidNodeShape::ForkJoin => {
+        | MermaidNodeShape::ForkJoin
+        | MermaidNodeShape::Custom { .. } => {
             let h: f32 = (text_h + 24.0).max(42.0).ceil();
             let w: f32 = (text_w + 32.0).max(94.0).ceil();
             Size::new(w, h)
@@ -1271,6 +1272,10 @@ pub(crate) fn mermaid_draw_styled_polyline(
         MermaidEdgeStyle::Thick | MermaidEdgeStyle::ThickPlain | MermaidEdgeStyle::ThickBidir => {
             2.6
         }
+        MermaidEdgeStyle::Custom {
+            stroke_width_tenths,
+            ..
+        } => (stroke_width_tenths.max(5) as f32) * 0.1,
         _ => 1.65,
     };
     let dashed: bool = matches!(
@@ -1281,6 +1286,7 @@ pub(crate) fn mermaid_draw_styled_polyline(
             | MermaidEdgeStyle::DashedOpenArrow
             | MermaidEdgeStyle::DashedAsyncArrow
             | MermaidEdgeStyle::DashedCrossArrow
+            | MermaidEdgeStyle::Custom { dashed: true, .. }
     );
     let end_arrow: bool = matches!(
         style,
@@ -1290,10 +1296,20 @@ pub(crate) fn mermaid_draw_styled_polyline(
             | MermaidEdgeStyle::Bidir
             | MermaidEdgeStyle::DashedBidir
             | MermaidEdgeStyle::ThickBidir
+            | MermaidEdgeStyle::Custom {
+                arrow_end: true,
+                ..
+            }
     );
     let start_arrow: bool = matches!(
         style,
-        MermaidEdgeStyle::Bidir | MermaidEdgeStyle::DashedBidir | MermaidEdgeStyle::ThickBidir
+        MermaidEdgeStyle::Bidir
+            | MermaidEdgeStyle::DashedBidir
+            | MermaidEdgeStyle::ThickBidir
+            | MermaidEdgeStyle::Custom {
+                arrow_start: true,
+                ..
+            }
     );
     let end_chevron: bool = matches!(
         style,

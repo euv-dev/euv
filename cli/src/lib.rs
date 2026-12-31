@@ -32,8 +32,6 @@ use std::collections::HashMap;
 use std::fs::Permissions;
 #[cfg(feature = "update-server")]
 use std::net::AddrParseError;
-#[cfg(test)]
-use std::net::Shutdown;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(target_os = "macos")]
@@ -56,7 +54,7 @@ use std::{
     io::{self, BufRead, BufReader, Error, ErrorKind, Read, Write},
     iter::Peekable,
     mem::take,
-    net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
+    net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket},
     num::{NonZeroUsize, TryFromIntError},
     path::{Component, Path, PathBuf, StripPrefixError},
     process::{self, Child, ChildStdin, Command, ExitStatus, Output, Stdio},

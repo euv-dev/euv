@@ -1919,6 +1919,7 @@ impl VehicleMeshBuilder {
             Vec3::new(-0.265, plate_elev + 0.072, bz_front),
         ];
         let bz_grid: [Vec<Vec3>; 2] = [
+            vec![bz_ring[0], bz_ring[1], bz_ring[2], bz_ring[3], bz_ring[0]],
             vec![
                 Vec3::new(-0.265, plate_elev - 0.072, bz_back),
                 Vec3::new(0.265, plate_elev - 0.072, bz_back),
@@ -1926,7 +1927,6 @@ impl VehicleMeshBuilder {
                 Vec3::new(-0.265, plate_elev + 0.072, bz_back),
                 Vec3::new(-0.265, plate_elev - 0.072, bz_back),
             ],
-            vec![bz_ring[0], bz_ring[1], bz_ring[2], bz_ring[3], bz_ring[0]],
         ];
         self.push_smooth_grid(&bz_grid, trim_slot);
         self.push_domed_cap(

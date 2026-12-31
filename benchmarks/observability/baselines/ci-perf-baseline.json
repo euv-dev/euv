@@ -548,11 +548,11 @@
     "linux-x86_64": {
       "bootstrap": false,
       "runner": "ubuntu-latest",
-      "commit": "pr463-v0.76.4",
-      "updated_at": "2026-12-23T06:40:56Z",
-      "benchmark_count": 34,
-      "stress_scenario_count": 21,
-      "geo_mean_ops_per_sec": 14976.4277,
+      "commit": "v0.78.8-seeded",
+      "updated_at": "2026-12-30T22:30:00Z",
+      "benchmark_count": 35,
+      "stress_scenario_count": 27,
+      "geo_mean_ops_per_sec": 13437.9956,
       "metrics": [
         {
           "name": "app_close_teardown",
@@ -798,6 +798,15 @@
           "detail": "cycles=30 cache=2"
         },
         {
+          "name": "ui_codeblock_scroll_fullscreen",
+          "iterations": 32,
+          "ns_per_op": 2966010.5,
+          "ops_per_sec": 337.15322315952693,
+          "allocs_per_op": 5450.4375,
+          "bytes_per_op": 2745813.96875,
+          "detail": "lines=2500 fs_toggles=4"
+        },
+        {
           "name": "ui_datatable_filter_select",
           "iterations": 100,
           "ns_per_op": 456669.1,
@@ -1013,6 +1022,54 @@
           "p99_us": 34.935,
           "mean_allocs_per_frame": 0.0,
           "mean_bytes_per_frame": 0.0
+        },
+        {
+          "name": "stress_ui_codeblock_scroll_fullscreen_240hz",
+          "p50_us": 3158.627,
+          "p95_us": 6559.124,
+          "p99_us": 7084.876,
+          "mean_allocs_per_frame": 5869.9688,
+          "mean_bytes_per_frame": 2634556.27
+        },
+        {
+          "name": "stress_ui_core_primitives_240hz",
+          "p50_us": 877.5,
+          "p95_us": 997.875,
+          "p99_us": 1022.814,
+          "mean_allocs_per_frame": 503.8125,
+          "mean_bytes_per_frame": 147323.25
+        },
+        {
+          "name": "stress_ui_data_ai_dev_240hz",
+          "p50_us": 1000.309,
+          "p95_us": 1171.688,
+          "p99_us": 1196.811,
+          "mean_allocs_per_frame": 1123.7708,
+          "mean_bytes_per_frame": 331454.69
+        },
+        {
+          "name": "stress_ui_forms_inputs_240hz",
+          "p50_us": 912.564,
+          "p95_us": 1104.188,
+          "p99_us": 1133.064,
+          "mean_allocs_per_frame": 794.8333,
+          "mean_bytes_per_frame": 268476.38
+        },
+        {
+          "name": "stress_ui_navigation_overlays_240hz",
+          "p50_us": 750.001,
+          "p95_us": 1098.562,
+          "p99_us": 1301.062,
+          "mean_allocs_per_frame": 323.2083,
+          "mean_bytes_per_frame": 106453.46
+        },
+        {
+          "name": "stress_ui_visual_media_dynamic_240hz",
+          "p50_us": 767.812,
+          "p95_us": 825.75,
+          "p99_us": 923.809,
+          "mean_allocs_per_frame": 289.9792,
+          "mean_bytes_per_frame": 96309.58
         },
         {
           "name": "stress_virtual_list_scroll_tail",

@@ -244,8 +244,9 @@ pub(crate) struct AiDynamicEventBusState {
 /// Deterministic output returned by executing a sandboxed dynamic script.
 #[derive(Clone, Data, Debug, Default, PartialEq)]
 pub struct AiScriptExecResult {
-    /// Updated reactive application state map (`state.*`).
-    pub(crate) next_state: BTreeMap<String, Value>,
+    /// Lazily materialized reactive state map (`Some` only when `state.*` or PRNG seed changed, avoiding clones on read-only scripts).
+    #[get(skip)]
+    pub(crate) mutated_state: Option<BTreeMap<String, Value>>,
     /// Whether the script mutated reactive `state.*` or advanced the persisted PRNG seed.
     #[get(type(copy))]
     pub(crate) state_changed: bool,

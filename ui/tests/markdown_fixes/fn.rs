@@ -3827,10 +3827,10 @@ fn eva_light_dark_bold_normal_and_diff_align_strictly_with_vscode_extension() {
             .any(|s: &CodeSpan| s.get_text() == "=>" && s.get_kind() == CodeTokenKind::Function)
     );
     let diff_hdr: Vec<CodeSpan> =
-        EuvMarkdown::tokenize_code_line_with_lang("@@ -1,3 +1,4 @@", CodeLang::Diff);
+        EuvMarkdown::tokenize_code_line_with_lang("@@ -1,3 +1,4 @@", &EuvCodeLanguage::Diff);
     assert_eq!(diff_hdr[0].get_kind(), CodeTokenKind::DiffHeader);
     let js_assign: Vec<CodeSpan> =
-        EuvMarkdown::tokenize_code_line_with_lang("const x = 1;", CodeLang::Generic);
+        EuvMarkdown::tokenize_code_line_with_lang("const x = 1;", &EuvCodeLanguage::JavaScript);
     assert!(
         js_assign.iter().any(
             |s: &CodeSpan| s.get_text() == "=" && s.get_kind() == CodeTokenKind::AssignOperator
@@ -6144,5 +6144,87 @@ fn code_block_virtual_scroll_hysteresis_overlap_reuse_and_virtual_fullscreen_tog
         "re-opening fullscreen under unchanged theme must reuse warm modal card NodeId"
     );
     reset_fullscreen_state();
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn code_block_gutter_forwards_horizontal_scroll_to_code_pane() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(420, 260).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("create headless app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let wide_line: String = format!("let very_long_identifier: &str = \"{}\";", "x".repeat(160));
+    let src: String = format!("{wide_line}\n{wide_line}\n{wide_line}");
+    let root_id: NodeId = app.mount(move || {
+        EuvCodeBlock::new(src.clone(), tokens)
+            .language(EuvCodeLanguage::Rust)
+            .show_line_numbers(true)
+            .render()
+    });
+    let _: FrameStats = app.step_frame().expect("step initial frame");
+    let (gutter_pt, h_scroll_id): (Point, NodeId) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found_gutter: Option<Point> = None;
+            let mut found_scroll: NodeId = NodeId::default();
+            let mut stack: Vec<NodeId> = vec![root_id];
+            while let Some(id) = stack.pop() {
+                if let Some(node) = tree.get_node(id) {
+                    if matches!(node.get_kind(), NodeKind::ScrollView)
+                        && found_scroll == NodeId::default()
+                    {
+                        let lb: &LayoutBox = node.layout_box_ref();
+                        if lb.get_content_size().get_width()
+                            > lb.get_content_bounds().get_width() + 20.0
+                        {
+                            found_scroll = id;
+                        }
+                    }
+                    if found_gutter.is_none()
+                        && node
+                            .get_handlers()
+                            .handler_for(&EventKind::Scroll(Point::new(1.0, 0.0)))
+                            .is_some()
+                        && !matches!(node.get_kind(), NodeKind::ScrollView)
+                        && let Some(rect) = tree.node_screen_bounds(id)
+                        && rect.get_width() > 2.0
+                        && rect.get_height() > 2.0
+                    {
+                        found_gutter = Some(Point::new(
+                            rect.get_x() + rect.get_width() * 0.5,
+                            rect.get_y() + rect.get_height() * 0.5,
+                        ));
+                    }
+                    for child in tree.children_iter(id) {
+                        stack.push(child);
+                    }
+                }
+            }
+            (found_gutter.unwrap_or_default(), found_scroll)
+        },
+        (Point::default(), NodeId::default()),
+    );
+    assert_ne!(h_scroll_id, NodeId::default());
+    assert!(gutter_pt.get_x() > 0.0 && gutter_pt.get_y() > 0.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(gutter_pt.get_x(), gutter_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 20.0)));
+    let _: FrameStats = app.step_frame().expect("step vertical ignore");
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(120.0, 0.0)));
+    let _: FrameStats = app.step_frame().expect("step gutter h-scroll");
+    let scrolled_x: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(h_scroll_id)
+                .map(|n: &SceneNode| n.layout_box_ref().get_scroll_offset().get_x())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(scrolled_x > 20.0);
     ReactiveRuntime::reset();
 }

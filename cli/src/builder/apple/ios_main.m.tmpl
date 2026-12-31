@@ -178,10 +178,34 @@ static void euvApplyAndPersistLaunchBg(NSString *hexRgb, BOOL isDark) {
     }
 }
 
+static void euvKeychainMirrorSet(NSString *key, NSString *value);
+static void euvKeychainMirrorDelete(NSString *key);
+
+static BOOL euvIsSupportedIosNativeAction(NSString *k) {
+    return [k isEqualToString:@"webview"]
+        || [k isEqualToString:@"ime"]
+        || [k isEqualToString:@"fullscreen"]
+        || [k isEqualToString:@"open_url"]
+        || [k isEqualToString:@"clipboard"]
+        || [k isEqualToString:@"a11y_announce"]
+        || [k isEqualToString:@"a11y_tree"]
+        || [k isEqualToString:@"haptic"]
+        || [k isEqualToString:@"launch_bg"]
+        || [k isEqualToString:@"notify"]
+        || [k isEqualToString:@"island"]
+        || [k isEqualToString:@"notify_progress"]
+        || [k isEqualToString:@"permission"]
+        || [k isEqualToString:@"install_package"]
+        || [k isEqualToString:@"keychain"];
+}
+
 int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const char *arg2) {
     NSString *k = kind ? [NSString stringWithUTF8String:kind] : @"";
     NSString *a1 = arg1 ? [NSString stringWithUTF8String:arg1] : @"";
     NSString *a2 = arg2 ? [NSString stringWithUTF8String:arg2] : @"";
+    if (!euvIsSupportedIosNativeAction(k)) {
+        return 0;
+    }
     BOOL isFrameSync = [k isEqualToString:@"webview"] && [a1 isEqualToString:@"frame"];
     if (!isFrameSync) {
         NSLog(@"[euv-native] ios action kind=%@ arg1=%@ arg2=%@", k, a1, a2);
@@ -284,6 +308,12 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
             [gen impactOccurred];
         } else if ([k isEqualToString:@"launch_bg"]) {
             euvApplyAndPersistLaunchBg(a1, [a2 isEqualToString:@"1"]);
+        } else if ([k isEqualToString:@"keychain"]) {
+            if ([a1 isEqualToString:@"set"] && a2.length > 0) {
+                euvKeychainMirrorSet(a2, @"1");
+            } else if ([a1 isEqualToString:@"delete"] && a2.length > 0) {
+                euvKeychainMirrorDelete(a2);
+            }
         } else if ([k isEqualToString:@"notify"] || [k isEqualToString:@"island"]) {
             NSString *notifTitle = a1;
             NSString *targetRoute = @"";

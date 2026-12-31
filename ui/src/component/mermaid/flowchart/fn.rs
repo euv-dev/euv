@@ -25,6 +25,11 @@ fn compute_flowchart_dag_layers(
                 | MermaidEdgeStyle::ThickBidir
                 | MermaidEdgeStyle::CircleBoth
                 | MermaidEdgeStyle::CrossBoth
+                | MermaidEdgeStyle::Custom {
+                    arrow_start: true,
+                    arrow_end: true,
+                    ..
+                }
         );
         if !is_sym
             && let (Some(&u_idx), Some(&v_idx)) = (
@@ -50,6 +55,11 @@ fn compute_flowchart_dag_layers(
                     | MermaidEdgeStyle::ThickBidir
                     | MermaidEdgeStyle::CircleBoth
                     | MermaidEdgeStyle::CrossBoth
+                    | MermaidEdgeStyle::Custom {
+                        arrow_start: true,
+                        arrow_end: true,
+                        ..
+                    }
             );
             if is_sym && dir_in_deg[u_idx] > 0 && dir_in_deg[v_idx] > 0 {
                 continue;
@@ -1347,6 +1357,41 @@ fn draw_flowchart_node_shaped(
                 radius: CornerRadius::all(6.0),
                 border: Border::new(1.6, custom_stroke.unwrap_or_else(|| eva.get_link())),
             });
+            draw_mermaid_wrapped_text(
+                display_list,
+                rect_bounds,
+                wrapped,
+                font_size,
+                weight,
+                fg,
+                TextAlign::Center,
+            );
+        }
+        MermaidNodeShape::Custom {
+            corner_radius_px,
+            double_border,
+        } => {
+            let stroke_col: Color = custom_stroke.unwrap_or(default_stroke);
+            let rad: f32 = corner_radius_px as f32;
+            display_list.push(DrawCommand::FillRoundedRect {
+                rect: rect_bounds,
+                color: fill,
+                radius: CornerRadius::all(rad),
+                border: Border::new(1.6, stroke_col),
+            });
+            if double_border && rect_bounds.get_width() > 12.0 && rect_bounds.get_height() > 12.0 {
+                display_list.push(DrawCommand::FillRoundedRect {
+                    rect: Rect::new(
+                        rect_bounds.get_x() + 4.0,
+                        rect_bounds.get_y() + 4.0,
+                        rect_bounds.get_width() - 8.0,
+                        rect_bounds.get_height() - 8.0,
+                    ),
+                    color: COLOR_TRANSPARENT,
+                    radius: CornerRadius::all((rad - 2.0).max(0.0)),
+                    border: Border::new(1.2, stroke_col),
+                });
+            }
             draw_mermaid_wrapped_text(
                 display_list,
                 rect_bounds,

@@ -53,22 +53,6 @@ impl HeadlessPlatform {
         backend
     }
 
-    /// Builder configuring initial simulated OS accessibility preferences.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Headless platform builder.
-    /// - `A11yPreferences` - Simulated accessibility preferences.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated headless backend.
-    #[must_use]
-    pub fn with_a11y_preferences(mut self, prefs: A11yPreferences) -> Self {
-        self.set_a11y_preferences(prefs.sanitized());
-        self
-    }
-
     /// Injects a synthetic assistive-technology action to be drained by `App::step_frame`.
     ///
     /// # Arguments
@@ -110,43 +94,6 @@ impl HeadlessPlatform {
         let mut out: Vec<A11yAnnouncement> = Vec::with_capacity(queue.len());
         out.append(queue);
         out
-    }
-
-    /// Overrides the simulated hardware refresh rate in Hertz for deterministic high-refresh testing.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Headless platform builder.
-    /// - `f32` - Simulated display refresh rate in Hertz (`24.0`..=`480.0`).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated headless backend.
-    #[must_use]
-    pub fn with_refresh_rate_hz(mut self, hz: f32) -> Self {
-        let pacing: FramePacingConfig = compute_frame_pacing(hz);
-        self.set_refresh_rate_hz(pacing.get_preferred_hz());
-        self
-    }
-
-    /// Configures initial simulated OS light/dark appearance mode on builder startup.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Headless platform builder.
-    /// - `bool` - `true` for `ThemeMode::Dark`; `false` for `ThemeMode::Light`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated headless backend.
-    #[must_use]
-    pub fn with_system_dark_mode(mut self, is_dark: bool) -> Self {
-        self.set_theme(if is_dark {
-            ThemeMode::Dark
-        } else {
-            ThemeMode::Light
-        });
-        self
     }
 
     /// Simulates a live OS light/dark appearance change, updating `system_theme()` and enqueueing `ThemeChanged` events.
@@ -405,9 +352,10 @@ impl PlatformBackend for HeadlessPlatform {
         let mut state: WindowState = WindowState::from_config(id, config, self.get_scale_factor());
         state.set_safe_area(self.get_safe_area());
         state.set_system_theme(self.get_theme());
+        let pacing_hz: f32 = compute_frame_pacing(self.get_refresh_rate_hz()).get_preferred_hz();
         state
             .get_mut_display()
-            .set_refresh_rate_hz(self.get_refresh_rate_hz().round() as u32);
+            .set_refresh_rate_hz(pacing_hz.round() as u32);
         let record: HeadlessWindowRecord = HeadlessWindowRecord {
             config: config.clone(),
             state,
@@ -729,7 +677,7 @@ impl PlatformBackend for HeadlessPlatform {
     ///
     /// - `f32` - Simulated refresh rate in Hertz.
     fn display_refresh_rate_hz(&self) -> f32 {
-        self.get_refresh_rate_hz()
+        compute_frame_pacing(self.get_refresh_rate_hz()).get_preferred_hz()
     }
 
     /// Configures the simulated swapchain presentation synchronization mode.

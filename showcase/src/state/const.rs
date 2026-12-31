@@ -233,7 +233,6 @@ pub(crate) const SHOWCASE_RELEASE_VERSION: &str = match option_env!("EUV_BUILD_V
     Some(version) if !version.is_empty() => version,
     _ => env!("CARGO_PKG_VERSION"),
 };
-
 pub(crate) const DEFAULT_WASM_STATUS: &str =
     "Ready: test partial/global .wasm download, cache, retry, traps & rollback";
 pub(crate) const STATUS_WASM_LOADING: &str = "Preparing dynamic .wasm OTA bundles on worker...";

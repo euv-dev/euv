@@ -429,6 +429,10 @@ public final class EuvNativeBridge {
         String k = (kind != null) ? kind : "";
         String a1 = (arg1 != null) ? arg1 : "";
         String a2 = (arg2 != null) ? arg2 : "";
+        if (!isSupportedNativeAction(k)) {
+            Log.d("euv-native", "Unsupported native action: " + k + " " + a1);
+            return false;
+        }
         Log.i("euv-native", "invokeNativeAction kind=" + k + " arg1=" + a1 + " arg2=" + a2);
         act.runOnUiThread(() -> {
             if (act.isDestroyed()) {
@@ -466,7 +470,9 @@ public final class EuvNativeBridge {
                     }
                     case "a11y_tree": {
                         latestA11yTreeJson = a2;
-                        if (act.getWindow() != null) {
+                        if (act instanceof EuvActivity) {
+                            ((EuvActivity) act).notifyA11yTreeUpdated();
+                        } else if (act.getWindow() != null) {
                             View decor = act.getWindow().getDecorView();
                             if (decor != null) {
                                 decor.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
@@ -753,6 +759,31 @@ public final class EuvNativeBridge {
             }
         });
         return true;
+    }
+
+    private static boolean isSupportedNativeAction(String kind) {
+        switch (kind) {
+            case "ime":
+            case "launch_bg":
+            case "clipboard":
+            case "a11y_announce":
+            case "a11y_tree":
+            case "haptic":
+            case "notify":
+            case "island":
+            case "notify_progress":
+            case "install_package":
+            case "permission":
+            case "fullscreen":
+            case "open_url":
+            case "webview":
+            case "protocol":
+            case "toast":
+            case "exit":
+                return true;
+            default:
+                return false;
+        }
     }
 
     private static byte[] encodeHttpError(String message) {

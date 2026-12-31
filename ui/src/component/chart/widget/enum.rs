@@ -11,4 +11,6 @@ pub enum ChartToolboxIcon {
     Fullscreen,
     /// Inward diagonal collapse glyph dismissing the fullscreen inspector.
     ExitFullscreen,
+    /// Caller-defined 16x16 SVG path glyph rendered in the toolbox button.
+    Custom(&'static str),
 }

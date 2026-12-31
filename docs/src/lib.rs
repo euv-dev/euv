@@ -23,6 +23,8 @@ pub use {codec::*, generator::*, model::*, viewer::*};
 
 pub(crate) use {command::*, parser::*};
 
+#[cfg(test)]
+use generator::render_mermaid_flow_svg;
 #[cfg(target_arch = "wasm32")]
 use std::collections::VecDeque;
 #[cfg(any(target_arch = "wasm32", test))]

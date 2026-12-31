@@ -21,6 +21,7 @@ mod gpu_compute_render;
 mod gpu_pbr_meshlet;
 mod guest_hot_swap;
 mod hidpi_lossless;
+mod http_fetch;
 mod imperative_core;
 mod inline_canvas_gesture;
 mod jianlai_ink_3d;

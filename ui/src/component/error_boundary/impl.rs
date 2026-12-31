@@ -179,9 +179,10 @@ impl EuvErrorBoundary {
         } else {
             history_limit
         };
-        let mut cfg: SceneErrorBoundaryConfig =
-            SceneErrorBoundaryConfig::named(name).with_max_consecutive_faults(resolved_max);
-        let _: &mut SceneErrorBoundaryConfig = cfg.set_history_limit(resolved_history);
+        let mut cfg: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named(name);
+        let _: &mut SceneErrorBoundaryConfig = cfg
+            .set_max_consecutive_faults(resolved_max.max(1))
+            .set_history_limit(resolved_history);
         let root_ov: Option<Style> = parts.root_override(style);
         if let Some(style_override) = root_ov {
             let _: &mut SceneErrorBoundaryConfig = cfg.set_style(Some(style_override));
@@ -190,7 +191,7 @@ impl EuvErrorBoundary {
             let _: &mut SceneErrorBoundaryConfig = cfg.set_reset_key(Some(key_sig));
         }
         if let Some(notice_cb) = on_error {
-            cfg = cfg.with_on_error(notice_cb);
+            let _: &mut SceneErrorBoundaryConfig = cfg.set_on_error(Some(notice_cb));
         }
         ctx.mount_error_boundary(
             cfg,

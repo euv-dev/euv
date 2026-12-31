@@ -1688,128 +1688,24 @@ impl UiE2eReplayer {
     ///
     /// # Arguments
     ///
-    /// - `Self` - Source replayer.
+    /// - `&Self` - Mutable replayer.
     /// - `UiE2eVirtualClock` - Shared virtual clock instance.
     /// - `u64` - Milliseconds advanced per stepped frame (clamped to `>= 1`).
     ///
     /// # Returns
     ///
-    /// - `Self` - Updated replayer with `frame_safety_cap` raised to `UI_E2E_DEFAULT_FRAME_SAFETY_CAP` so per-step `timeout_ms` governs expiration.
-    #[must_use]
-    pub fn with_virtual_clock(mut self, clock: UiE2eVirtualClock, frame_step_ms: u64) -> Self {
-        self.set_virtual_clock(Some(clock));
-        self.set_virtual_frame_step_ms(frame_step_ms.max(1));
+    /// - `&mut Self` - Mutable replayer with `max_wait_frames` raised to `UI_E2E_DEFAULT_FRAME_SAFETY_CAP` when lower.
+    pub fn set_virtual_clock_step(
+        &mut self,
+        clock: UiE2eVirtualClock,
+        frame_step_ms: u64,
+    ) -> &mut Self {
+        let _: &mut Self = self
+            .set_virtual_clock(Some(clock))
+            .set_virtual_frame_step_ms(frame_step_ms.max(1));
         if self.get_max_wait_frames() < UI_E2E_DEFAULT_FRAME_SAFETY_CAP {
-            self.set_max_wait_frames(UI_E2E_DEFAULT_FRAME_SAFETY_CAP);
+            let _: &mut Self = self.set_max_wait_frames(UI_E2E_DEFAULT_FRAME_SAFETY_CAP);
         }
-        self
-    }
-
-    /// Configures the frame safety cap guarding wait loops against runaway frames.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source replayer.
-    /// - `usize` - Maximum frames stepped per wait (`>= 1`).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated replayer.
-    #[must_use]
-    pub fn with_frame_safety_cap(mut self, frames: usize) -> Self {
-        self.set_max_wait_frames(frames.max(1));
-        self
-    }
-
-    /// Configures the target platform and honest execution mode metadata recorded in results.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source replayer.
-    /// - `UiE2ePlatform` - Target platform classification.
-    /// - `UiE2eExecutionMode` - Execution fidelity mode.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated replayer.
-    #[must_use]
-    pub fn with_platform_mode(
-        mut self,
-        platform: UiE2ePlatform,
-        execution_mode: UiE2eExecutionMode,
-    ) -> Self {
-        self.set_platform(platform);
-        self.set_execution_mode(execution_mode);
-        self
-    }
-
-    /// Configures the maximum bounded clean retry count for transient timeout failures (clamped to `UI_E2E_MAX_RETRIES`).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source replayer.
-    /// - `u32` - Maximum retries (`0..=3`).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated replayer.
-    #[must_use]
-    pub fn with_max_retries(mut self, retries: u32) -> Self {
-        self.set_max_retries(retries.min(UI_E2E_MAX_RETRIES));
-        self
-    }
-
-    /// Configures maximum frames stepped while waiting on a `Wait` step in deterministic execution.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source replayer.
-    /// - `usize` - Maximum wait frames (`>= 1`).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated replayer.
-    #[must_use]
-    pub fn with_max_wait_frames(mut self, frames: usize) -> Self {
-        self.set_max_wait_frames(frames.max(1));
-        self
-    }
-
-    /// Registers an in-memory test secret for `secret_ref` lookup during replay.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source replayer.
-    /// - `&str` - Secret reference name.
-    /// - `&str` - Secret value supplied strictly at runtime.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated replayer.
-    #[must_use]
-    pub fn with_secret(mut self, key: &str, value: &str) -> Self {
-        let _: Option<String> = self
-            .get_mut_secrets()
-            .insert(key.to_string(), value.to_string());
-        self
-    }
-
-    /// Registers an in-memory test fixture value for `fixture_ref` lookup during replay.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source replayer.
-    /// - `&str` - Fixture reference name.
-    /// - `&str` - Fixture value.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated replayer.
-    #[must_use]
-    pub fn with_fixture(mut self, key: &str, value: &str) -> Self {
-        let _: Option<String> = self
-            .get_mut_fixtures()
-            .insert(key.to_string(), value.to_string());
         self
     }
 
@@ -2815,10 +2711,10 @@ impl UiE2ePlatformAdapter for HeadlessE2eAdapter {
         run_id: &str,
     ) -> UiE2ePlatformRunReport {
         let Self { app, .. } = self;
-        let headless_replayer: UiE2eReplayer = replayer.clone().with_platform_mode(
-            UiE2ePlatform::Headless,
-            UiE2eExecutionMode::HeadlessSimulated,
-        );
+        let mut headless_replayer: UiE2eReplayer = replayer.clone();
+        let _: &mut UiE2eReplayer = headless_replayer
+            .set_platform(UiE2ePlatform::Headless)
+            .set_execution_mode(UiE2eExecutionMode::HeadlessSimulated);
         let result: UiE2eResultV1 = headless_replayer.replay_once(app, flow, run_id);
         let status: UiE2eAdapterStatus = match result.get_verdict() {
             UiE2eVerdict::Passed => UiE2eAdapterStatus::Pass,
@@ -4106,7 +4002,10 @@ impl UiE2ePlatformAdapter for LivePlatformAiSession {
         }
         let caps: UiE2eAdapterCapabilities = self.capabilities();
         let mode: UiE2eExecutionMode = caps.get_execution_mode();
-        let configured: UiE2eReplayer = replayer.clone().with_platform_mode(target_platform, mode);
+        let mut configured: UiE2eReplayer = replayer.clone();
+        let _: &mut UiE2eReplayer = configured
+            .set_platform(target_platform)
+            .set_execution_mode(mode);
         let result: UiE2eResultV1 = configured.replay_once(self.app_mut(), flow, run_id);
         let status: UiE2eAdapterStatus = match result.get_verdict() {
             UiE2eVerdict::Passed => UiE2eAdapterStatus::Pass,

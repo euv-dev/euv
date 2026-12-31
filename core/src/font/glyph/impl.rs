@@ -252,106 +252,26 @@ impl RasterizedGlyph {
         }
     }
 
-    /// Attaches exact Q28.4 subpixel horizontal advance and horizontal `bearing_x` offset to this glyph.
+    /// Updates exact Q28.4 subpixel horizontal advance and horizontal `bearing_x` offset on this glyph.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Source rasterized glyph.
+    /// - `&Self` - Mutable rasterized glyph.
     /// - `f32` - Exact horizontal advance in physical pixels.
     /// - `i16` - Signed horizontal left-side bearing shift in physical pixels.
     ///
     /// # Returns
     ///
-    /// - `Self` - Updated glyph carrying subpixel advance and bearing metadata.
+    /// - `&mut Self` - Mutable glyph reference for chaining.
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    #[must_use]
-    pub fn with_subpixel_metrics(mut self, advance_px: f32, bearing_x: i16) -> Self {
+    pub fn set_subpixel_metrics(&mut self, advance_px: f32, bearing_x: i16) -> &mut Self {
         let clamped_adv: f32 = if advance_px.is_finite() && advance_px > 0.0 {
             advance_px
         } else {
             0.0
         };
         let q4: u32 = (clamped_adv * GLYPH_ADVANCE_Q4_SCALE).round().max(0.0) as u32;
-        let Self {
-            advance_q4: adv_slot,
-            bearing_x: bearing_slot,
-            ..
-        } = &mut self;
-        *adv_slot = q4;
-        *bearing_slot = bearing_x;
-        self
-    }
-
-    /// Attaches pre-encoded Q28.4 subpixel advance and horizontal `bearing_x` offset to this glyph.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source rasterized glyph.
-    /// - `u32` - Horizontal advance encoded in `1/16 px` units.
-    /// - `i16` - Signed horizontal left-side bearing shift in physical pixels.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated glyph carrying pre-encoded subpixel advance and bearing metadata.
-    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    #[must_use]
-    pub fn with_advance_q4_and_bearing(mut self, advance_q4: u32, bearing_x: i16) -> Self {
-        let Self {
-            advance_q4: adv_slot,
-            bearing_x: bearing_slot,
-            ..
-        } = &mut self;
-        *adv_slot = advance_q4;
-        *bearing_slot = bearing_x;
-        self
-    }
-
-    /// Attaches the physical-pixel distance from the top of this glyph bitmap to its typographic baseline.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source rasterized glyph.
-    /// - `u16` - Distance in physical pixels from bitmap top to typographic baseline.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated glyph carrying baseline alignment metadata.
-    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    #[must_use]
-    pub fn with_baseline_y(mut self, baseline_y: u16) -> Self {
-        let Self {
-            baseline_y: base_slot,
-            ..
-        } = &mut self;
-        *base_slot = baseline_y;
-        self
-    }
-
-    /// Attaches pre-encoded Q28.4 subpixel advance, horizontal `bearing_x`, and `baseline_y` in one call.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source rasterized glyph.
-    /// - `u32` - Horizontal advance encoded in `1/16 px` units.
-    /// - `i16` - Signed horizontal left-side bearing shift in physical pixels.
-    /// - `u16` - Distance in physical pixels from bitmap top to typographic baseline.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated glyph carrying full horizontal and vertical typographic placement metrics.
-    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    #[must_use]
-    pub fn with_metrics(mut self, advance_q4: u32, bearing_x: i16, baseline_y: u16) -> Self {
-        let Self {
-            advance_q4: adv_slot,
-            bearing_x: bearing_slot,
-            baseline_y: base_slot,
-            ..
-        } = &mut self;
-        *adv_slot = advance_q4;
-        *bearing_slot = bearing_x;
-        *base_slot = baseline_y;
-        self
+        self.set_advance_q4(q4).set_bearing_x(bearing_x)
     }
 
     /// Computes the canonical physical-pixel distance from a line box's top edge to its shared typographic baseline.
@@ -430,10 +350,12 @@ impl RasterizedGlyph {
                     let adv_q4: u32 = metric.max(1);
                     let advance: u32 = (adv_q4.saturating_add(8) >> 4).max(1);
                     let payload: Vec<u8> = raw[20..expected_v3].to_vec();
-                    return Some(
-                        Self::new(out_w, out_h, advance, payload)
-                            .with_metrics(adv_q4, bearing_x, baseline_y),
-                    );
+                    let mut glyph: Self = Self::new(out_w, out_h, advance, payload);
+                    let _: &mut Self = glyph
+                        .set_advance_q4(adv_q4)
+                        .set_bearing_x(bearing_x)
+                        .set_baseline_y(baseline_y);
+                    return Some(glyph);
                 }
             }
             let expected_v2: usize = if is_color {
@@ -445,10 +367,9 @@ impl RasterizedGlyph {
                 let adv_q4: u32 = metric.max(1);
                 let advance: u32 = (adv_q4.saturating_add(8) >> 4).max(1);
                 let payload: Vec<u8> = raw[16..expected_v2].to_vec();
-                return Some(
-                    Self::new(out_w, out_h, advance, payload)
-                        .with_advance_q4_and_bearing(adv_q4, bearing_x),
-                );
+                let mut glyph: Self = Self::new(out_w, out_h, advance, payload);
+                let _: &mut Self = glyph.set_advance_q4(adv_q4).set_bearing_x(bearing_x);
+                return Some(glyph);
             }
         }
         if raw.len() == 12 + rgba_needed {

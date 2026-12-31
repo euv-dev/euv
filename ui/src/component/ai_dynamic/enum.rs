@@ -17,6 +17,8 @@ pub enum AiDynamicTone {
     Warning,
     /// Destructive error tone.
     Destructive,
+    /// Caller-defined custom hex RGB accent tone (`0xRRGGBB`).
+    Custom(u32),
 }
 
 /// Visual emphasis variant for `AiDynamicNode::Button`.
@@ -36,6 +38,8 @@ pub enum AiDynamicButtonVariant {
     Ghost,
     /// High-contrast destructive action button.
     Destructive,
+    /// Caller-defined custom filled button using packed hex RGB color (`0xRRGGBB`).
+    Custom(u32),
 }
 
 /// Typography emphasis style for `AiDynamicNode::Text`.
@@ -55,6 +59,15 @@ pub enum AiDynamicTextStyle {
     Mono,
     /// Inline code pill text.
     Code,
+    /// Caller-defined custom typography parameters (`size_px`, `bold`, `mono`).
+    Custom {
+        /// Font size in logical pixels (clamped to `>= 8`).
+        size_px: u16,
+        /// Enables semi-bold weight when `true`.
+        bold: bool,
+        /// Selects monospace font family when `true`.
+        mono: bool,
+    },
 }
 
 /// Series visualization kind for `AiDynamicNode::Chart` powered by `EuvEChart`.
@@ -70,6 +83,13 @@ pub enum AiDynamicChartKind {
     Line,
     /// Smooth gradient-filled area series.
     Area,
+    /// Caller-defined custom series styling with smoothing and fill opacity percentage (`0..=100`).
+    Custom {
+        /// Enables smooth Catmull-Rom curve interpolation when `true`.
+        smooth: bool,
+        /// Area fill opacity percentage in `0..=100` (`0` disables area fill).
+        area_opacity_pct: u8,
+    },
 }
 
 /// Cross-axis alignment preset for `Column` and `Row` containers.
@@ -173,6 +193,23 @@ pub enum AiDynamicHostEvent {
         permission: String,
         /// User-facing privacy rationale string.
         rationale: String,
+    },
+    /// Request to execute an async HTTP(S) fetch (`AiDynamicOp::HttpFetch`) writing parsed JSON or text into reactive state.
+    HttpFetch {
+        /// Validated `http://` or `https://` target URL.
+        url: String,
+        /// Normalized uppercase HTTP method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`).
+        method: String,
+        /// Optional evaluated request body string.
+        body: Option<String>,
+        /// Evaluated HTTP request headers.
+        headers: BTreeMap<String, String>,
+        /// Destination reactive state key storing parsed JSON or plain-text response.
+        target_key: String,
+        /// Optional reactive state key storing error diagnostics.
+        error_key: String,
+        /// Optional boolean reactive state key set to `true` while in flight and `false` on completion.
+        loading_key: String,
     },
 }
 
@@ -444,6 +481,28 @@ pub enum AiDynamicOp {
         /// User-facing privacy rationale template.
         #[serde(default)]
         rationale: String,
+    },
+    /// Performs an async HTTP(S) request via native worker thread or browser `window.fetch`, writing parsed JSON (or text fallback) into `state[target_key]` and errors into `state[error_key]` (sandbox-gated by `allow_host_actions`).
+    HttpFetch {
+        /// Expression or template evaluating to the `http://` or `https://` target URL.
+        url_expr: String,
+        /// Optional HTTP method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`; defaults to `GET`).
+        #[serde(default)]
+        method: String,
+        /// Optional expression evaluating to the request body (JSON objects/arrays are serialized automatically).
+        #[serde(default)]
+        body_expr: String,
+        /// Optional request headers whose values support template interpolation.
+        #[serde(default)]
+        headers: BTreeMap<String, String>,
+        /// Destination state key populated with parsed JSON or plain-text response.
+        target_key: String,
+        /// Optional state key cleared on start and populated with an error string on failure.
+        #[serde(default)]
+        error_key: String,
+        /// Optional boolean state key set to `true` while in flight and `false` upon completion.
+        #[serde(default)]
+        loading_key: String,
     },
 }
 

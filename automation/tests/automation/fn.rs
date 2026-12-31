@@ -136,9 +136,10 @@ fn dev_bridge_public_api_avoids_current_thread_runtime_panics() {
         .unwrap();
     runtime.block_on(async {
         let (mut app, _, _): (App, Signal<i32>, Signal<String>) = mount_test_app();
-        let mut bridge: DevAutomationBridge = DevAutomationBridge::start_read_only("127.0.0.1:0")
-            .with_read_only_default(true)
-            .with_app_scope("current-thread");
+        let mut bridge: DevAutomationBridge = DevAutomationBridge::start_read_only("127.0.0.1:0");
+        let _: &mut DevAutomationBridge = bridge
+            .set_read_only_default(true)
+            .set_app_scope("current-thread");
         let session: DevBridgeSession = bridge.issue_session(
             "current-thread-session",
             "current-thread-token",
@@ -756,8 +757,8 @@ fn dev_bridge_enforces_loopback_session_capabilities_and_coalesced_observations(
             DevAutomationBridge::start_read_only("0.0.0.0:0");
         assert!(rejected_non_loopback.bound_address().is_none());
         let clock: Arc<AtomicU64> = Arc::new(AtomicU64::new(1_000));
-        let mut bridge: DevAutomationBridge = DevAutomationBridge::start_read_only("127.0.0.1:0")
-            .with_session_clock(Arc::clone(&clock));
+        let mut bridge: DevAutomationBridge = DevAutomationBridge::start_read_only("127.0.0.1:0");
+        let _: &mut DevAutomationBridge = bridge.set_session_clock(Arc::clone(&clock));
         let addr: String = bridge.bound_address().unwrap().to_string();
         let ro_session: DevBridgeSession =
             bridge.issue_session("sess-ro", "tok-ro-1", DevBridgeCapability::ReadOnly, 60);
@@ -965,8 +966,8 @@ fn test_dev_bridge_config_and_batch_http_endpoints() {
                 Err(format!("Unknown key: {key}"))
             })
             .on_get_config(move |_keys: &[String]| json!({ "route": route_sig.get_untracked() }));
-        let mut bridge: DevAutomationBridge =
-            DevAutomationBridge::start_read_only("127.0.0.1:0").with_hooks(hooks);
+        let mut bridge: DevAutomationBridge = DevAutomationBridge::start_read_only("127.0.0.1:0");
+        let _: &mut DevAutomationBridge = bridge.set_hooks(Some(hooks));
         let addr: String = bridge.bound_address().unwrap().to_string();
         let _: DevBridgeSession =
             bridge.issue_session("act-cfg", "tok-cfg-act", DevBridgeCapability::ReadAndAct, 0);

@@ -68,6 +68,8 @@ pub enum EuvChartSymbol {
     Diamond,
     /// Teardrop map pin marker.
     Pin,
+    /// Caller-defined vector marker specified as an SVG path string in `0..=16` viewBox units.
+    Custom(&'static str),
 }
 
 /// Step-line interpolation mode matching Apache ECharts `series-line.step`.

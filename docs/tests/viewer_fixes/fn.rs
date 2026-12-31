@@ -4205,10 +4205,11 @@ fn docs_viewer_persists_theme_scheme_and_follows_system_color_scheme_across_rest
         .set_render(RenderConfig::software());
     let platform1: HeadlessPlatform = {
         let mut item_val: HeadlessPlatform = HeadlessPlatform::default();
-        let _: &mut HeadlessPlatform = item_val.set_storage(shared_storage.clone());
+        let _: &mut HeadlessPlatform = item_val
+            .set_storage(shared_storage.clone())
+            .set_theme(ThemeMode::Light);
         item_val
-    }
-    .with_system_dark_mode(false);
+    };
     let mut app1: App = App::with_platform(cfg1, Box::new(platform1)).expect("docs app1");
     let tokens1: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let state1: DocsViewerState = DocsViewerState::new(
@@ -4269,10 +4270,11 @@ fn docs_viewer_persists_theme_scheme_and_follows_system_color_scheme_across_rest
         .set_render(RenderConfig::software());
     let platform2: HeadlessPlatform = {
         let mut item_val: HeadlessPlatform = HeadlessPlatform::default();
-        let _: &mut HeadlessPlatform = item_val.set_storage(shared_storage);
+        let _: &mut HeadlessPlatform = item_val
+            .set_storage(shared_storage)
+            .set_theme(ThemeMode::Light);
         item_val
-    }
-    .with_system_dark_mode(false);
+    };
     let mut app2: App = App::with_platform(cfg2, Box::new(platform2)).expect("docs app2");
     let tokens2: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let state2: DocsViewerState = DocsViewerState::new(

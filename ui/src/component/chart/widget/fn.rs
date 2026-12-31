@@ -216,6 +216,9 @@ pub(crate) fn draw_chart_toolbox_icon(
         ChartToolboxIcon::ExitFullscreen => {
             draw_fullscreen_collapse_icon(bounds, display_list, color);
         }
+        ChartToolboxIcon::Custom(svg_path) => {
+            draw_euv_icon(EuvIconName::Custom(svg_path), bounds, display_list, color);
+        }
     }
 }
 

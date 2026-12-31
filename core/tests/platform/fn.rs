@@ -255,8 +255,8 @@ fn headless_platform_reports_high_refresh_and_handles_fullscreen_command() {
         PlatformKind::Android,
         3.0,
         SafeAreaInsets::new(48.0, 0.0, 24.0, 0.0),
-    )
-    .with_refresh_rate_hz(144.0);
+    );
+    let _: &mut HeadlessPlatform = plat.set_refresh_rate_hz(144.0);
     assert!((plat.display_refresh_rate_hz() - 144.0).abs() < 0.01);
     let config_spec: WindowConfig = WindowConfig::default();
     let state: WindowState = plat.create_window(&config_spec).unwrap();
@@ -409,14 +409,13 @@ fn fifty_cycle_same_process_exit_reenter_keeps_sessions_and_ui_interactive() {
             .set_render(RenderConfig::software());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let backend: Box<dyn PlatformBackend> = Box::new(
-            HeadlessPlatform::emulating(
-                PlatformKind::Android,
-                3.0,
-                SafeAreaInsets::new(48.0, 0.0, 24.0, 0.0),
-            )
-            .with_refresh_rate_hz(120.0),
+        let mut headless: HeadlessPlatform = HeadlessPlatform::emulating(
+            PlatformKind::Android,
+            3.0,
+            SafeAreaInsets::new(48.0, 0.0, 24.0, 0.0),
         );
+        let _: &mut HeadlessPlatform = headless.set_refresh_rate_hz(120.0);
+        let backend: Box<dyn PlatformBackend> = Box::new(headless);
         let mut app: App = App::with_platform(config_spec, backend).unwrap();
         let _: NodeId = app.mount(move || {
             let mut ctx: Context = current_context();
@@ -537,10 +536,10 @@ fn ultra_high_refresh_240hz_360hz_480hz_pacing_and_smooth_scroll_have_zero_ceili
     win.set_size(400, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(360.0),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = headless.set_refresh_rate_hz(360.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let mut app: App = App::with_platform(config_spec, backend).unwrap();
     assert!((app.display_refresh_rate_hz() - 360.0).abs() < 0.1);
     assert!((app.target_hz() - 360.0).abs() < 0.1);
@@ -3351,10 +3350,11 @@ fn platform_backends_persist_preferences_and_emit_system_dark_mode_changes() {
     let shared_storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
     let mut headless_a: HeadlessPlatform = {
         let mut item_val: HeadlessPlatform = HeadlessPlatform::default();
-        let _: &mut HeadlessPlatform = item_val.set_storage(shared_storage.clone());
+        let _: &mut HeadlessPlatform = item_val
+            .set_storage(shared_storage.clone())
+            .set_theme(ThemeMode::Dark);
         item_val
-    }
-    .with_system_dark_mode(true);
+    };
     assert!(headless_a.system_prefers_dark());
     headless_a.set_system_dark_mode(true);
     assert!(headless_a.poll_events().is_empty());
@@ -7175,4 +7175,74 @@ fn linux_x11_xdnd_missing_syms_and_property_guards() {
             WindowEvent::System(SystemEvent::Terminate),
         ]
     );
+}
+
+#[test]
+fn web_runtime_queue_error_tracker_and_speech_bridge_contracts() {
+    let mut queue: WebDeferredEventQueue = WebDeferredEventQueue::default();
+    assert!(queue.is_empty());
+    for idx in 0..(WEB_DEFERRED_EVENT_CAP + 4) {
+        queue.push(WebDeferredEvent::TextInput(format!("ev-{idx}")));
+    }
+    assert_eq!(queue.len(), WEB_DEFERRED_EVENT_CAP);
+    assert_eq!(queue.dropped_overflow_count(), 4);
+    let mut drained: Vec<WebDeferredEvent> = Vec::new();
+    let drained_count: usize = queue.drain_into(&mut drained);
+    assert_eq!(drained_count, WEB_DEFERRED_EVENT_CAP);
+    assert!(queue.is_empty());
+    assert_eq!(
+        drained.first(),
+        Some(&WebDeferredEvent::TextInput("ev-4".to_string()))
+    );
+    let mut tracker: WebFrameErrorTracker = WebFrameErrorTracker::default();
+    assert!(!tracker.is_backoff_active(1000.0));
+    let first: u32 = tracker.record_error(1000.0);
+    assert_eq!(first, 1);
+    assert!(WebFrameErrorTracker::should_log_error(first));
+    assert!(tracker.is_backoff_active(1050.0));
+    assert!(!tracker.is_backoff_active(1100.0));
+    for step in 2..=WEB_FRAME_ERROR_BACKOFF_CAP {
+        let cnt: u32 = tracker.record_error(1000.0 + f64::from(step) * 5000.0);
+        assert_eq!(cnt, step);
+    }
+    assert!(tracker.is_paused_at_cap());
+    assert!(tracker.is_backoff_active(tracker.get_next_retry_ms() + 100.0));
+    assert!(!tracker.try_recover_on_wakeup(tracker.get_next_retry_ms() - 1.0));
+    assert!(tracker.try_recover_on_wakeup(tracker.get_next_retry_ms()));
+    assert!(!tracker.is_paused_at_cap());
+    assert_eq!(tracker.get_consecutive_errors(), 0);
+    let err_slot: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    let err_cb_slot: Rc<RefCell<Option<String>>> = Rc::clone(&err_slot);
+    let started: bool = WebSpeechBridge::web_speech_start_continuous_stt_with_error(
+        "en-US",
+        Rc::new(|_txt: String, _is_final: bool| {}),
+        Rc::new(move |reason: String| {
+            *err_cb_slot.borrow_mut() = Some(reason);
+        }),
+    );
+    assert!(!started);
+    assert_eq!(
+        err_slot.borrow().as_deref(),
+        Some("speech_recognition_unavailable")
+    );
+    WebSpeechBridge::web_speech_stop();
+}
+
+#[test]
+fn secure_storage_and_bg_task_report_honest_os_backing() {
+    let mut vault: SecureStorage =
+        SecureStorage::with_master_key("os-backing-test".to_string(), [7u8; 32]);
+    assert!(!vault.is_os_backed());
+    vault.set("tok", b"secret", 10).expect("set secret");
+    let mut sched: BackgroundTaskScheduler = BackgroundTaskScheduler::default();
+    assert!(!sched.is_os_backed());
+    let task_id: u64 = sched
+        .schedule_once("sync-job".to_string(), BackgroundTaskPolicy::default(), 50)
+        .expect("schedule task");
+    let handled: bool = SystemCapabilities::dispatch_native_action("keychain", "set", "tok");
+    assert_eq!(vault.is_os_backed(), handled);
+    let bg_handled: bool =
+        SystemCapabilities::dispatch_native_action("bg_task", "schedule", "sync-job");
+    assert_eq!(sched.is_os_backed(), bg_handled);
+    assert!(sched.cancel(task_id));
 }

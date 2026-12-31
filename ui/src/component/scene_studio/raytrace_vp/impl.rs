@@ -42,9 +42,9 @@ impl RaytraceViewportRuntime {
         let (_, yaw, pitch, dist, _): (Vec3, f32, f32, f32, f32) = default_raytrace_orbit(preset);
         let mut svgf: SvgfConfig = SvgfConfig::default();
         svgf.set_demodulate_albedo(true);
-        let mut cfg: RaytraceConfig =
-            RaytraceConfig::new(safe_w, safe_h).with_tile_size(RT_VP_TILE_SIZE);
+        let mut cfg: RaytraceConfig = RaytraceConfig::new(safe_w, safe_h);
         let _: &mut RaytraceConfig = cfg
+            .set_tile_size(RT_VP_TILE_SIZE)
             .set_integrator(integrator)
             .set_svgf(svgf)
             .set_enable_denoiser(denoiser);

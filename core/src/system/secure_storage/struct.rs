@@ -88,4 +88,9 @@ pub struct SecureStorage {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) cache_misses: u64,
+    /// Whether the most recent OS keychain dispatch was accepted by an active native OS bridge.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) os_backed: bool,
 }

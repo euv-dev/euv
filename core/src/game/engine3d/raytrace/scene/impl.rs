@@ -1553,54 +1553,6 @@ impl Default for RaytraceSceneBuilder {
 
 /// Fluent scene assembly helpers and curated presets (Cornell Box, Glass Gallery, Lit Outdoor) for `RaytraceSceneBuilder`.
 impl RaytraceSceneBuilder {
-    /// Configures the camera on the scene under construction.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Builder value.
-    /// - `RtCamera` - Camera configuration.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated builder.
-    #[must_use]
-    pub fn with_camera(mut self, camera: RtCamera) -> Self {
-        self.get_mut_scene().set_camera(camera);
-        self
-    }
-
-    /// Configures the background environment dome on the scene under construction.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Builder value.
-    /// - `RtEnvironment` - Environment dome.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated builder.
-    #[must_use]
-    pub fn with_environment(mut self, environment: RtEnvironment) -> Self {
-        self.get_mut_scene().set_environment(environment);
-        self
-    }
-
-    /// Adds a light emitter to the scene under construction.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Builder value.
-    /// - `RtLight` - Physical light emitter.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated builder.
-    #[must_use]
-    pub fn with_light(mut self, light: RtLight) -> Self {
-        let _: usize = self.get_mut_scene().add_light(light);
-        self
-    }
-
     /// Finalizes the scene, rebuilding the TLAS and returning the completed `RaytraceScene`.
     ///
     /// # Arguments

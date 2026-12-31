@@ -1270,20 +1270,20 @@ impl EuvNotification {
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(card, dirty_l | DIRTY_PAINT);
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    card,
-                                    Point::new(tx, ty),
-                                    Point::new(0.0, 0.0),
-                                    op,
-                                    1.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    false,
-                                )
-                                .with_scale(scale_factor, 1.0)
-                                .set_easing(MOTION_EASE_ENTER)
-                                .to_owned(),
+                            let mut enter_tr: NodeTransition = NodeTransition::slide_fade(
+                                card,
+                                Point::new(tx, ty),
+                                Point::new(0.0, 0.0),
+                                op,
+                                1.0,
+                                motion_duration(MOTION_STANDARD_SECS),
+                                false,
                             );
+                            let _: &mut NodeTransition = enter_tr
+                                .set_from_scale(scale_factor.clamp(0.05, 4.0))
+                                .set_to_scale(1.0)
+                                .set_easing(MOTION_EASE_ENTER);
+                            tree.start_transition(enter_tr);
                         },
                         (),
                     );
@@ -1311,20 +1311,20 @@ impl EuvNotification {
                                     .set_pointer_events(PointerEvents::None);
                                 tree.mark_dirty(card, DIRTY_PAINT);
                             }
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    card,
-                                    Point::new(tx, ty),
-                                    Point::new(36.0, 0.0),
-                                    op,
-                                    0.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    true,
-                                )
-                                .with_scale(dpi_scale, 0.96)
-                                .set_easing(MOTION_EASE_EXIT)
-                                .to_owned(),
+                            let mut exit_tr: NodeTransition = NodeTransition::slide_fade(
+                                card,
+                                Point::new(tx, ty),
+                                Point::new(36.0, 0.0),
+                                op,
+                                0.0,
+                                motion_duration(MOTION_STANDARD_SECS),
+                                true,
                             );
+                            let _: &mut NodeTransition = exit_tr
+                                .set_from_scale(dpi_scale.clamp(0.05, 4.0))
+                                .set_to_scale(0.96)
+                                .set_easing(MOTION_EASE_EXIT);
+                            tree.start_transition(exit_tr);
                         },
                         (),
                     );

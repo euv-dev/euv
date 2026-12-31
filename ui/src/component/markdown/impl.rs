@@ -93,7 +93,7 @@ impl EuvCodeLanguage {
     /// - `CodeLang` - Pre-resolved syntax tokenizer language.
     #[inline(always)]
     #[must_use]
-    pub fn to_code_lang(&self) -> CodeLang {
+    pub(crate) fn to_code_lang(&self) -> CodeLang {
         match self {
             Self::Rust => CodeLang::Rust,
             Self::Diff => CodeLang::Diff,
@@ -603,7 +603,7 @@ impl CodeBlockVirtualIndex {
     ///
     /// - `Self` - Indexed virtual code table with initial checkpoint at line `0`.
     #[must_use]
-    pub fn new(code: Rc<str>, lang: CodeLang) -> Self {
+    pub(crate) fn new(code: Rc<str>, lang: CodeLang) -> Self {
         let bytes: &[u8] = code.as_bytes();
         let est_lines: usize = (bytes.len() / 32).max(1);
         let mut line_ranges: Vec<(usize, usize)> = Vec::with_capacity(est_lines);
@@ -2245,6 +2245,7 @@ impl EuvCodeBlock {
                     eager_rows_opt.unwrap_or_default();
                 mount_code_split_body_in_tree(
                     tree,
+                    ctx.get_scene().downgrade(),
                     eva,
                     (gutter_w, show_nums, select_mode, fill_parent_height),
                     (gutter_nodes, code_nodes),
@@ -7923,7 +7924,7 @@ impl EuvMarkdown {
     /// # Arguments
     ///
     /// - `&str` - Source line to tokenize.
-    /// - `CodeLang` - Pre-resolved language hint.
+    /// - `&EuvCodeLanguage` - Source language identifier.
     /// - `&mut CodeTokenizerState` - Mutable cross-line tokenizer state.
     ///
     /// # Returns
@@ -7932,25 +7933,25 @@ impl EuvMarkdown {
     #[must_use]
     pub fn tokenize_code_line_stateful(
         line: &str,
-        lang: CodeLang,
+        lang: &EuvCodeLanguage,
         state: &mut CodeTokenizerState,
     ) -> Vec<CodeSpan> {
-        tokenize_code_line_stateful(line, lang, state)
+        tokenize_code_line_stateful(line, lang.to_code_lang(), state)
     }
 
-    /// Tokenizes a single source-code line into coalesced syntax-highlighted `CodeSpan` runs using a pre-resolved `CodeLang`.
+    /// Tokenizes a single source-code line into coalesced syntax-highlighted `CodeSpan` runs using an `EuvCodeLanguage`.
     ///
     /// # Arguments
     ///
     /// - `&str` - Source line to tokenize.
-    /// - `CodeLang` - Pre-resolved language hint.
+    /// - `&EuvCodeLanguage` - Source language identifier.
     ///
     /// # Returns
     ///
     /// - `Vec<CodeSpan>` - Contiguous coalesced syntax-classified spans covering the full line.
     #[must_use]
-    pub fn tokenize_code_line_with_lang(line: &str, lang: CodeLang) -> Vec<CodeSpan> {
-        tokenize_code_line_with_lang(line, lang)
+    pub fn tokenize_code_line_with_lang(line: &str, lang: &EuvCodeLanguage) -> Vec<CodeSpan> {
+        tokenize_code_line_with_lang(line, lang.to_code_lang())
     }
 
     /// Tokenizes a single source-code line into syntax-highlighted `CodeSpan` runs for VS Code Eva theming.

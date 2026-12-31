@@ -1127,7 +1127,7 @@ fn diff_viewer_uses_eva_code_theme_and_vscode_syntax_word_intersection() {
         EuvDiffViewer::intersect_diff_syntax_and_words(
             "let count: u32 = 42;",
             new_words.as_slice(),
-            CodeLang::Rust,
+            &EuvCodeLanguage::Rust,
         );
     let joined: String = intersected
         .iter()
@@ -3287,5 +3287,47 @@ fn json_tree_virtualizes_large_payloads_and_exposes_tree_item_a11y() {
         has_deep_key,
         "scrolling virtualized EuvJsonTree by 2800px must materialize row k_100"
     );
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn streaming_chinese_formatted_paragraph_never_panics_on_utf8_char_boundaries() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut config: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config
+        .set_window(WindowConfig::default().set_size(800, 600).clone())
+        .set_mode(AppMode::Headless);
+    let mut app: App = App::new(config).expect("headless app");
+    let content_sig: Signal<String> = Signal::new(String::new());
+    let streaming_sig: Signal<bool> = Signal::new(true);
+    let root_id: NodeId =
+        app.mount(move || EuvStreamingMarkdown::new(content_sig, streaming_sig, tokens).mount());
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let full_text: &str = "**你好**，我在听。今天想聊点什么？比如 `Rust` 渲染、**多字节中文分段**与 `UTF-8` 边界安全！";
+    let mut acc: String = String::new();
+    for ch in full_text.chars() {
+        acc.push(ch);
+        let _: bool = content_sig.set(acc.clone());
+        let _: FrameStats = app.step_frame().expect("stream step");
+    }
+    let _: bool = content_sig.set("**你好**，我在听。今天想聊点什么？".to_string());
+    let _: FrameStats = app.step_frame().expect("prefix shrink step");
+    let _: bool = content_sig
+        .set("**你好**，我在听。今天想聊点什么？试试 `euv` 流式 **Markdown** 渲染。".to_string());
+    let _: FrameStats = app.step_frame().expect("inline transition step");
+    let _: bool = streaming_sig.set(false);
+    let _: FrameStats = app.step_frame().expect("finish stream");
+    let rendered: String = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            collect_all_scene_texts(tree, root_id, &mut out);
+            out.join("")
+        },
+        String::new(),
+    );
+    assert!(rendered.contains("你好"));
+    assert!(rendered.contains("今天想聊点什么？"));
+    assert!(rendered.contains("Markdown"));
     ReactiveRuntime::reset();
 }

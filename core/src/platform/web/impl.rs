@@ -128,7 +128,7 @@ impl WebPlatform {
         false
     }
 
-    /// Returns the active browser graphics context tier (`WebGpu`, `WebGl2`, or `Canvas2d`) for `id`.
+    /// Returns the active browser graphics context tier (`WebGl2` or `Canvas2d`) for `id`.
     ///
     /// # Arguments
     ///
@@ -1941,6 +1941,30 @@ impl WebPlatform {
         let cursor: String = web_read_canvas_cursor_style(canvas);
         let rect: DomRect = canvas.get_bounding_client_rect();
         web_sync_canvas_css_geometry(canvas, &cursor, rect.width(), rect.height(), None)
+    }
+
+    /// Starts continuous browser speech recognition (`SpeechRecognition` / `webkitSpeechRecognition`) forwarding transcripts and explicit `onerror` diagnostics.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - BCP-47 language tag (e.g. `"en-US"` or `"zh-CN"`).
+    /// - `Rc<dyn Fn(String, bool)>` - Result callback invoked with `(transcript, is_final)`.
+    /// - `Rc<dyn Fn(String)>` - Error callback invoked with the browser `SpeechRecognitionErrorEvent.error` reason.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when browser speech recognition started cleanly.
+    pub fn web_speech_start_continuous_stt_with_error(
+        lang: &str,
+        on_result: Rc<dyn Fn(String, bool)>,
+        on_error: Rc<dyn Fn(String)>,
+    ) -> bool {
+        WebSpeechBridge::web_speech_start_continuous_stt_with_error(lang, on_result, on_error)
+    }
+
+    /// Stops any active browser continuous speech recognition session and releases its JS closures.
+    pub fn web_speech_stop() {
+        WebSpeechBridge::web_speech_stop();
     }
 }
 
