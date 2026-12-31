@@ -827,14 +827,16 @@ impl EuvRouterOutlet {
                 ));
             tree.mark_dirty(wrapper, DIRTY_PAINT);
         }
-        let mut transition: NodeTransition = NodeTransition::for_node(wrapper)
-            .with_duration(dur)
-            .with_opacity(0.0, 1.0)
-            .with_offset(
-                Point::new(0.0, ROUTER_NON_MOBILE_ENTER_Y_PX),
-                Point::new(0.0, 0.0),
-            );
-        let _: &mut NodeTransition = transition.set_easing(MOTION_EASE_ENTER);
+        let mut transition: NodeTransition = NodeTransition::for_node(wrapper);
+        let _: &mut NodeTransition = transition
+            .set_duration(dur.max(0.016))
+            .set_from_opacity(0.0)
+            .set_to_opacity(1.0)
+            .set_from_tx(0.0)
+            .set_from_ty(ROUTER_NON_MOBILE_ENTER_Y_PX)
+            .set_to_tx(0.0)
+            .set_to_ty(0.0)
+            .set_easing(MOTION_EASE_ENTER);
         tree.start_transition(transition);
     }
 
@@ -1821,18 +1823,17 @@ impl EuvRouterOutlet {
                                             computed_style_primary.get_mut_paint().set_opacity(1.0);
                                         }
                                         tree.mark_dirty(tid, DIRTY_LAYOUT | DIRTY_PAINT);
-                                        tree.start_transition(
-                                            NodeTransition::fade(
-                                                tid,
-                                                1.0,
-                                                0.0,
-                                                motion_duration(MOTION_STANDARD_SECS),
-                                                true,
-                                            )
-                                            .with_delay(DOUBLE_BACK_TOAST_HOLD_SECS)
-                                            .set_easing(MOTION_EASE_EXIT)
-                                            .to_owned(),
+                                        let mut fade_tr: NodeTransition = NodeTransition::fade(
+                                            tid,
+                                            1.0,
+                                            0.0,
+                                            motion_duration(MOTION_STANDARD_SECS),
+                                            true,
                                         );
+                                        let _: &mut NodeTransition = fade_tr
+                                            .set_delay(DOUBLE_BACK_TOAST_HOLD_SECS)
+                                            .set_easing(MOTION_EASE_EXIT);
+                                        tree.start_transition(fade_tr);
                                     },
                                     (),
                                 );
@@ -2325,9 +2326,14 @@ impl EuvRouterOutlet {
                                     )
                                     .set_easing(MOTION_EASE_EXIT)
                                 } else {
-                                    *NodeTransition::route_enter(hit.wrapper)
-                                        .with_duration(motion_duration(MOTION_EMPHASIZED_SECS))
-                                        .set_easing(MOTION_EASE_ENTER)
+                                    let mut enter_tr: NodeTransition =
+                                        NodeTransition::route_enter(hit.wrapper);
+                                    let _: &mut NodeTransition = enter_tr
+                                        .set_duration(
+                                            motion_duration(MOTION_EMPHASIZED_SECS).max(0.016),
+                                        )
+                                        .set_easing(MOTION_EASE_ENTER);
+                                    enter_tr
                                 };
                                 tree.start_transition(transform_val);
                             }
@@ -2695,9 +2701,14 @@ impl EuvRouterOutlet {
                                         )
                                         .set_easing(MOTION_EASE_EXIT)
                                     } else {
-                                        *NodeTransition::route_enter(hit.wrapper)
-                                            .with_duration(motion_duration(MOTION_EMPHASIZED_SECS))
-                                            .set_easing(MOTION_EASE_ENTER)
+                                        let mut enter_tr: NodeTransition =
+                                            NodeTransition::route_enter(hit.wrapper);
+                                        let _: &mut NodeTransition = enter_tr
+                                            .set_duration(
+                                                motion_duration(MOTION_EMPHASIZED_SECS).max(0.016),
+                                            )
+                                            .set_easing(MOTION_EASE_ENTER);
+                                        enter_tr
                                     };
                                     tree.start_transition(object_transform);
                                 }
@@ -2804,9 +2815,14 @@ impl EuvRouterOutlet {
                                 )
                                 .set_easing(MOTION_EASE_EXIT)
                             } else {
-                                *NodeTransition::route_enter(wrapper)
-                                    .with_duration(motion_duration(MOTION_EMPHASIZED_SECS))
-                                    .set_easing(MOTION_EASE_ENTER)
+                                let mut enter_tr: NodeTransition =
+                                    NodeTransition::route_enter(wrapper);
+                                let _: &mut NodeTransition = enter_tr
+                                    .set_duration(
+                                        motion_duration(MOTION_EMPHASIZED_SECS).max(0.016),
+                                    )
+                                    .set_easing(MOTION_EASE_ENTER);
+                                enter_tr
                             };
                             scene.start_transition(transform_val_primary);
                         }

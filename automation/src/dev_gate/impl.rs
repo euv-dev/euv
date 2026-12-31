@@ -1803,54 +1803,35 @@ impl DevAutomationBridge {
         }
     }
 
-    /// Attaches host-application telemetry and interactive control hooks fluently.
+    /// Lazily constructs and attaches host-application hooks only when `devtools` is active on native targets.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Source dev bridge.
-    /// - `AiAppHooks` - Host route/theme/game callbacks.
+    /// - `&Self` - Mutable dev bridge.
+    /// - `F` - Lazy hook builder closure evaluated under native `devtools` / debug builds.
     ///
     /// # Returns
     ///
-    /// - `Self` - Updated dev bridge.
-    #[must_use]
-    pub fn with_hooks(mut self, hooks: AiAppHooks) -> Self {
-        let Self { hooks: slot, .. } = &mut self;
-        *slot = Some(hooks);
-        self
-    }
-
-    /// Lazily constructs and attaches host-application hooks only when `devtools` is enabled (zero-cost no-op in default production builds).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source dev bridge.
-    /// - `F` - Lazy hook builder closure evaluated only under `devtools`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated dev bridge.
-    #[must_use]
-    pub fn with_hooks_builder<F>(self, build: F) -> Self
+    /// - `&mut Self` - Mutable bridge reference for chaining.
+    pub fn set_hooks_builder<F>(&mut self, build: F) -> &mut Self
     where
         F: FnOnce() -> AiAppHooks,
     {
-        self.with_hooks(build())
+        self.set_hooks(Some(build()))
     }
 
     /// Enables or disables read-only default enforcement for mutating action endpoints.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Source dev bridge.
+    /// - `&Self` - Mutable dev bridge.
     /// - `bool` - When `true`, mutating actions require a valid `ReadAndAct` session token.
     ///
     /// # Returns
     ///
-    /// - `Self` - Updated dev bridge.
-    #[must_use]
-    pub fn with_read_only_default(self, read_only: bool) -> Self {
-        let Self { security, .. } = &self;
+    /// - `&mut Self` - Mutable bridge reference for chaining.
+    pub fn set_read_only_default(&mut self, read_only: bool) -> &mut Self {
+        let Self { security, .. } = self;
         if let Some(mut guard) = SafeSync::rwlock_write(security) {
             guard.read_only_default = read_only;
         }
@@ -1861,15 +1842,14 @@ impl DevAutomationBridge {
     ///
     /// # Arguments
     ///
-    /// - `Self` - Source dev bridge.
+    /// - `&Self` - Mutable dev bridge.
     /// - `&str` - Target application scope identifier.
     ///
     /// # Returns
     ///
-    /// - `Self` - Updated dev bridge.
-    #[must_use]
-    pub fn with_app_scope(self, scope: &str) -> Self {
-        let Self { security, .. } = &self;
+    /// - `&mut Self` - Mutable bridge reference for chaining.
+    pub fn set_app_scope(&mut self, scope: &str) -> &mut Self {
+        let Self { security, .. } = self;
         if let Some(mut guard) = SafeSync::rwlock_write(security) {
             guard.app_scope = scope.to_string();
         }
@@ -1880,15 +1860,14 @@ impl DevAutomationBridge {
     ///
     /// # Arguments
     ///
-    /// - `Self` - Source dev bridge.
+    /// - `&Self` - Mutable dev bridge.
     /// - `Arc<AtomicU64>` - Injectable millisecond clock.
     ///
     /// # Returns
     ///
-    /// - `Self` - Updated dev bridge.
-    #[must_use]
-    pub fn with_session_clock(self, clock_ms: Arc<AtomicU64>) -> Self {
-        let Self { security, .. } = &self;
+    /// - `&mut Self` - Mutable bridge reference for chaining.
+    pub fn set_session_clock(&mut self, clock_ms: Arc<AtomicU64>) -> &mut Self {
+        let Self { security, .. } = self;
         if let Some(mut guard) = SafeSync::rwlock_write(security) {
             guard.clock_ms = Some(clock_ms);
         }
@@ -2334,81 +2313,76 @@ impl DevAutomationBridge {
         Self
     }
 
-    /// Zero-cost no-op hook attachment in release builds.
+    /// Zero-cost no-op hook setter matching the derived `Setter` signature in release and WebAssembly builds.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Bridge stub.
-    /// - `AiAppHooks` - Ignored hooks.
+    /// - `&Self` - Mutable bridge stub.
+    /// - `Option<AiAppHooks>` - Ignored hooks.
     ///
     /// # Returns
     ///
-    /// - `Self` - Zero-sized bridge stub.
-    #[must_use]
-    pub fn with_hooks(self, _hooks: AiAppHooks) -> Self {
+    /// - `&mut Self` - Mutable bridge stub for chaining.
+    pub fn set_hooks(&mut self, _hooks: Option<AiAppHooks>) -> &mut Self {
         self
     }
 
-    /// Zero-cost no-op lazy hook builder in default production and WebAssembly builds (never evaluates `build`).
+    /// Zero-cost no-op lazy hook builder in release and WebAssembly builds.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Bridge stub.
-    /// - `F` - Ignored lazy hook builder closure.
+    /// - `&Self` - Mutable bridge stub.
+    /// - `F` - Ignored hook builder closure.
     ///
     /// # Returns
     ///
-    /// - `Self` - Zero-sized bridge stub.
-    #[must_use]
-    pub fn with_hooks_builder<F>(self, _build: F) -> Self
+    /// - `&mut Self` - Mutable bridge stub for chaining.
+    pub fn set_hooks_builder<F>(&mut self, _build: F) -> &mut Self
     where
         F: FnOnce() -> AiAppHooks,
     {
         self
     }
 
-    /// Zero-cost no-op read-only default setter in release builds.
+    /// Zero-cost no-op read-only policy setter in release and WebAssembly builds.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Bridge stub.
-    /// - `bool` - Ignored flag.
+    /// - `&Self` - Mutable bridge stub.
+    /// - `bool` - Ignored read-only toggle.
     ///
     /// # Returns
     ///
-    /// - `Self` - Zero-sized bridge stub.
-    #[must_use]
-    pub const fn with_read_only_default(self, _read_only: bool) -> Self {
+    /// - `&mut Self` - Mutable bridge stub for chaining.
+    pub fn set_read_only_default(&mut self, _read_only: bool) -> &mut Self {
         self
     }
 
-    /// Zero-cost no-op app scope setter in release builds.
+    /// Zero-cost no-op application scope setter in release and WebAssembly builds.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Bridge stub.
-    /// - `&str` - Ignored scope.
+    /// - `&Self` - Mutable bridge stub.
+    /// - `&str` - Ignored application scope.
     ///
     /// # Returns
     ///
-    /// - `Self` - Zero-sized bridge stub.
-    #[must_use]
-    pub const fn with_app_scope(self, _scope: &str) -> Self {
+    /// - `&mut Self` - Mutable bridge stub for chaining.
+    pub fn set_app_scope(&mut self, _scope: &str) -> &mut Self {
         self
     }
 
-    /// Zero-cost no-op clock setter in release builds.
+    /// Zero-cost no-op session clock setter in release and WebAssembly builds.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Bridge stub.
-    /// - `Arc<AtomicU64>` - Ignored clock.
+    /// - `&Self` - Mutable bridge stub.
+    /// - `Arc<AtomicU64>` - Ignored millisecond clock.
     ///
     /// # Returns
     ///
-    /// - `Self` - Zero-sized bridge stub.
-    #[must_use]
-    pub fn with_session_clock(self, _clock_ms: Arc<AtomicU64>) -> Self {
+    /// - `&mut Self` - Mutable bridge stub for chaining.
+    pub fn set_session_clock(&mut self, _clock_ms: Arc<AtomicU64>) -> &mut Self {
         self
     }
 

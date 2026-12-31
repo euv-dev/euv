@@ -2637,3 +2637,192 @@ fn scroll_outside_component_bounds_never_scrolls_dropdown_modal_or_sibling_list(
     assert!((read_scroll_offset(&app, dropdown_list).get_y() - inside_y).abs() <= 0.01);
     assert!(read_scroll_offset(&app, right_list).get_y().abs() <= 0.01);
 }
+
+#[test]
+fn horizontal_wheel_outside_child_and_grandchild_never_leaks_into_sibling_scroll_box() {
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(640, 500).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::with_platform(cfg, Box::new(backend)).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let grand_h_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let direct_h_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let gh_out: Rc<Cell<NodeId>> = Rc::clone(&grand_h_cell);
+    let dh_out: Rc<Cell<NodeId>> = Rc::clone(&direct_h_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(640.0))
+                .height(Length::Number(500.0)),
+        );
+        let outer_v1: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(640.0))
+                .height(Length::Number(240.0)),
+        );
+        let row_wrap: NodeId = ctx.view(
+            Style::default()
+                .row()
+                .width(Length::Number(640.0))
+                .height(Length::Number(500.0)),
+        );
+        let left_sibling: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(220.0))
+                .height(Length::Number(500.0))
+                .background(Color::hex(0x1E293B)),
+        );
+        let grand_h: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(400.0))
+                .height(Length::Number(500.0)),
+        );
+        let grand_h_wide: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(1400.0))
+                .height(Length::Number(180.0))
+                .background(Color::hex(0x334155)),
+        );
+        ctx.append(grand_h, grand_h_wide);
+        ctx.append_many(row_wrap, &[left_sibling, grand_h]);
+        ctx.append(outer_v1, row_wrap);
+        let mut outer_v2_st: Style = Style::default()
+            .column()
+            .width(Length::Number(640.0))
+            .height(Length::Number(240.0));
+        let _: &mut LayoutStyle = outer_v2_st
+            .get_mut_layout()
+            .set_padding(Edges::new(0.0, 0.0, 0.0, 180.0));
+        let outer_v2: NodeId = ctx.scroll_view(outer_v2_st);
+        let direct_h: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(400.0))
+                .height(Length::Number(200.0)),
+        );
+        let direct_h_wide: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(1200.0))
+                .height(Length::Number(160.0))
+                .background(Color::hex(0x475569)),
+        );
+        ctx.append(direct_h, direct_h_wide);
+        ctx.append(outer_v2, direct_h);
+        ctx.append_many(root, &[outer_v1, outer_v2]);
+        gh_out.set(grand_h);
+        dh_out.set(direct_h);
+        root
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let grand_h: NodeId = grand_h_cell.get();
+    let direct_h: NodeId = direct_h_cell.get();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(80.0, 100.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(120.0, 0.0)));
+    for _ in 0..25usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(read_scroll_offset(&app, grand_h).get_x().abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(50.0, 320.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(120.0, 0.0)));
+    for _ in 0..25usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(read_scroll_offset(&app, direct_h).get_x().abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(360.0, 100.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(120.0, 0.0)));
+    for _ in 0..25usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(read_scroll_offset(&app, grand_h).get_x() > 40.0);
+}
+
+#[test]
+fn smooth_scroll_target_switch_resets_pending_momentum_between_widgets() {
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(640, 400).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::with_platform(cfg, Box::new(backend)).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let left_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let right_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let left_out: Rc<Cell<NodeId>> = Rc::clone(&left_cell);
+    let right_out: Rc<Cell<NodeId>> = Rc::clone(&right_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .row()
+                .width(Length::Number(640.0))
+                .height(Length::Number(400.0)),
+        );
+        let left_list: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(300.0))
+                .height(Length::Number(400.0)),
+        );
+        let left_body: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(280.0))
+                .height(Length::Number(2000.0))
+                .background(Color::hex(0x1E293B)),
+        );
+        ctx.append(left_list, left_body);
+        let right_list: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(300.0))
+                .height(Length::Number(400.0)),
+        );
+        let right_body: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(280.0))
+                .height(Length::Number(2000.0))
+                .background(Color::hex(0x334155)),
+        );
+        ctx.append(right_list, right_body);
+        ctx.append_many(root, &[left_list, right_list]);
+        left_out.set(left_list);
+        right_out.set(right_list);
+        root
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let right_list: NodeId = right_cell.get();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(150.0, 200.0),
+    ));
+    for _ in 0..3usize {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+    }
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(450.0, 200.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 24.0)));
+    for _ in 0..60usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let right_y: f32 = read_scroll_offset(&app, right_list).get_y();
+    assert!((18.0..=32.0).contains(&right_y));
+}

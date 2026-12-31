@@ -939,11 +939,64 @@ pub(crate) fn build_code_split_nodes_in_tree(
     (natural_w, gutter_w, line_count, gutter_nodes, code_nodes)
 }
 
+/// Attaches horizontal scroll forwarding handlers on code gutter and divider nodes targeting `code_h_scroll`.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `WeakSceneHandle` - Weak handle referencing the owning scene tree.
+/// - `&[NodeId]` - Gutter and divider node handles that forward horizontal wheel scroll.
+/// - `NodeId` - Target horizontal code scroll container.
+fn attach_code_gutter_h_scroll_forwarder(
+    tree: &mut SceneTree,
+    scene: WeakSceneHandle,
+    targets: &[NodeId],
+    code_h_scroll: NodeId,
+) {
+    let handler: EventHandler =
+        Rc::new(RefCell::new(move |ev: &Event| {
+            let EventKind::Scroll(delta) = ev.get_kind() else {
+                return;
+            };
+            if delta.get_x().abs() <= 0.01 {
+                return;
+            }
+            scene.with_write(
+                |sc_tree: &mut SceneTree| {
+                    let Some((cur_x, cur_y, max_x)) = sc_tree.get_node(code_h_scroll).map(
+                        |node: &SceneNode| -> (f32, f32, f32) {
+                            let lb: &LayoutBox = node.layout_box_ref();
+                            let off: Point = lb.get_scroll_offset();
+                            let max_w: f32 = (lb.get_content_size().get_width()
+                                - lb.get_content_bounds().get_width())
+                            .max(0.0);
+                            (off.get_x(), off.get_y(), max_w)
+                        },
+                    ) else {
+                        return;
+                    };
+                    let next_x: f32 = (cur_x + delta.get_x()).clamp(0.0, max_x);
+                    if (next_x - cur_x).abs() > 0.01 {
+                        sc_tree.set_scroll_offset(code_h_scroll, Point::new(next_x, cur_y));
+                    }
+                },
+                (),
+            );
+        }));
+    for target in targets {
+        if let Some(node) = tree.get_node_mut(*target) {
+            node.get_mut_handlers()
+                .set_on_scroll(Some(Rc::clone(&handler)));
+        }
+    }
+}
+
 /// Mounts the VS Code-style split code body (fixed sticky left line-number gutter + 1px divider + horizontally scrollable right code pane) into `tree`.
 ///
 /// # Arguments
 ///
 /// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `WeakSceneHandle` - Weak handle referencing the owning scene tree for gutter scroll forwarding.
 /// - `CodeThemePalette` - Resolved Eva palette.
 /// - `(f32, bool, TextSelectMode, bool)` - Tuple of `(gutter_w, show_nums, select_mode, fill_height)`.
 /// - `(Vec<NodeId>, Vec<NodeId>)` - Parallel `(gutter_nodes, code_nodes)` lists.
@@ -953,6 +1006,7 @@ pub(crate) fn build_code_split_nodes_in_tree(
 /// - `(NodeId, NodeId, NodeId)` - Mounted `(body_row, code_h_scroll, code_col)` handles.
 pub(crate) fn mount_code_split_body_in_tree(
     tree: &mut SceneTree,
+    scene: WeakSceneHandle,
     eva: CodeThemePalette,
     opts: (f32, bool, TextSelectMode, bool),
     rows: (Vec<NodeId>, Vec<NodeId>),
@@ -1035,6 +1089,12 @@ pub(crate) fn mount_code_split_body_in_tree(
             .get_mut_paint()
             .set_background(Some(eva.get_border().with_alpha(140)));
         let gutter_div: NodeId = tree.create_view(div_st);
+        attach_code_gutter_h_scroll_forwarder(
+            tree,
+            scene,
+            &[gutter_col, gutter_div],
+            code_h_scroll,
+        );
         tree.append_children(body_row, &[gutter_col, gutter_div, code_h_scroll]);
     } else {
         tree.append_child(body_row, code_h_scroll);
@@ -2046,6 +2106,12 @@ pub(crate) fn mount_code_virtual_body_with_find_in_tree(
             .get_mut_paint()
             .set_background(Some(eva.get_border().with_alpha(140)));
         let gutter_div: NodeId = tree.create_view(div_st);
+        attach_code_gutter_h_scroll_forwarder(
+            tree,
+            ctx.get_scene().downgrade(),
+            &[gutter_col, gutter_div],
+            code_h_scroll,
+        );
         tree.append_children(body_row, &[gutter_col, gutter_div, code_h_scroll]);
         Some((gutter_top_spacer, gutter_win_host, gutter_bot_spacer))
     } else {
@@ -2312,6 +2378,7 @@ pub(crate) fn mount_code_split_body(
             );
             let (body_row, _, code_col): (NodeId, NodeId, NodeId) = mount_code_split_body_in_tree(
                 tree,
+                ctx.get_scene().downgrade(),
                 eva,
                 (gutter_w, show_nums, text_select, true),
                 (gutter_nodes, code_nodes),

@@ -699,12 +699,18 @@ pub(crate) fn bind_modal_open_effect(
                                 .set_easing(MOTION_EASE_ENTER),
                         );
                     }
-                    let mut enter_tr: NodeTransition = NodeTransition::modal_enter(card)
-                        .with_duration(dur)
-                        .with_opacity(op, 1.0)
-                        .with_offset(Point::new(tx, ty), Point::new(0.0, 0.0))
-                        .with_scale(sc, 1.0);
-                    let _: &mut NodeTransition = enter_tr.set_easing(MOTION_EASE_ENTER);
+                    let mut enter_tr: NodeTransition = NodeTransition::modal_enter(card);
+                    let _: &mut NodeTransition = enter_tr
+                        .set_duration(dur.max(0.016))
+                        .set_from_opacity(op.clamp(0.0, 1.0))
+                        .set_to_opacity(1.0)
+                        .set_from_tx(tx)
+                        .set_from_ty(ty)
+                        .set_to_tx(0.0)
+                        .set_to_ty(0.0)
+                        .set_from_scale(sc.clamp(0.05, 4.0))
+                        .set_to_scale(1.0)
+                        .set_easing(MOTION_EASE_ENTER);
                     tree.start_transition(enter_tr);
                 } else {
                     if is_node_hidden(tree, backdrop) {
@@ -733,12 +739,18 @@ pub(crate) fn bind_modal_open_effect(
                         *NodeTransition::fade(backdrop, cur_bg_op, 0.0, dur, true)
                             .set_easing(MOTION_EASE_EXIT),
                     );
-                    let mut exit_tr: NodeTransition = NodeTransition::modal_exit(card)
-                        .with_duration(dur)
-                        .with_opacity(op, 0.0)
-                        .with_offset(Point::new(tx, ty), Point::new(0.0, 10.0))
-                        .with_scale(sc, 0.96);
-                    let _: &mut NodeTransition = exit_tr.set_easing(MOTION_EASE_EXIT);
+                    let mut exit_tr: NodeTransition = NodeTransition::modal_exit(card);
+                    let _: &mut NodeTransition = exit_tr
+                        .set_duration(dur.max(0.016))
+                        .set_from_opacity(op.clamp(0.0, 1.0))
+                        .set_to_opacity(0.0)
+                        .set_from_tx(tx)
+                        .set_from_ty(ty)
+                        .set_to_tx(0.0)
+                        .set_to_ty(10.0)
+                        .set_from_scale(sc.clamp(0.05, 4.0))
+                        .set_to_scale(0.96)
+                        .set_easing(MOTION_EASE_EXIT);
                     tree.start_transition(exit_tr);
                 }
             },

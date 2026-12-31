@@ -44,12 +44,26 @@ impl Default for BackgroundTaskScheduler {
             network_available: true,
             charging: false,
             tasks: BTreeMap::new(),
+            os_backed: false,
         }
     }
 }
 
 /// Priority-ordered, constraint-aware background task scheduling for `BackgroundTaskScheduler`.
 impl BackgroundTaskScheduler {
+    /// Returns `true` when the most recent task schedule/cancel call was accepted by an active native OS scheduler bridge.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scheduler reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when OS scheduler dispatch succeeded; `false` when running strictly in-process.
+    #[must_use]
+    pub fn is_os_backed(&self) -> bool {
+        self.get_os_backed()
+    }
     /// Schedules a one-shot background task eligible at `run_at_ms`.
     ///
     /// # Arguments
@@ -120,6 +134,7 @@ impl BackgroundTaskScheduler {
             network_available,
             charging,
             tasks,
+            os_backed,
         } = self;
         if tasks.len() >= BG_TASK_MAX_QUEUE {
             return None;
@@ -139,7 +154,7 @@ impl BackgroundTaskScheduler {
         let record: BackgroundTaskRecord =
             BackgroundTaskRecord::new(task_id, name.clone(), policy, initial_state, run_at_ms);
         let _: Option<BackgroundTaskRecord> = tasks.insert(task_id, record);
-        let _: bool = dispatch_native_action(NATIVE_ACTION_BG_TASK, BG_TASK_ACTION_SCHEDULE, &name);
+        *os_backed = dispatch_native_action(NATIVE_ACTION_BG_TASK, BG_TASK_ACTION_SCHEDULE, &name);
         Some(task_id)
     }
 
@@ -154,7 +169,9 @@ impl BackgroundTaskScheduler {
     ///
     /// - `bool` - `true` when the task existed and transitioned to `Cancelled`.
     pub fn cancel(&mut self, task_id: u64) -> bool {
-        let Self { tasks, .. } = self;
+        let Self {
+            tasks, os_backed, ..
+        } = self;
         let Some(rec) = tasks.get_mut(&task_id) else {
             return false;
         };
@@ -166,7 +183,7 @@ impl BackgroundTaskScheduler {
         }
         let name: String = rec.get_name().clone();
         let _: &mut BackgroundTaskRecord = rec.set_state(BackgroundTaskState::Cancelled);
-        let _: bool = dispatch_native_action(NATIVE_ACTION_BG_TASK, BG_TASK_ACTION_CANCEL, &name);
+        *os_backed = dispatch_native_action(NATIVE_ACTION_BG_TASK, BG_TASK_ACTION_CANCEL, &name);
         true
     }
 

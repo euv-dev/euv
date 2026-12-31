@@ -971,7 +971,9 @@ pub(crate) fn evaluate_glyph_sdf(field: &SdfGlyphField, target_size_px: f32) -> 
     let baseline_y: u16 = ((out_h as f32) * eff_ratio)
         .round()
         .clamp(1.0, (out_h as f32).min(u16::MAX as f32)) as u16;
-    RasterizedGlyph::new(out_w, out_h, advance, coverage).with_baseline_y(baseline_y)
+    let mut glyph: RasterizedGlyph = RasterizedGlyph::new(out_w, out_h, advance, coverage);
+    let _: &mut RasterizedGlyph = glyph.set_baseline_y(baseline_y);
+    glyph
 }
 
 /// Synthesizes typographic serif caps and baseline feet onto vertical stem endpoints of a 5x7 ASCII glyph when `FontFamily::Serif` is active.
@@ -1080,9 +1082,11 @@ pub(crate) fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
     let total_pixels: usize = out_w_usize * (out_h as usize);
     let mut coverage: Vec<u8> = vec![0; total_pixels];
     if rows == [0; BITMAP_GLYPH_HEIGHT] {
-        return RasterizedGlyph::new(out_w, out_h, advance, coverage)
-            .with_subpixel_metrics(target_adv, 0)
-            .with_baseline_y(baseline_y);
+        let mut glyph: RasterizedGlyph = RasterizedGlyph::new(out_w, out_h, advance, coverage);
+        let _: &mut RasterizedGlyph = glyph
+            .set_subpixel_metrics(target_adv, 0)
+            .set_baseline_y(baseline_y);
+        return glyph;
     }
     let bold: bool = key.get_bold();
     let italic: bool = key.get_italic();
@@ -1130,9 +1134,11 @@ pub(crate) fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
                 }
             }
         }
-        return RasterizedGlyph::new(out_w, out_h, advance, coverage)
-            .with_subpixel_metrics(target_adv, 0)
-            .with_baseline_y(baseline_y);
+        let mut glyph: RasterizedGlyph = RasterizedGlyph::new(out_w, out_h, advance, coverage);
+        let _: &mut RasterizedGlyph = glyph
+            .set_subpixel_metrics(target_adv, 0)
+            .set_baseline_y(baseline_y);
+        return glyph;
     }
     let inv_dst_h_italic: f32 = 1.0 / dst_h.max(1.0);
     for py in 0..out_h {
@@ -1166,7 +1172,9 @@ pub(crate) fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
             }
         }
     }
-    RasterizedGlyph::new(out_w, out_h, advance, coverage)
-        .with_subpixel_metrics(target_adv, 0)
-        .with_baseline_y(baseline_y)
+    let mut glyph: RasterizedGlyph = RasterizedGlyph::new(out_w, out_h, advance, coverage);
+    let _: &mut RasterizedGlyph = glyph
+        .set_subpixel_metrics(target_adv, 0)
+        .set_baseline_y(baseline_y);
+    glyph
 }

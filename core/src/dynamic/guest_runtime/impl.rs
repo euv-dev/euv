@@ -467,6 +467,19 @@ impl GuestPersistenceStore {
         }
     }
 
+    /// Synchronizes every `history` entry's `active` flag with `active_version` and `active_sha256` so `active-app.json` never persists stale active markers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut GuestPersistenceMetadata` - Metadata record to normalize in place.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sync_history_active_flags(meta: &mut GuestPersistenceMetadata) {
+        let has_active: bool = !meta.active_version.is_empty() && !meta.active_sha256.is_empty();
+        for item in meta.history.iter_mut() {
+            item.active = has_active && item.sha256 == meta.active_sha256;
+        }
+    }
+
     /// Atomically persists `meta` to `active-app.json`.
     ///
     /// # Arguments
@@ -485,7 +498,9 @@ impl GuestPersistenceStore {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let json: String = match to_string_pretty(meta) {
+            let mut normalized: GuestPersistenceMetadata = meta.clone();
+            Self::sync_history_active_flags(&mut normalized);
+            let json: String = match to_string_pretty(&normalized) {
                 Ok(content) => content,
                 Err(err) => {
                     return Err(GuestRuntimeError::Abi(GuestAbiError::InvalidJson(
@@ -970,6 +985,7 @@ impl GuestPersistenceStore {
                     let _: Result<(), io::Error> = fs::remove_file(&active_path);
                 }
             }
+            Self::sync_history_active_flags(&mut meta);
             self.save_metadata(&meta)?;
             Ok(meta)
         }
@@ -1014,6 +1030,7 @@ impl GuestPersistenceStore {
                 meta.installed_host_version.clear();
                 meta.boot_attempts = 0;
                 meta.health_confirmed = false;
+                Self::sync_history_active_flags(&mut meta);
                 let active_path: PathBuf = self.active_wasm_path();
                 if active_path.exists() {
                     let _: Result<(), io::Error> = fs::remove_file(&active_path);

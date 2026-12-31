@@ -208,7 +208,7 @@ pub enum EuvCodeLanguage {
 
 /// Pre-resolved syntax language used by the Eva code tokenizer without per-line string allocations.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub enum CodeLang {
+pub(crate) enum CodeLang {
     /// Generic programming language syntax.
     #[default]
     Generic,

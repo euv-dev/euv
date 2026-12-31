@@ -695,3 +695,45 @@ fn docs_search_ranks_exact_and_prefix_titles_above_route_summary_and_body() {
             .contains("latency_p95")
     );
 }
+
+#[test]
+fn mermaid_svg_generator_renders_custom_node_shapes() {
+    let mut fc: MermaidFlowchart = MermaidFlowchart::default();
+    let _: &mut MermaidFlowchart = fc
+        .set_nodes(vec![
+            MermaidFlowNode::new(
+                "A".to_string(),
+                "Double Custom".to_string(),
+                MermaidNodeShape::Custom {
+                    corner_radius_px: 10,
+                    double_border: true,
+                },
+                None,
+            ),
+            MermaidFlowNode::new(
+                "B".to_string(),
+                "Single Custom".to_string(),
+                MermaidNodeShape::Custom {
+                    corner_radius_px: 4,
+                    double_border: false,
+                },
+                None,
+            ),
+        ])
+        .set_edges(vec![MermaidFlowEdge::new(
+            "A".to_string(),
+            "B".to_string(),
+            "link".to_string(),
+            MermaidEdgeStyle::Custom {
+                stroke_width_tenths: 22,
+                dashed: true,
+                arrow_end: true,
+                arrow_start: true,
+            },
+        )]);
+    let mut svg: String = String::new();
+    render_mermaid_flow_svg(&fc, &mut svg);
+    assert!(svg.contains("Double Custom"));
+    assert!(svg.contains("Single Custom"));
+    assert!(svg.contains("stroke-width=\"1.2\""));
+}

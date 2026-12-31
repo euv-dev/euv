@@ -903,10 +903,10 @@ pub(crate) fn stress_scroll_240hz_stability(iterations: usize) -> StressMatrixEn
     win.set_size(1280, 720).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(480.0),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = headless.set_refresh_rate_hz(480.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_SCROLL_240HZ_NAME.to_string(),
@@ -1094,10 +1094,10 @@ pub(crate) fn stress_idle_anim_480hz_stability(iterations: usize) -> StressMatri
     win.set_size(1280, 720).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(480.0),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = headless.set_refresh_rate_hz(480.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_IDLE_ANIM_480HZ_NAME.to_string(),
@@ -1237,10 +1237,10 @@ pub(crate) fn stress_pointer_move_480hz_stability(iterations: usize) -> StressMa
     win.set_size(1280, 720).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(480.0),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = headless.set_refresh_rate_hz(480.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_POINTER_MOVE_480HZ_NAME.to_string(),
@@ -1355,10 +1355,10 @@ pub(crate) fn stress_game2d_240hz_stability(iterations: usize) -> StressMatrixEn
     win.set_size(800, 520).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(240.0),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = headless.set_refresh_rate_hz(240.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_GAME2D_240HZ_NAME.to_string(),
@@ -1429,10 +1429,10 @@ pub(crate) fn stress_game2d_480hz_pacing(iterations: usize) -> StressMatrixEntry
     win.set_size(800, 520).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(480.0),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = headless.set_refresh_rate_hz(480.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_GAME2D_480HZ_PACING_NAME.to_string(),
@@ -1777,10 +1777,10 @@ pub(crate) fn stress_game3d_240hz_stability_gpu(iterations: usize) -> StressMatr
         .set_render(RenderConfig::hardware_direct());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(480.0),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = headless.set_refresh_rate_hz(480.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_GAME3D_240HZ_GPU_NAME.to_string(),
@@ -2122,10 +2122,10 @@ pub(crate) fn stress_floating_portal_overlay_240hz(iterations: usize) -> StressM
     let _: &mut WindowConfig = win.set_size(1280, 720).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(240.0),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = headless.set_refresh_rate_hz(240.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_FLOATING_PORTAL_240HZ_NAME.to_string(),
@@ -2305,10 +2305,10 @@ pub(crate) fn stress_echart_clipped_card_240hz(iterations: usize) -> StressMatri
     let _: &mut WindowConfig = win.set_size(420, 640).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(240.0),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = headless.set_refresh_rate_hz(240.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_ECHART_CLIPPED_240HZ_NAME.to_string(),
@@ -2478,10 +2478,10 @@ pub(crate) fn stress_input_trailing_and_theme_switch_240hz(iterations: usize) ->
     let _: &mut WindowConfig = win.set_size(480, 320).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(240.0),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = headless.set_refresh_rate_hz(240.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_INPUT_THEME_SWITCH_240HZ_NAME.to_string(),
@@ -2604,10 +2604,10 @@ pub(crate) fn stress_chat_stream_markdown_240hz(iterations: usize) -> StressMatr
     let _: &mut WindowConfig = win.set_size(720, 900).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(240.0),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = headless.set_refresh_rate_hz(240.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_CHAT_STREAM_240HZ_NAME.to_string(),
@@ -2704,10 +2704,10 @@ pub(crate) fn stress_resource_pool_ui_isolation_240hz(iterations: usize) -> Stre
     let _: &mut WindowConfig = win.set_size(960, 540).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(240.0),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = headless.set_refresh_rate_hz(240.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             STRESS_RESOURCE_POOL_240HZ_NAME.to_string(),
@@ -2815,10 +2815,10 @@ pub(crate) fn stress_bind_children_1k_diff(iterations: usize) -> StressMatrixEnt
     let _: &mut WindowConfig = win.set_size(720, 480).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(240.0),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = headless.set_refresh_rate_hz(240.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let Ok(mut app) = App::with_platform(config_spec, backend) else {
         return StressMatrixEntry::new(
             scenario_name,

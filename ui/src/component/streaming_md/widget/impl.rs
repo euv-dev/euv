@@ -737,8 +737,12 @@ impl EuvStreamingMarkdown {
                                 } = &mut *slot_guard
                             {
                                 *slot_last = next_last_node;
-                                slot_span_text.truncate(prefix_keep_len);
-                                slot_span_text.push_str(tail_source.as_str());
+                                if slot_span_text.is_char_boundary(prefix_keep_len) {
+                                    slot_span_text.truncate(prefix_keep_len);
+                                    slot_span_text.push_str(tail_source.as_str());
+                                } else {
+                                    *slot_span_text = tail_source;
+                                }
                                 *slot_last_piece = next_last_piece;
                             }
                             tail_in_place_updated = true;

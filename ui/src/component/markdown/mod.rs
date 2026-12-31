@@ -7,6 +7,6 @@ mod r#type;
 
 pub use {r#const::*, r#enum::*, r#struct::*, r#type::*};
 
-pub(crate) use r#fn::*;
+pub(crate) use {r#enum::CodeLang, r#fn::*};
 
 use super::*;

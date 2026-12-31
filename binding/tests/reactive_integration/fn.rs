@@ -1525,8 +1525,9 @@ fn app_a11y_modal_focus_trap_restore_actions_and_headless_bridge_sync() {
     win.set_size(480, 320).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let backend: HeadlessPlatform = HeadlessPlatform::default()
-        .with_a11y_preferences(A11yPreferences::new(true, true, true, 1.25));
+    let mut backend: HeadlessPlatform = HeadlessPlatform::default();
+    let _: &mut HeadlessPlatform =
+        backend.set_a11y_preferences(A11yPreferences::new(true, true, true, 1.25));
     let mut app: App = App::with_platform(cfg, Box::new(backend)).unwrap();
     let clicked: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let clicked_cb: Rc<Cell<u32>> = Rc::clone(&clicked);

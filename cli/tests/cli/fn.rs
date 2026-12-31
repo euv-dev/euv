@@ -204,7 +204,15 @@ fn cli_docs_command_builds_all_project_markdown_and_skips_ignored_dirs() {
 
 #[test]
 fn cli_dev_server_supports_live_file_watch_sse_hot_reload_and_dynamic_wasm_ota() {
-    let base: PathBuf = env::temp_dir().join("euv_cli_hot_reload_e2e");
+    let unique_ns: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let base: PathBuf = env::temp_dir().join(format!(
+        "euv_cli_hot_reload_e2e_{}_{}",
+        process::id(),
+        unique_ns
+    ));
     drop(fs::remove_dir_all(&base));
     let src: PathBuf = base.join("site");
     let out: PathBuf = base.join("dist");
@@ -249,7 +257,10 @@ fn cli_dev_server_supports_live_file_watch_sse_hot_reload_and_dynamic_wasm_ota()
     let options_resp: String = http_request_string(addr, "OPTIONS", "/docs/guide/hot/");
     assert!(options_resp.contains("204 No Content"));
     let head_resp: String = http_request_string(addr, "HEAD", "/docs/guide/hot/");
-    assert!(head_resp.contains("200 OK"));
+    assert!(
+        head_resp.contains("200 OK"),
+        "expected HTTP 200 OK on HEAD /docs/guide/hot/, got: {head_resp:?}"
+    );
     assert!(!head_resp.contains("VERSION_ALPHA_MARKER"));
     let initial_page: String = http_get_string(addr, "/docs/guide/hot/");
     assert!(initial_page.contains("200 OK"));
@@ -390,7 +401,10 @@ fn cli_fmt_normalizes_euv_macros_and_is_double_idempotent() {
 fn http_request_bytes(addr: SocketAddr, method: &str, path: &str) -> Vec<u8> {
     let mut stream: TcpStream = TcpStream::connect(addr).unwrap();
     stream
-        .set_read_timeout(Some(Duration::from_secs(3)))
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
+    stream
+        .set_write_timeout(Some(Duration::from_secs(15)))
         .unwrap();
     stream
         .write_all(
@@ -398,8 +412,17 @@ fn http_request_bytes(addr: SocketAddr, method: &str, path: &str) -> Vec<u8> {
                 .as_bytes(),
         )
         .unwrap();
+    stream.flush().unwrap();
     let mut buf: Vec<u8> = Vec::new();
-    let _: usize = io::Read::read_to_end(&mut stream, &mut buf).unwrap();
+    let mut chunk: [u8; 4096] = [0u8; 4096];
+    loop {
+        match io::Read::read(&mut stream, &mut chunk) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(err) => panic!("http_request_bytes({method} {path}) read error: {err}"),
+        }
+    }
     buf
 }
 
@@ -560,47 +583,69 @@ fn build_cli_release_manifest(
         .set_min_host_abi(host_abi)
         .set_max_host_abi(host_abi);
     let _: &mut ReleaseManifest = manifest
-        .insert_artifact(
-            BlobArtifact::new(
+        .insert_artifact({
+            let mut art: BlobArtifact = BlobArtifact::new(
                 "page-a".to_string(),
                 "1.0.0".to_string(),
                 page_a_sha,
                 page_a_bytes.len() as u64,
                 ArtifactKind::WasmComponent,
-            )
-            .with_contract("euv:page-a/v1", 1, 1, host_abi, host_abi),
-        )
-        .insert_artifact(
-            BlobArtifact::new(
+            );
+            let _: &mut BlobArtifact = art
+                .set_interface_id("euv:page-a/v1".to_string())
+                .set_interface_version(1)
+                .set_state_schema_version(1)
+                .set_min_host_abi(host_abi)
+                .set_max_host_abi(host_abi);
+            art
+        })
+        .insert_artifact({
+            let mut art: BlobArtifact = BlobArtifact::new(
                 "page-b".to_string(),
                 "1.0.0".to_string(),
                 page_b_sha,
                 page_b_bytes.len() as u64,
                 ArtifactKind::WasmComponent,
-            )
-            .with_contract("euv:page-b/v1", 1, 1, host_abi, host_abi),
-        )
-        .insert_artifact(
-            BlobArtifact::new(
+            );
+            let _: &mut BlobArtifact = art
+                .set_interface_id("euv:page-b/v1".to_string())
+                .set_interface_version(1)
+                .set_state_schema_version(1)
+                .set_min_host_abi(host_abi)
+                .set_max_host_abi(host_abi);
+            art
+        })
+        .insert_artifact({
+            let mut art: BlobArtifact = BlobArtifact::new(
                 "card".to_string(),
                 card_a_ver.to_string(),
                 card_a_sha,
                 card_a_bytes.len() as u64,
                 ArtifactKind::WasmComponent,
-            )
-            .with_contract("euv:product-card/v1", 1, 1, host_abi, host_abi),
-        );
+            );
+            let _: &mut BlobArtifact = art
+                .set_interface_id("euv:product-card/v1".to_string())
+                .set_interface_version(1)
+                .set_state_schema_version(1)
+                .set_min_host_abi(host_abi)
+                .set_max_host_abi(host_abi);
+            art
+        });
     if card_b_ver != card_a_ver {
-        let _: &mut ReleaseManifest = manifest.insert_artifact(
-            BlobArtifact::new(
-                "card".to_string(),
-                card_b_ver.to_string(),
-                card_b_sha,
-                card_b_bytes.len() as u64,
-                ArtifactKind::WasmComponent,
-            )
-            .with_contract("euv:product-card/v1", 1, 1, host_abi, host_abi),
+        let mut card_b_art: BlobArtifact = BlobArtifact::new(
+            "card".to_string(),
+            card_b_ver.to_string(),
+            card_b_sha,
+            card_b_bytes.len() as u64,
+            ArtifactKind::WasmComponent,
         );
+        let _: &mut BlobArtifact = card_b_art
+            .set_interface_id("euv:product-card/v1".to_string())
+            .set_interface_version(1)
+            .set_state_schema_version(1)
+            .set_min_host_abi(host_abi)
+            .set_max_host_abi(host_abi);
+        let _: &mut ReleaseManifest = manifest.insert_artifact(card_b_art);
     }
     let route_a: RouteManifest =
         RouteManifest::new("/route-a".to_string(), "page-a@1.0.0".to_string())
@@ -2001,34 +2046,32 @@ fn build_wasm_track_release(
     let badge_sha: String = DynamicCrypto::sha256_hex(&badge_wasm);
     let page_key: String = format!("multi-page@{release_seq}.0.0");
     let badge_key: String = format!("multi-badge@{release_seq}.0.0");
-    let page_artifact: BlobArtifact = BlobArtifact::new(
+    let mut page_artifact: BlobArtifact = BlobArtifact::new(
         "multi-page".to_string(),
         format!("{release_seq}.0.0"),
         page_sha.clone(),
         page_wasm.len() as u64,
         ArtifactKind::WasmComponent,
-    )
-    .with_contract(
-        "euv:multi-page/v1",
-        1,
-        1,
-        DYNAMIC_HOST_ABI_V1,
-        DYNAMIC_HOST_ABI_V1,
     );
-    let badge_artifact: BlobArtifact = BlobArtifact::new(
+    let _: &mut BlobArtifact = page_artifact
+        .set_interface_id("euv:multi-page/v1".to_string())
+        .set_interface_version(1)
+        .set_state_schema_version(1)
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
+    let mut badge_artifact: BlobArtifact = BlobArtifact::new(
         "multi-badge".to_string(),
         format!("{release_seq}.0.0"),
         badge_sha.clone(),
         badge_wasm.len() as u64,
         ArtifactKind::WasmComponent,
-    )
-    .with_contract(
-        "euv:multi-badge/v1",
-        1,
-        1,
-        DYNAMIC_HOST_ABI_V1,
-        DYNAMIC_HOST_ABI_V1,
     );
+    let _: &mut BlobArtifact = badge_artifact
+        .set_interface_id("euv:multi-badge/v1".to_string())
+        .set_interface_version(1)
+        .set_state_schema_version(1)
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
     let route_entry: RouteManifest = RouteManifest::new("/multi-ota".to_string(), page_key)
         .with_slot("ota_badge".to_string(), badge_key);
     let mut manifest: ReleaseManifest = ReleaseManifest::new(

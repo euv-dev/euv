@@ -21,6 +21,8 @@ pub use {
     router::*, theme::*,
 };
 
+#[cfg(test)]
+use component::build_flowchart_commands;
 use std::{
     borrow::Cow,
     cell::{Cell, Ref, RefCell, RefMut},

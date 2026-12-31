@@ -458,7 +458,7 @@ fn run_http_accept_loop(listener: TcpListener, ctx: HttpServeContext) {
                 }));
             }
             Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(20));
+                thread::sleep(Duration::from_millis(5));
             }
             Err(_) => {
                 thread::sleep(Duration::from_millis(50));
@@ -990,6 +990,37 @@ fn rebuild_ecosystem_dev_target(config: &DevServerConfig) -> io::Result<String> 
     ))
 }
 
+/// Reads a single HTTP line from `reader`, retrying transient `Interrupted` and `WouldBlock` errors until `deadline`.
+///
+/// # Arguments
+///
+/// - `&mut BufReader<&TcpStream>` - Buffered TCP reader.
+/// - `&mut String` - Destination line buffer.
+/// - `Instant` - Absolute retry deadline.
+///
+/// # Returns
+///
+/// - `io::Result<usize>` - Number of bytes read or terminal I/O error.
+fn read_http_line_retrying(
+    reader: &mut BufReader<&TcpStream>,
+    buf: &mut String,
+    deadline: Instant,
+) -> io::Result<usize> {
+    loop {
+        match reader.read_line(buf) {
+            Ok(n) => return Ok(n),
+            Err(err)
+                if (err.kind() == ErrorKind::Interrupted
+                    || err.kind() == ErrorKind::WouldBlock)
+                    && Instant::now() < deadline =>
+            {
+                thread::sleep(Duration::from_millis(2));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
 /// Handles a single incoming HTTP/1.1 connection for static files, SPA fallback, SSE `/__euv_hmr`, real v1 OTA endpoints, and legacy OTA shims.
 ///
 /// # Arguments
@@ -998,18 +1029,21 @@ fn rebuild_ecosystem_dev_target(config: &DevServerConfig) -> io::Result<String> 
 /// - `&HttpServeContext` - Output directory, base prefix, OTA store, COOP/COEP, SPA fallback, and shared HMR hub.
 fn serve_http_connection(mut stream: TcpStream, ctx: &HttpServeContext) {
     drop(stream.set_nonblocking(false));
-    drop(stream.set_read_timeout(Some(Duration::from_secs(3))));
+    let io_timeout: Duration = Duration::from_secs(10);
+    drop(stream.set_read_timeout(Some(io_timeout)));
+    drop(stream.set_write_timeout(Some(io_timeout)));
+    let deadline: Instant = Instant::now() + io_timeout;
     let (req_line, headers): (String, BTreeMap<String, String>) = {
         let mut reader: BufReader<&TcpStream> = BufReader::new(&stream);
         let mut line: String = String::new();
-        if reader.read_line(&mut line).is_err() || line.is_empty() {
+        if read_http_line_retrying(&mut reader, &mut line, deadline).is_err() || line.is_empty() {
             return;
         }
         let mut hdr_map: BTreeMap<String, String> = BTreeMap::new();
         let mut header_count: usize = 0;
         while header_count < 64 {
             let mut hdr: String = String::new();
-            match reader.read_line(&mut hdr) {
+            match read_http_line_retrying(&mut reader, &mut hdr, deadline) {
                 Ok(0) => break,
                 Ok(_) if hdr == "\r\n" || hdr == "\n" => break,
                 Ok(_) => {
@@ -1382,6 +1416,7 @@ fn write_http_response(
         drop(stream.write_all(body));
     }
     drop(stream.flush());
+    drop(stream.shutdown(Shutdown::Write));
 }
 
 /// Strips a configured `base_url` prefix from an incoming request path when present.

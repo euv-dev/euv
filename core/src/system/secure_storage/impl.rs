@@ -51,7 +51,22 @@ impl SecureStorage {
             cache: HashMap::new(),
             cache_hits: 0,
             cache_misses: 0,
+            os_backed: false,
         }
+    }
+
+    /// Returns `true` when the most recent keychain mutation was confirmed by an active native OS bridge.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Secure storage vault reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when OS keychain dispatch succeeded; `false` when operating strictly in-memory or without an OS bridge.
+    #[must_use]
+    pub fn is_os_backed(&self) -> bool {
+        self.get_os_backed()
     }
 
     /// Creates an empty encrypted `SecureStorage` by stretching `passphrase` with iterated HMAC-SHA256.
@@ -175,7 +190,10 @@ impl SecureStorage {
         } else {
             let _: Option<SecureCacheRecord> = cache.remove(trimmed);
         }
-        let _: bool = dispatch_native_action(NATIVE_ACTION_KEYCHAIN, KEYCHAIN_VERB_SET, trimmed);
+        let dispatched: bool =
+            dispatch_native_action(NATIVE_ACTION_KEYCHAIN, KEYCHAIN_VERB_SET, trimmed);
+        let Self { os_backed, .. } = self;
+        *os_backed = dispatched;
         Ok(())
     }
 
@@ -283,8 +301,10 @@ impl SecureStorage {
         }
         let removed: bool = entries.remove(trimmed).is_some();
         if removed {
-            let _: bool =
+            let dispatched: bool =
                 dispatch_native_action(NATIVE_ACTION_KEYCHAIN, KEYCHAIN_VERB_DELETE, trimmed);
+            let Self { os_backed, .. } = self;
+            *os_backed = dispatched;
         }
         removed
     }

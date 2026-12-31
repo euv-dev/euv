@@ -2147,6 +2147,14 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
                 } => {
                     format!("Host Bridge: RequestPermission({permission}) {rationale}")
                 }
+                AiDynamicHostEvent::HttpFetch {
+                    method,
+                    url,
+                    target_key,
+                    ..
+                } => {
+                    format!("Host Bridge: HttpFetch({method} {url} -> {target_key})")
+                }
             };
             let _: bool = host_log_sig.set(msg);
         })

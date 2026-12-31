@@ -657,6 +657,27 @@ pub(crate) fn draw_symbol(
                 color: halo,
             });
         }
+        EuvChartSymbol::Custom(svg_path) => {
+            if !svg_path.trim().is_empty() {
+                draw_euv_icon(
+                    EuvIconName::Custom(svg_path),
+                    Rect::new(cx - red_val, cy - red_val, red_val * 2.0, red_val * 2.0),
+                    display_list,
+                    fill,
+                );
+            } else {
+                display_list.push(DrawCommand::Circle {
+                    center,
+                    radius: red_val + 1.0,
+                    color: halo,
+                });
+                display_list.push(DrawCommand::Circle {
+                    center,
+                    radius: red_val,
+                    color: fill,
+                });
+            }
+        }
     }
 }
 

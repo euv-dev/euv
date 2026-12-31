@@ -1643,6 +1643,11 @@ impl Default for World3D {
             pbr_pass_scratch: World3dPbrPassScratch::default(),
             city_ecosystem: CityEcosystemState3D::default(),
             static_collider_grid: Arc::new(StaticColliderGrid3D::default()),
+            static_object_revision: 1,
+            rain_roof_cache_revision: 0,
+            rain_roof_cache_object_count: 0,
+            cached_rain_roofs: Arc::new(Vec::new()),
+            rain_roof_cache_rebuilds: 0,
         }
     }
 }
@@ -1868,8 +1873,62 @@ impl World3D {
         if ray_trace_caster {
             self.set_bvh_dirty(true);
         }
+        self.bump_static_object_revision();
         self.bump_world_revision();
         idx
+    }
+
+    /// Increments the static-object revision counter so static spatial caches such as rain roof occluders invalidate cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world.
+    fn bump_static_object_revision(&mut self) {
+        let Self {
+            static_object_revision,
+            ..
+        } = self;
+        *static_object_revision = static_object_revision.wrapping_add(1);
+    }
+
+    /// Returns the shared cached list of static rain roof occluders, rebuilding only when static world revision or object count changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world.
+    ///
+    /// # Returns
+    ///
+    /// - `Arc<Vec<AxisAlignedBox3D>>` - Shared cached overhead rain occluder AABBs.
+    pub fn ensure_rain_roof_cache(&mut self) -> Arc<Vec<AxisAlignedBox3D>> {
+        let obj_count: usize = self.get_objects().len();
+        let cur_rev: u64 = self.get_static_object_revision();
+        let cache_hit: bool = {
+            let Self {
+                rain_roof_cache_revision,
+                rain_roof_cache_object_count,
+                ..
+            } = self;
+            *rain_roof_cache_revision == cur_rev && *rain_roof_cache_object_count == obj_count
+        };
+        if !cache_hit {
+            let rebuilt: Arc<Vec<AxisAlignedBox3D>> = Arc::new(self.collect_rain_roof_occluders());
+            let Self {
+                rain_roof_cache_revision,
+                rain_roof_cache_object_count,
+                cached_rain_roofs,
+                rain_roof_cache_rebuilds,
+                ..
+            } = self;
+            *cached_rain_roofs = rebuilt;
+            *rain_roof_cache_revision = cur_rev;
+            *rain_roof_cache_object_count = obj_count;
+            *rain_roof_cache_rebuilds = rain_roof_cache_rebuilds.saturating_add(1);
+        }
+        let Self {
+            cached_rain_roofs, ..
+        } = self;
+        Arc::clone(cached_rain_roofs)
     }
 
     /// Increments the 3D world revision counter so 3D render caches invalidate independently of UI HUD updates.
@@ -1924,6 +1983,7 @@ impl World3D {
                 self.set_dynamic_bvh_dirty(true);
                 self.set_dynamic_topology_dirty(true);
             }
+            self.bump_static_object_revision();
             self.bump_world_revision();
         }
         true
@@ -1982,6 +2042,9 @@ impl World3D {
                     break;
                 }
             }
+        }
+        if !is_dynamic {
+            self.bump_static_object_revision();
         }
         if ray_caster {
             if is_dynamic {
@@ -6045,13 +6108,17 @@ impl World3D {
         if weather == WeatherPreset3D::Rainstorm
             && self.get_niagara().get_active_count() < RAINY_NIGHT_MAX_PARTICLES
         {
-            let roofs: Vec<AxisAlignedBox3D> = self.collect_rain_roof_occluders();
+            let roofs: Arc<Vec<AxisAlignedBox3D>> = self.ensure_rain_roof_cache();
             let cam_pos: Vec3 = self.get_camera().get_position();
             let cam_fwd: Vec3 = self.get_camera().forward();
             let spawn_origin: Vec3 = cam_pos
                 .add(cam_fwd.scale(14.0))
                 .add(Vec3::new(0.0, 6.5, 0.0));
-            if !Self::is_point_under_rain_roof(spawn_origin, &roofs) {
+            let spawn_ground_probe: Vec3 =
+                Vec3::new(spawn_origin.get_x(), cam_pos.get_y(), spawn_origin.get_z());
+            if !Self::is_point_under_rain_roof(spawn_origin, roofs.as_slice())
+                && !Self::is_point_under_rain_roof(spawn_ground_probe, roofs.as_slice())
+            {
                 let mut rain_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
                 rain_cfg.set_origin(spawn_origin);
                 rain_cfg.set_base_velocity(Vec3::new(-3.2, -21.0, 1.6));
@@ -10514,12 +10581,19 @@ impl World3D {
                 }
             }
         }
+        if any_static_moved {
+            self.bump_static_object_revision();
+        }
         let is_rainstorm: bool = self.weather_preset() == WeatherPreset3D::Rainstorm;
-        let rain_roofs: Vec<AxisAlignedBox3D> = if is_rainstorm {
-            self.collect_rain_roof_occluders()
+        let rain_roofs: Option<Arc<Vec<AxisAlignedBox3D>>> = if is_rainstorm {
+            Some(self.ensure_rain_roof_cache())
         } else {
-            Vec::new()
+            None
         };
+        let rain_roof_slice: &[AxisAlignedBox3D] = rain_roofs
+            .as_ref()
+            .map(|cached: &Arc<Vec<AxisAlignedBox3D>>| cached.as_slice())
+            .unwrap_or(&[]);
         if is_rainstorm && self.get_niagara().get_active_count() < RAINY_NIGHT_MAX_PARTICLES {
             let cam_now: Camera3D = self.get_camera();
             let cam_pos: Vec3 = cam_now.get_position();
@@ -10532,8 +10606,8 @@ impl World3D {
                 .add(Vec3::new(0.0, 8.5, 0.0));
             let spawn_ground_probe: Vec3 =
                 Vec3::new(spawn_origin.get_x(), cam_pos.get_y(), spawn_origin.get_z());
-            if !Self::is_point_under_rain_roof(spawn_origin, &rain_roofs)
-                && !Self::is_point_under_rain_roof(spawn_ground_probe, &rain_roofs)
+            if !Self::is_point_under_rain_roof(spawn_origin, rain_roof_slice)
+                && !Self::is_point_under_rain_roof(spawn_ground_probe, rain_roof_slice)
             {
                 let mut rain_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
                 rain_cfg.set_origin(spawn_origin);
@@ -10556,7 +10630,7 @@ impl World3D {
                 .unwrap_or(0.0);
             let _: usize =
                 self.get_mut_niagara()
-                    .update_with_roofs(dt, niagara_floor_elev, &rain_roofs);
+                    .update_with_roofs(dt, niagara_floor_elev, rain_roof_slice);
         }
         if !self.get_animation_mixer().get_layers().is_empty() {
             let anim_updates: usize = self.tick_animations(dt);
@@ -11022,6 +11096,7 @@ impl World3D {
         self.set_use_agx_tonemap(true);
         self.set_imported_model_count(self.get_imported_model_count().saturating_add(1));
         self.set_bvh_dirty(true);
+        self.bump_static_object_revision();
         self.set_dynamic_bvh_dirty(true);
         self.set_dynamic_topology_dirty(true);
         self.bump_world_revision();

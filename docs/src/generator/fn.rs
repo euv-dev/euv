@@ -2332,7 +2332,7 @@ fn render_highlighted_code_html_with_meta(
     code: &str,
     out: &mut String,
 ) {
-    let resolved_lang: CodeLang = CodeLang::from_name(language);
+    let resolved_lang: EuvCodeLanguage = EuvCodeLanguage::from(language);
     out.push_str(HTML_CODE_WRAP_OPEN);
     if let Some(fname) = title {
         push_escaped_html(out, fname);
@@ -2355,7 +2355,7 @@ fn render_highlighted_code_html_with_meta(
         let _: fmt::Result = write!(out, "{line_no}");
         out.push_str(HTML_CODE_LINE_MID);
         let spans: Vec<CodeSpan> =
-            EuvMarkdown::tokenize_code_line_stateful(line, resolved_lang, &mut tok_state);
+            EuvMarkdown::tokenize_code_line_stateful(line, &resolved_lang, &mut tok_state);
         for span in spans.iter() {
             let class_opt: Option<&str> = match span.get_kind() {
                 CodeTokenKind::Keyword => Some(TOK_CLASS_KW),
@@ -2803,7 +2803,7 @@ fn subgraph_depth(sg_idx: usize, subgraphs: &[MermaidSubgraph]) -> usize {
 ///
 /// - `&MermaidFlowchart` - Parsed flowchart or state graph.
 /// - `&mut String` - Destination HTML/SVG buffer.
-fn render_mermaid_flow_svg(fc: &MermaidFlowchart, out: &mut String) {
+pub(crate) fn render_mermaid_flow_svg(fc: &MermaidFlowchart, out: &mut String) {
     let item_count: usize = fc.get_nodes().len();
     if item_count == 0 {
         return;
@@ -3290,6 +3290,27 @@ fn render_mermaid_flow_svg(fc: &MermaidFlowchart, out: &mut String) {
                     out,
                     "<rect x=\"{rx:.1}\" y=\"{ry:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" rx=\"5\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/>"
                 );
+            }
+            MermaidNodeShape::Custom {
+                corner_radius_px,
+                double_border,
+            } => {
+                let rad: f32 = f32::from(corner_radius_px).clamp(0.0, rh * 0.5);
+                let _: fmt::Result = write!(
+                    out,
+                    "<rect x=\"{rx:.1}\" y=\"{ry:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" rx=\"{rad:.1}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"1.8\"/>"
+                );
+                if double_border {
+                    let in_x: f32 = rx + 3.0;
+                    let in_y: f32 = ry + 3.0;
+                    let in_w: f32 = (rw - 6.0).max(2.0);
+                    let in_h: f32 = (rh - 6.0).max(2.0);
+                    let in_r: f32 = (rad - 2.0).max(0.0);
+                    let _: fmt::Result = write!(
+                        out,
+                        "<rect x=\"{in_x:.1}\" y=\"{in_y:.1}\" width=\"{in_w:.1}\" height=\"{in_h:.1}\" rx=\"{in_r:.1}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"1.2\"/>"
+                    );
+                }
             }
         }
         let label_str: &str = node.get_label().trim();

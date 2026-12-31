@@ -124,6 +124,31 @@ impl EuvChart {
                         });
                         prev_pt = Some(cur);
                     }
+                    EuvChartKind::Custom(accent) => {
+                        let bar_w: f32 = (slot_w * 0.48).clamp(2.0, 32.0).min(slot_w.max(2.0));
+                        let bh: f32 = (base_y - cy).max(3.0);
+                        cmds.push(DrawCommand::FillRoundedRect {
+                            rect: Rect::new(cx - bar_w * 0.5, cy, bar_w, bh),
+                            color: accent.multiply_alpha(0.32),
+                            radius: bar_radius,
+                            border: Border::default(),
+                        });
+                        let cur: Point = Point::new(cx, cy);
+                        if let Some(prev) = prev_pt {
+                            cmds.push(DrawCommand::Line {
+                                from: prev,
+                                to: cur,
+                                color: accent,
+                                width: 2.5,
+                            });
+                        }
+                        cmds.push(DrawCommand::Circle {
+                            center: cur,
+                            radius: 3.5,
+                            color: accent,
+                        });
+                        prev_pt = Some(cur);
+                    }
                 }
                 if item_index % label_stride == 0 {
                     let lbl_w: f32 = (slot_w * (label_stride as f32) * 0.92).clamp(16.0, plot_w);

@@ -54,6 +54,13 @@ pub enum MermaidNodeShape {
     ForkJoin,
     /// Attached annotation note card.
     Note,
+    /// Caller-defined rounded box node with explicit corner radius and optional double border.
+    Custom {
+        /// Corner radius in logical pixels.
+        corner_radius_px: u8,
+        /// Draws an inset secondary border frame when `true`.
+        double_border: bool,
+    },
 }
 
 /// Connector stroke and endpoint style for Mermaid edges and sequence arrows.
@@ -98,6 +105,17 @@ pub enum MermaidEdgeStyle {
     CrossArrow,
     /// Dashed sequence cross termination (`--x`).
     DashedCrossArrow,
+    /// Caller-defined connector styling specifying width (in tenths of a px), dashing, and arrowheads.
+    Custom {
+        /// Stroke width in tenths of a logical pixel (for example `20` = `2.0px`).
+        stroke_width_tenths: u8,
+        /// Draws a dashed stroke when `true`.
+        dashed: bool,
+        /// Draws a filled arrowhead at the target endpoint when `true`.
+        arrow_end: bool,
+        /// Draws a filled arrowhead at the source endpoint when `true`.
+        arrow_start: bool,
+    },
 }
 
 /// Placement anchor for a `sequenceDiagram` note callout.

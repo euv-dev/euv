@@ -57,3 +57,9 @@ pub(crate) const AUDIO_ROUTE_ALIAS_WIRED: &str = "wired";
 
 /// Short alias recognized for `AudioRouteKind::UsbAudio`.
 pub(crate) const AUDIO_ROUTE_ALIAS_USB: &str = "usb";
+
+/// Diagnostic message emitted when `audio_capture_read_pcm` is called before capture is started.
+pub(crate) const AUDIO_CAPTURE_ERR_NOT_STARTED: &str = "audio capture session is not started";
+
+/// Diagnostic message emitted when the active OS microphone stream disconnects or reaches EOF.
+pub(crate) const AUDIO_CAPTURE_ERR_DISCONNECTED: &str = "audio capture stream disconnected";

@@ -2059,7 +2059,7 @@ impl EuvDiffViewer {
     ///
     /// - `&str` - Raw source line text.
     /// - `&[DiffWordSpan]` - Inline word-level diff spans covering the exact bytes of `line_text`.
-    /// - `CodeLang` - Pre-resolved language hint for Eva tokenization.
+    /// - `&EuvCodeLanguage` - Language identifier for Eva tokenization.
     ///
     /// # Returns
     ///
@@ -2068,8 +2068,8 @@ impl EuvDiffViewer {
     pub fn intersect_diff_syntax_and_words(
         line_text: &str,
         word_spans: &[DiffWordSpan],
-        lang: CodeLang,
+        lang: &EuvCodeLanguage,
     ) -> Vec<(String, CodeTokenKind, bool)> {
-        intersect_diff_syntax_and_words(line_text, word_spans, lang)
+        intersect_diff_syntax_and_words(line_text, word_spans, lang.to_code_lang())
     }
 }

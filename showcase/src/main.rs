@@ -516,7 +516,10 @@ fn run_client(args: &[String], output: &mut dyn Write) -> Result<(), Box<dyn Err
             .map(|addr: &str| {
                 #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
                 {
-                    DevAutomationBridge::start(addr).with_hooks_builder(|| state.build_ai_hooks())
+                    let mut bridge: DevAutomationBridge = DevAutomationBridge::start(addr);
+                    let _: &mut DevAutomationBridge =
+                        bridge.set_hooks_builder(|| state.build_ai_hooks());
+                    bridge
                 }
                 #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
                 {

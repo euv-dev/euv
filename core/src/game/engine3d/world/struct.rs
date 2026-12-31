@@ -474,6 +474,31 @@ pub struct World3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) static_collider_grid: Arc<StaticColliderGrid3D>,
+    /// Monotonic static-object revision incremented whenever static geometry or object membership changes.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) static_object_revision: u64,
+    /// `static_object_revision` snapshot matching `cached_rain_roofs`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) rain_roof_cache_revision: u64,
+    /// `objects.len()` snapshot matching `cached_rain_roofs`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) rain_roof_cache_object_count: usize,
+    /// Cached static overhead rain roof occluder AABBs reused across rainstorm ticks with zero per-tick allocations.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cached_rain_roofs: Arc<Vec<AxisAlignedBox3D>>,
+    /// Total number of times `cached_rain_roofs` was rebuilt due to static world changes.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) rain_roof_cache_rebuilds: u64,
 }
 
 /// Flat CSR 2D spatial hash grid accelerating `World3D::mesh_oriented_box_collision` over static solid colliders with zero per-query heap allocations.

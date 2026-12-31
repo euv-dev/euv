@@ -332,16 +332,18 @@ pub(crate) fn theme_surface_transition(node: NodeId) -> NodeTransition {
 /// - `NodeTransition` - Monotonic fade + micro-scale transition respecting Reduced Motion.
 #[must_use]
 pub(crate) fn theme_icon_transition(node: NodeId) -> NodeTransition {
-    NodeTransition::fade(
+    let mut transition: NodeTransition = NodeTransition::fade(
         node,
         THEME_ICON_FROM_OPACITY,
         1.0,
         motion_duration(MOTION_STANDARD_SECS),
         false,
-    )
-    .with_scale(THEME_ICON_FROM_SCALE, 1.0)
-    .set_easing(MOTION_EASE_ENTER)
-    .to_owned()
+    );
+    let _: &mut NodeTransition = transition
+        .set_from_scale(THEME_ICON_FROM_SCALE)
+        .set_to_scale(1.0)
+        .set_easing(MOTION_EASE_ENTER);
+    transition
 }
 
 /// Builds the unified smooth `EuvSegmented` active pill selection transition (`MOTION_STANDARD_SECS`, `MOTION_EASE_ENTER`, zero overshoot).
@@ -360,7 +362,7 @@ pub(crate) fn segmented_pill_transition(node: NodeId, from_offset_x: f32) -> Nod
         -SEGMENTED_PILL_SLIDE_OFFSET_PX,
         SEGMENTED_PILL_SLIDE_OFFSET_PX,
     );
-    NodeTransition::slide_fade(
+    let mut transition: NodeTransition = NodeTransition::slide_fade(
         node,
         Point::new(clamped_x, 0.0),
         Point::new(0.0, 0.0),
@@ -368,10 +370,12 @@ pub(crate) fn segmented_pill_transition(node: NodeId, from_offset_x: f32) -> Nod
         1.0,
         motion_duration(MOTION_STANDARD_SECS),
         false,
-    )
-    .with_scale(SEGMENTED_PILL_FROM_SCALE, 1.0)
-    .set_easing(MOTION_EASE_ENTER)
-    .to_owned()
+    );
+    let _: &mut NodeTransition = transition
+        .set_from_scale(SEGMENTED_PILL_FROM_SCALE)
+        .set_to_scale(1.0)
+        .set_easing(MOTION_EASE_ENTER);
+    transition
 }
 
 /// Builds the unified smooth dropdown enter transition shared by theme palette selectors (`MOTION_STANDARD_SECS`, `MOTION_EASE_ENTER`).
@@ -385,7 +389,7 @@ pub(crate) fn segmented_pill_transition(node: NodeId, from_offset_x: f32) -> Nod
 /// - `NodeTransition` - Monotonic downward slide + fade + scale transition respecting Reduced Motion.
 #[must_use]
 pub(crate) fn theme_dropdown_enter_transition(node: NodeId) -> NodeTransition {
-    NodeTransition::slide_fade(
+    let mut transition: NodeTransition = NodeTransition::slide_fade(
         node,
         Point::new(0.0, -THEME_DROPDOWN_SLIDE_OFFSET_Y),
         Point::new(0.0, 0.0),
@@ -393,10 +397,12 @@ pub(crate) fn theme_dropdown_enter_transition(node: NodeId) -> NodeTransition {
         1.0,
         motion_duration(MOTION_STANDARD_SECS),
         false,
-    )
-    .with_scale(THEME_DROPDOWN_CLOSED_SCALE, 1.0)
-    .set_easing(MOTION_EASE_ENTER)
-    .to_owned()
+    );
+    let _: &mut NodeTransition = transition
+        .set_from_scale(THEME_DROPDOWN_CLOSED_SCALE)
+        .set_to_scale(1.0)
+        .set_easing(MOTION_EASE_ENTER);
+    transition
 }
 
 /// Starts `theme_surface_transition(node)` on `tree` only when `node` is alive and currently visible.

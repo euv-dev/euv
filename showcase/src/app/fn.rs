@@ -363,14 +363,18 @@ pub(crate) fn create_showcase_app_with_storage(
         resolve_initial_showcase_clear_mode(Some(&storage), system_prefers_dark);
     let mut app_cfg: AppConfig = AppConfig::default().with_theme_clear_color(initial_theme_mode);
     app_cfg.set_window(window_cfg);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        {
-            let mut item_val: HeadlessPlatform = HeadlessPlatform::default();
-            let _: &mut HeadlessPlatform = item_val.set_storage(storage);
+    let backend: Box<dyn PlatformBackend> = Box::new({
+        let mut item_val: HeadlessPlatform = HeadlessPlatform::default();
+        let _: &mut HeadlessPlatform =
             item_val
-        }
-        .with_system_dark_mode(system_prefers_dark),
-    );
+                .set_storage(storage)
+                .set_theme(if system_prefers_dark {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                });
+        item_val
+    });
     let mut app: App = App::with_platform(app_cfg, backend)?;
     let state: ShowcaseState = ShowcaseState::with_game_audio(
         app.get_dynamic_hub().clone(),
@@ -593,8 +597,12 @@ pub(crate) fn create_showcase_guest_app(
         .set_render(render_cfg)
         .set_icon(Some(EuvBrandLogo::image()));
     let mut guest_plat: HeadlessPlatform =
-        HeadlessPlatform::emulating(platform, init_scale, safe_area)
-            .with_system_dark_mode(init.get_dark_mode());
+        HeadlessPlatform::emulating(platform, init_scale, safe_area);
+    let _: &mut HeadlessPlatform = guest_plat.set_theme(if init.get_dark_mode() {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    });
     let guest_initial_mode: ThemeMode = if SHOWCASE_IS_GUEST_WASM_TARGET {
         let guest_storage: PlatformStorageHandle = PlatformStorageHandle::platform_default();
         let mode_val: ThemeMode =
@@ -1511,8 +1519,8 @@ pub fn euv_web_boot() {
                     || WEB_PENDING_SCROLL
                         .with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| cell.get().is_some())
                     || Context::is_frame_needed();
-                let err_capped: bool =
-                    WEB_CONSECUTIVE_FRAME_ERRORS.with(Cell::get) >= WEB_FRAME_ERROR_BACKOFF_CAP;
+                let err_capped: bool = WEB_FRAME_ERROR_TRACKER
+                    .with(|cell: &Cell<WebFrameErrorTracker>| cell.get().is_paused_at_cap());
                 if still_active && !err_capped && web_should_pump_frames() {
                     web_start_raf_pump(&win_raf);
                 } else {
@@ -2798,8 +2806,11 @@ fn web_has_render_work() -> bool {
 /// Resets the consecutive Web frame error counter and retry backoff window after a successful frame or recovery wakeup.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_reset_frame_errors() {
-    WEB_CONSECUTIVE_FRAME_ERRORS.with(|count: &Cell<u32>| count.set(0));
-    WEB_FRAME_ERROR_NEXT_RETRY_MS.with(|ts: &Cell<f64>| ts.set(0.0));
+    WEB_FRAME_ERROR_TRACKER.with(|cell: &Cell<WebFrameErrorTracker>| {
+        let mut tracker: WebFrameErrorTracker = cell.get();
+        tracker.reset();
+        cell.set(tracker);
+    });
 }
 
 /// Returns `true` when consecutive Web frame errors require deferring the current render attempt under bounded backoff.
@@ -2813,15 +2824,8 @@ fn web_reset_frame_errors() {
 /// - `bool` - `true` while retry backoff is active or the error cap has paused automatic retries.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_frame_error_backoff_active(now_ms: f64) -> bool {
-    let count: u32 = WEB_CONSECUTIVE_FRAME_ERRORS.with(Cell::get);
-    if count == 0 {
-        return false;
-    }
-    if count >= WEB_FRAME_ERROR_BACKOFF_CAP {
-        return true;
-    }
-    let next_retry_ms: f64 = WEB_FRAME_ERROR_NEXT_RETRY_MS.with(Cell::get);
-    next_retry_ms > 0.0 && now_ms < next_retry_ms
+    WEB_FRAME_ERROR_TRACKER
+        .with(|cell: &Cell<WebFrameErrorTracker>| cell.get().is_backoff_active(now_ms))
 }
 
 /// Records a Web frame step error with bounded console diagnostics and exponential retry backoff.
@@ -2832,17 +2836,13 @@ fn web_frame_error_backoff_active(now_ms: f64) -> bool {
 /// - `&PlatformError` - Error returned by `App::step_game_frame` or `App::step_frame`.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_record_frame_error(context: &str, err: &PlatformError) {
-    let next_count: u32 = WEB_CONSECUTIVE_FRAME_ERRORS.with(|count: &Cell<u32>| {
-        let updated: u32 = count.get().saturating_add(1);
-        count.set(updated);
+    let now_ms: f64 = web_now_ms(None);
+    let next_count: u32 = WEB_FRAME_ERROR_TRACKER.with(|cell: &Cell<WebFrameErrorTracker>| {
+        let mut tracker: WebFrameErrorTracker = cell.get();
+        let updated: u32 = tracker.record_error(now_ms);
+        cell.set(tracker);
         updated
     });
-    let shift: u32 = next_count.saturating_sub(1).min(8);
-    let factor: f64 = f64::from(1u32 << shift);
-    let delay_ms: f64 =
-        (WEB_FRAME_ERROR_BACKOFF_BASE_MS * factor).min(WEB_FRAME_ERROR_BACKOFF_MAX_MS);
-    let next_retry_ms: f64 = web_now_ms(None) + delay_ms;
-    WEB_FRAME_ERROR_NEXT_RETRY_MS.with(|ts: &Cell<f64>| ts.set(next_retry_ms));
     if next_count <= WEB_FRAME_ERROR_LOG_LIMIT {
         web_sys::console::error_1(&JsValue::from_str(&format!(
             "[euv-showcase] {context} failed ({next_count}/{WEB_FRAME_ERROR_BACKOFF_CAP}): {err}"
@@ -2857,13 +2857,12 @@ fn web_record_frame_error(context: &str, err: &PlatformError) {
 /// Marks the coalesced Web animation-frame render flag and wakes the demand-driven `requestAnimationFrame` pump if parked.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_mark_needs_frame() {
-    let err_count: u32 = WEB_CONSECUTIVE_FRAME_ERRORS.with(Cell::get);
-    if err_count >= WEB_FRAME_ERROR_BACKOFF_CAP {
-        let next_retry_ms: f64 = WEB_FRAME_ERROR_NEXT_RETRY_MS.with(Cell::get);
-        if web_now_ms(None) >= next_retry_ms {
-            web_reset_frame_errors();
-        }
-    }
+    let now_ms: f64 = web_now_ms(None);
+    WEB_FRAME_ERROR_TRACKER.with(|cell: &Cell<WebFrameErrorTracker>| {
+        let mut tracker: WebFrameErrorTracker = cell.get();
+        let _: bool = tracker.try_recover_on_wakeup(now_ms);
+        cell.set(tracker);
+    });
     WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
     let idle: bool = WEB_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.get().is_none());
     if idle && let Some(win) = window() {

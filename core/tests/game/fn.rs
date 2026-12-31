@@ -2866,10 +2866,10 @@ fn runner_measures_game_work_without_telemetry_and_fluid_renders_both_gpu_and_so
         .set_render(RenderConfig::hardware_direct());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(120.0),
-    );
+    let mut headless: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = headless.set_refresh_rate_hz(120.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(headless);
     let mut app: App = App::with_platform(cfg, backend).unwrap();
     app.set_telemetry_enabled(false);
     let fluid_scene: GyroLiquidGameScene = GyroLiquidGameScene::default();
@@ -10117,6 +10117,108 @@ fn game_engine3d_rain_never_penetrates_overhead_canopies_tunnels_or_bus_shelters
         ),
         &roofs
     ));
+}
+
+#[test]
+fn vehicle_rear_plate_bezel_side_walls_have_outward_facing_winding() {
+    let lambo: Mesh3D = Mesh3D::aventador_svj(
+        "bezel_winding_lambo",
+        World3D::hero_vehicle_material(HeroVehicleStyle::AventadorV12),
+    );
+    let verts: &[Vertex3D] = lambo.get_vertices().as_slice();
+    let indices: &[[u32; 3]] = lambo.get_indices().as_slice();
+    let bezel_center: Vec3 = Vec3::new(0.0, 0.54, 2.412);
+    let mut side_wall_tris: usize = 0;
+    let mut outward_tris: usize = 0;
+    for tri in indices.iter() {
+        let p0: Vec3 = verts[tri[0] as usize].get_position();
+        let p1: Vec3 = verts[tri[1] as usize].get_position();
+        let p2: Vec3 = verts[tri[2] as usize].get_position();
+        let all_on_bezel: bool = [p0, p1, p2].iter().all(|pt: &Vec3| {
+            pt.get_x().abs() <= 0.27
+                && (pt.get_y() - 0.54).abs() <= 0.075
+                && pt.get_z() >= 2.402
+                && pt.get_z() <= 2.422
+        });
+        if !all_on_bezel {
+            continue;
+        }
+        let normal: Vec3 = p1.sub(p0).cross(p2.sub(p0));
+        if normal.length_sq() <= 1.0e-12 {
+            continue;
+        }
+        let unit_n: Vec3 = normal.normalize();
+        if unit_n.get_z().abs() >= 0.25 {
+            continue;
+        }
+        side_wall_tris += 1;
+        let centroid: Vec3 = Vec3::new(
+            (p0.get_x() + p1.get_x() + p2.get_x()) / 3.0,
+            (p0.get_y() + p1.get_y() + p2.get_y()) / 3.0,
+            (p0.get_z() + p1.get_z() + p2.get_z()) / 3.0,
+        );
+        let radial: Vec3 = Vec3::new(
+            centroid.get_x() - bezel_center.get_x(),
+            centroid.get_y() - bezel_center.get_y(),
+            0.0,
+        );
+        if unit_n.dot(radial) > 0.0 {
+            outward_tris += 1;
+        }
+    }
+    assert!(
+        side_wall_tris >= 8,
+        "expected >= 8 rear plate bezel side-wall triangles, found {side_wall_tris}"
+    );
+    assert_eq!(
+        outward_tris, side_wall_tris,
+        "all rear plate bezel side-wall triangles must have outward-facing winding"
+    );
+}
+
+#[test]
+fn rainstorm_initial_burst_respects_ground_roof_probe() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let roofs: Vec<AxisAlignedBox3D> = world.collect_rain_roof_occluders();
+    let tunnel_roof: AxisAlignedBox3D = roofs
+        .iter()
+        .copied()
+        .find(|box_aabb: &AxisAlignedBox3D| {
+            let min_v: Vec3 = box_aabb.get_min();
+            let max_v: Vec3 = box_aabb.get_max();
+            min_v.get_x() <= -5.0
+                && max_v.get_x() >= 5.0
+                && min_v.get_z() <= -50.0
+                && max_v.get_z() >= -65.0
+        })
+        .expect("minato tunnel ceiling");
+    let tx: f32 = (tunnel_roof.get_min().get_x() + tunnel_roof.get_max().get_x()) * 0.5;
+    let tz: f32 = (tunnel_roof.get_min().get_z() + tunnel_roof.get_max().get_z()) * 0.5;
+    let cam_y: f32 = (tunnel_roof.get_min().get_y() - 1.5).max(1.2);
+    let mut cam: Camera3D = world.get_camera();
+    cam.set_position(Vec3::new(tx, cam_y, tz + 14.0));
+    cam.set_yaw(-core::f32::consts::FRAC_PI_2);
+    cam.set_pitch(0.0);
+    world.set_camera(cam);
+    world.get_mut_niagara().clear();
+    world.set_weather_preset(WeatherPreset3D::Rainstorm);
+    assert_eq!(
+        world.get_niagara().get_active_count(),
+        0,
+        "initial Rainstorm burst must suppress spawn when spawn_ground_probe lies beneath a tunnel roof"
+    );
+    let initial_rebuilds: u64 = world.get_rain_roof_cache_rebuilds();
+    assert_eq!(initial_rebuilds, 1);
+    let sim_input: InputState = InputState::default();
+    let sim_actions: ActionMap = ActionMap::default();
+    for _ in 0..25usize {
+        world.step_simulation(1.0 / 60.0, &sim_input, &sim_actions);
+    }
+    assert_eq!(
+        world.get_rain_roof_cache_rebuilds(),
+        initial_rebuilds,
+        "steady-state rainstorm ticks must reuse cached static rain roof occluders with zero rebuilds"
+    );
 }
 
 #[test]

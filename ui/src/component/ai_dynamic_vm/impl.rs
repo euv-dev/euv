@@ -25,10 +25,60 @@ impl fmt::Display for AiScriptDiagnostic {
     }
 }
 
+/// Implements `impl error::Error for AiScriptDiagnostic {}`.
 impl error::Error for AiScriptDiagnostic {}
 
 /// Accessors for optional fields on [`AiScriptExecResult`].
 impl AiScriptExecResult {
+    /// Returns the mutated reactive state map when the script wrote to `state.*`, or `None` for zero-clone read-only executions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Execution result reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&BTreeMap<String, Value>>` - Mutated state map if state changed, otherwise `None`.
+    #[must_use]
+    pub fn mutated_state(&self) -> Option<&BTreeMap<String, Value>> {
+        let Self { mutated_state, .. } = self;
+        mutated_state.as_ref()
+    }
+
+    /// Consumes the result and returns the mutated reactive state map without cloning when the script mutated `state.*`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Owned execution result.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<BTreeMap<String, Value>>` - Owned mutated state map if state changed, otherwise `None`.
+    #[must_use]
+    pub fn into_mutated_state(self) -> Option<BTreeMap<String, Value>> {
+        let Self { mutated_state, .. } = self;
+        mutated_state
+    }
+
+    /// Returns a zero-clone view of the post-execution reactive state, borrowing `base_state` when the script did not mutate state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&'a self` - Execution result reference.
+    /// - `&'a BTreeMap<String, Value>` - Input state map passed to script execution.
+    ///
+    /// # Returns
+    ///
+    /// - `&'a BTreeMap<String, Value>` - Mutated state map if modified, otherwise `base_state`.
+    #[must_use]
+    pub fn resolved_state<'a>(
+        &'a self,
+        base_state: &'a BTreeMap<String, Value>,
+    ) -> &'a BTreeMap<String, Value> {
+        let Self { mutated_state, .. } = self;
+        mutated_state.as_ref().unwrap_or(base_state)
+    }
+
     /// Returns the optional explicit return value emitted by `return expr;`.
     ///
     /// # Returns
@@ -482,8 +532,7 @@ impl AiDynamicScriptVm {
             _ => None,
         };
         let state_changed: bool = env.mutated_state.is_some();
-        let next_state: BTreeMap<String, Value> =
-            env.mutated_state.unwrap_or_else(|| state.clone());
+        let mutated_state: Option<BTreeMap<String, Value>> = env.mutated_state;
         for ev in env.bus_events.iter_mut() {
             let seq: u64 = publish_ai_dynamic_bus_event(ev.get_topic(), ev.get_payload().clone());
             let _: &mut AiScriptBusEvent = ev.set_seq(seq);
@@ -497,7 +546,7 @@ impl AiDynamicScriptVm {
             false,
         );
         Ok(AiScriptExecResult {
-            next_state,
+            mutated_state,
             state_changed,
             return_value,
             draw_commands: env.draw_commands,

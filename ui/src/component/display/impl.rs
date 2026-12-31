@@ -636,6 +636,54 @@ impl EuvVirtualList {
         self
     }
 
+    /// Applies root `Style` overrides onto the virtual list scroll container fluently.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source virtual list.
+    /// - `Style` - Style overrides merged onto the root container.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated virtual list.
+    #[must_use]
+    pub fn style(mut self, style: Style) -> Self {
+        self.set_style(Some(style));
+        self
+    }
+
+    /// Applies per-sub-part `EuvPartStyles` overrides onto the virtual list container and rows host fluently.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source virtual list.
+    /// - `EuvPartStyles` - Named sub-part style overrides.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated virtual list.
+    #[must_use]
+    pub fn parts(mut self, parts: EuvPartStyles) -> Self {
+        self.set_parts(parts);
+        self
+    }
+
+    /// Controls whether boundary overscroll is blocked from chaining into enclosing scroll containers.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source virtual list.
+    /// - `bool` - When `true`, enables `Interact::StopScroll(Toggle::On)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated virtual list.
+    #[must_use]
+    pub fn contain_scroll(mut self, enabled: bool) -> Self {
+        self.set_contain_scroll(enabled);
+        self
+    }
+
     /// Resolves effective viewport height (defaulting to `320.0` when unset).
     ///
     /// # Arguments
@@ -789,7 +837,7 @@ impl EuvVirtualList {
                 let _: bool = scroll_sig.set_if_changed(next);
             }
         };
-        let scroll_tertiary_style: Style = style! {
+        let mut scroll_base: Style = style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Number(view_h))
@@ -797,17 +845,25 @@ impl EuvVirtualList {
             Paint::Border(Border::new(border_w, theme_palette.get_border()))
             Paint::Radius(Length::Number(geometry.get_radius_md()))
         };
+        if self.get_contain_scroll() {
+            scroll_base = scroll_base.with_overrides(Some(style! {
+                Interact::StopScroll(Toggle::On)
+            }));
+        }
+        let scroll_tertiary_style: Style =
+            self.get_parts().apply_root(scroll_base, self.get_style());
         let container: NodeId = view! {
             scroll {
                 style: scroll_tertiary_style
                 on_scroll: on_vlist_scroll
             }
         };
-        let mut rows_host_style: Style = Style::default();
-        rows_host_style
+        let mut rows_host_base: Style = Style::default();
+        rows_host_base
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
             .set_width(Length::Percent(100.0));
+        let rows_host_style: Style = self.get_parts().apply(EuvUiPart::Content, rows_host_base);
         let rows_host: NodeId = ctx.view(rows_host_style);
         ctx.append(container, rows_host);
         let init_scroll: f32 = scroll_sig.get_untracked().clamp(0.0, max_scroll);

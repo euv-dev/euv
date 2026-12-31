@@ -7,9 +7,9 @@ fn mount_scroll_app(
     box_size: (f32, f32),
     content_size: (f32, f32),
 ) -> (App, WindowId, NodeId) {
-    let backend: HeadlessPlatform =
-        HeadlessPlatform::emulating(kind, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(refresh_hz);
+    let mut backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(kind, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = backend.set_refresh_rate_hz(refresh_hz);
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win
         .set_size(win_size.0, win_size.1)
@@ -442,9 +442,9 @@ fn scrollbar_track_click_outside_thumb_glides_smoothly_on_both_axes_and_virtual_
     assert!(h_steps >= 6);
     assert!((prev_x - 425.0).abs() <= 1.0);
     assert!(!app.has_active_scroll_motion());
-    let backend: HeadlessPlatform =
-        HeadlessPlatform::emulating(PlatformKind::Windows, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(60.0);
+    let mut backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::Windows, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = backend.set_refresh_rate_hz(60.0);
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(1440, 900).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();

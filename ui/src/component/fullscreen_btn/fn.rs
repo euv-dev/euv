@@ -887,11 +887,14 @@ pub(crate) fn animate_fullscreen_portal_enter(tree: &mut SceneTree, portal: Node
                 0.0,
             ));
     }
-    let mut enter_tr: NodeTransition = NodeTransition::for_node(portal)
-        .with_duration(dur)
-        .with_opacity(enter_start_opacity, 1.0)
-        .with_scale(FULLSCREEN_PORTAL_ENTER_SCALE, 1.0);
-    let _: &mut NodeTransition = enter_tr.set_easing(MOTION_EASE_ENTER);
+    let mut enter_tr: NodeTransition = NodeTransition::for_node(portal);
+    let _: &mut NodeTransition = enter_tr
+        .set_duration(dur.max(0.016))
+        .set_from_opacity(enter_start_opacity.clamp(0.0, 1.0))
+        .set_to_opacity(1.0)
+        .set_from_scale(FULLSCREEN_PORTAL_ENTER_SCALE)
+        .set_to_scale(1.0)
+        .set_easing(MOTION_EASE_ENTER);
     tree.start_transition(enter_tr);
 }
 
@@ -955,11 +958,13 @@ pub(crate) fn animate_fullscreen_portal_exit(
                     .get_mut_paint()
                     .set_pointer_events(PointerEvents::None);
             }
-            let mut exit_tr: NodeTransition = NodeTransition::for_node(portal)
-                .with_duration(dur)
-                .with_opacity(cur_op, 0.0)
-                .with_scale(cur_sc, FULLSCREEN_PORTAL_EXIT_SCALE);
+            let mut exit_tr: NodeTransition = NodeTransition::for_node(portal);
             let _: &mut NodeTransition = exit_tr
+                .set_duration(dur.max(0.016))
+                .set_from_opacity(cur_op.clamp(0.0, 1.0))
+                .set_to_opacity(0.0)
+                .set_from_scale(cur_sc.clamp(0.05, 4.0))
+                .set_to_scale(FULLSCREEN_PORTAL_EXIT_SCALE)
                 .set_easing(MOTION_EASE_EXIT)
                 .set_hide_on_complete(true);
             tree.start_transition(exit_tr);

@@ -6,6 +6,7 @@ unsafe impl Sync for RgbaRowMutView {}
 
 /// Base pointer accessors for parallel RGBA8 scanline row views.
 #[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`RgbaRowMutView`].
 impl RgbaRowMutView {
     /// Returns the base mutable byte pointer while capturing the `Sync` wrapper by reference.
     ///
@@ -25,6 +26,7 @@ unsafe impl Sync for RtPassMutView {}
 
 /// Mutable accumulator pointer accessors for parallel ray-trace pass views.
 #[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`RtPassMutView`].
 impl RtPassMutView {
     /// Returns base mutable accumulator pointers `(radiance, moment_1, moment_2, sample_counts)`.
     ///
@@ -102,38 +104,6 @@ impl RaytraceConfig {
             svgf: SvgfConfig::default(),
             seed: RT_DEFAULT_SEED,
         }
-    }
-
-    /// Sets the linear HDR exposure multiplier.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base configuration.
-    /// - `f32` - Positive exposure multiplier.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_exposure(mut self, exposure: f32) -> Self {
-        self.set_exposure(exposure.max(0.01));
-        self
-    }
-
-    /// Sets the square tile edge size in pixels for progressive stepping.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base configuration.
-    /// - `u32` - Tile width/height in pixels (`>= 1`).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_tile_size(mut self, tile_size: u32) -> Self {
-        self.set_tile_size(tile_size.max(1));
-        self
     }
 }
 
@@ -374,7 +344,7 @@ impl RaytraceSession {
         tonemap_hdr_to_rgba8(
             denoised_hdr.as_slice(),
             cfg.get_tonemap(),
-            cfg.get_exposure(),
+            cfg.get_exposure().max(0.01),
             rgba8_output.as_mut_slice(),
         );
         let step_ms: f32 = rt_elapsed_ms(step_start);
@@ -509,7 +479,7 @@ impl RaytraceSession {
         tonemap_hdr_to_rgba8(
             denoised_hdr.as_slice(),
             cfg.get_tonemap(),
-            cfg.get_exposure(),
+            cfg.get_exposure().max(0.01),
             rgba8_output.as_mut_slice(),
         );
         let step_ms: f32 = rt_elapsed_ms(step_start);

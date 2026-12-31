@@ -274,7 +274,37 @@ pub(crate) fn rasterize_emoji_deterministic(cluster: &str, physical_size: f32) -
             rgba[off + 3] = alpha_u8;
         }
     }
-    RasterizedGlyph::new(out_w, out_h, advance, rgba).with_metrics(advance_q4, 0, baseline_y)
+    rasterized_glyph_with_metrics(out_w, out_h, advance, rgba, (advance_q4, 0, baseline_y))
+}
+
+/// Builds a `RasterizedGlyph` and populates its subpixel advance, horizontal bearing, and baseline metrics via generated setters.
+///
+/// # Arguments
+///
+/// - `u32` - Bitmap width in physical pixels.
+/// - `u32` - Bitmap height in physical pixels.
+/// - `u32` - Rounded integer horizontal advance in physical pixels.
+/// - `Vec<u8>` - Row-major alpha8 or straight RGBA8 pixel payload.
+/// - `(u32, i16, u16)` - Tuple of `(advance_q4, bearing_x, baseline_y)`.
+///
+/// # Returns
+///
+/// - `RasterizedGlyph` - Configured rasterized glyph bitmap.
+#[must_use]
+fn rasterized_glyph_with_metrics(
+    out_w: u32,
+    out_h: u32,
+    advance: u32,
+    coverage: Vec<u8>,
+    metrics: (u32, i16, u16),
+) -> RasterizedGlyph {
+    let (advance_q4, bearing_x, baseline_y): (u32, i16, u16) = metrics;
+    let mut glyph: RasterizedGlyph = RasterizedGlyph::new(out_w, out_h, advance, coverage);
+    let _: &mut RasterizedGlyph = glyph
+        .set_advance_q4(advance_q4)
+        .set_bearing_x(bearing_x)
+        .set_baseline_y(baseline_y);
+    glyph
 }
 
 /// Deterministically rasterizes a multi-codepoint extended grapheme cluster (color emoji or base scalar with combining marks).
@@ -396,7 +426,7 @@ pub(crate) fn rasterize_unicode_deterministic(key: GlyphKey) -> RasterizedGlyph 
     let baseline_y: u16 = ((out_h as f32) * DETERMINISTIC_BASELINE_RATIO)
         .round()
         .clamp(1.0, (out_h as f32).min(u16::MAX as f32)) as u16;
-    RasterizedGlyph::new(out_w, out_h, advance, coverage).with_metrics(advance_q4, 0, baseline_y)
+    rasterized_glyph_with_metrics(out_w, out_h, advance, coverage, (advance_q4, 0, baseline_y))
 }
 
 /// Returns the active host operating system's native font descriptor with zero synchronous filesystem, `dlopen`, `CTFont`, or `DirectWrite` probes.
@@ -2533,10 +2563,13 @@ fn rasterize_coretext_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
             i16,
             u16,
         ) = rasterize_coretext_entry_metrics_into(&mut cache, key, &mut coverage)?;
-        Some(
-            RasterizedGlyph::new(out_w, out_h, advance, coverage)
-                .with_metrics(advance_q4, bearing_x, baseline_y),
-        )
+        Some(rasterized_glyph_with_metrics(
+            out_w,
+            out_h,
+            advance,
+            coverage,
+            (advance_q4, bearing_x, baseline_y),
+        ))
     })
 }
 
@@ -2850,10 +2883,13 @@ fn rasterize_coretext_cluster(
                         &mut cache.rgba_scratch_buf[src_off..src_off + row_bytes];
                     unpremultiply_coretext_rgba_row(row_slice, &mut rgba_out);
                 }
-                return Some(
-                    RasterizedGlyph::new(out_w, out_h, advance, rgba_out)
-                        .with_metrics(advance_q4, bearing_x, baseline_y),
-                );
+                return Some(rasterized_glyph_with_metrics(
+                    out_w,
+                    out_h,
+                    advance,
+                    rgba_out,
+                    (advance_q4, bearing_x, baseline_y),
+                ));
             }
             let mut alpha_out: Vec<u8> = Vec::with_capacity(out_w_usize * out_h_usize);
             for row in 0..out_h_usize {
@@ -2865,10 +2901,13 @@ fn rasterize_coretext_cluster(
                     *px = [0, 0, 0, 0];
                 }
             }
-            Some(
-                RasterizedGlyph::new(out_w, out_h, advance, alpha_out)
-                    .with_metrics(advance_q4, bearing_x, baseline_y),
-            )
+            Some(rasterized_glyph_with_metrics(
+                out_w,
+                out_h,
+                advance,
+                alpha_out,
+                (advance_q4, bearing_x, baseline_y),
+            ))
         }
     })
 }
@@ -2895,10 +2934,13 @@ fn rasterize_coretext_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>> {
                 if let Some((out_w, out_h, advance, advance_q4, bearing_x, baseline_y)) =
                     rasterize_coretext_entry_metrics_into(&mut cache, key, &mut coverage)
                 {
-                    results.push(Some(
-                        RasterizedGlyph::new(out_w, out_h, advance, coverage)
-                            .with_metrics(advance_q4, bearing_x, baseline_y),
-                    ));
+                    results.push(Some(rasterized_glyph_with_metrics(
+                        out_w,
+                        out_h,
+                        advance,
+                        coverage,
+                        (advance_q4, bearing_x, baseline_y),
+                    )));
                 } else {
                     results.push(None);
                 }
@@ -4024,10 +4066,13 @@ fn dwrite_composite_layers(
                 straight[o + 3] = (a * 255.0).round() as u8;
             }
         }
-        Some(
-            RasterizedGlyph::new(out_w, out_h, adv_px, straight)
-                .with_metrics(adv_q4, bearing_x, baseline_y),
-        )
+        Some(rasterized_glyph_with_metrics(
+            out_w,
+            out_h,
+            adv_px,
+            straight,
+            (adv_q4, bearing_x, baseline_y),
+        ))
     } else {
         let mut out: Vec<u8> = vec![0_u8; px_count];
         for layer in layers.iter() {
@@ -4056,10 +4101,13 @@ fn dwrite_composite_layers(
                 }
             }
         }
-        Some(
-            RasterizedGlyph::new(out_w, out_h, adv_px, out)
-                .with_metrics(adv_q4, bearing_x, baseline_y),
-        )
+        Some(rasterized_glyph_with_metrics(
+            out_w,
+            out_h,
+            adv_px,
+            out,
+            (adv_q4, bearing_x, baseline_y),
+        ))
     }
 }
 
@@ -4683,10 +4731,13 @@ fn rasterize_win32_gdi_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
             i16,
             u16,
         ) = rasterize_win32_entry_metrics_into(&mut cache, key, &mut coverage)?;
-        Some(
-            RasterizedGlyph::new(out_w, out_h, advance, coverage)
-                .with_metrics(advance_q4, bearing_x, baseline_y),
-        )
+        Some(rasterized_glyph_with_metrics(
+            out_w,
+            out_h,
+            advance,
+            coverage,
+            (advance_q4, bearing_x, baseline_y),
+        ))
     })
 }
 
@@ -4712,10 +4763,13 @@ fn rasterize_win32_gdi_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>> 
                 if let Some((out_w, out_h, advance, advance_q4, bearing_x, baseline_y)) =
                     rasterize_win32_entry_metrics_into(&mut cache, key, &mut coverage)
                 {
-                    results.push(Some(
-                        RasterizedGlyph::new(out_w, out_h, advance, coverage)
-                            .with_metrics(advance_q4, bearing_x, baseline_y),
-                    ));
+                    results.push(Some(rasterized_glyph_with_metrics(
+                        out_w,
+                        out_h,
+                        advance,
+                        coverage,
+                        (advance_q4, bearing_x, baseline_y),
+                    )));
                 } else {
                     results.push(None);
                 }
@@ -6661,7 +6715,7 @@ pub(crate) fn composite_freetype_shaped_glyphs(
             }
         }
     }
-    RasterizedGlyph::new(out_w, out_h, adv_px, out).with_metrics(adv_q4, bearing_x, baseline_y)
+    rasterized_glyph_with_metrics(out_w, out_h, adv_px, out, (adv_q4, bearing_x, baseline_y))
 }
 
 /// Shapes and rasterizes a grapheme cluster on Linux and OpenHarmony using dynamically loaded HarfBuzz and FreeType (plus Fontconfig on desktop Linux).
@@ -6972,10 +7026,13 @@ pub(crate) fn rasterize_freetype_cluster(
                                 &mut scaled,
                             );
                         if shaped.len() == 1 {
-                            return Some(
-                                RasterizedGlyph::new(ow, oh, adv, scaled)
-                                    .with_metrics(adv_q4, bx, by),
-                            );
+                            return Some(rasterized_glyph_with_metrics(
+                                ow,
+                                oh,
+                                adv,
+                                scaled,
+                                (adv_q4, bx, by),
+                            ));
                         }
                         let gx: i32 = (pen_x.saturating_add(x_off) + 32) >> 6;
                         bitmaps.push((gx, 0, ow, oh, true, scaled));
@@ -7362,10 +7419,13 @@ fn rasterize_freetype_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
                 i16,
                 u16,
             ) = rasterize_freetype_entry_metrics_into(runtime_ref, key, &mut coverage)?;
-            Some(
-                RasterizedGlyph::new(out_w, out_h, advance, coverage)
-                    .with_metrics(advance_q4, bearing_x, baseline_y),
-            )
+            Some(rasterized_glyph_with_metrics(
+                out_w,
+                out_h,
+                advance,
+                coverage,
+                (advance_q4, bearing_x, baseline_y),
+            ))
         })
         .ok()
         .flatten()
@@ -7399,10 +7459,13 @@ fn rasterize_freetype_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>> {
                 if let Some((out_w, out_h, advance, advance_q4, bearing_x, baseline_y)) =
                     rasterize_freetype_entry_metrics_into(runtime_ref, key, &mut coverage)
                 {
-                    results.push(Some(
-                        RasterizedGlyph::new(out_w, out_h, advance, coverage)
-                            .with_metrics(advance_q4, bearing_x, baseline_y),
-                    ));
+                    results.push(Some(rasterized_glyph_with_metrics(
+                        out_w,
+                        out_h,
+                        advance,
+                        coverage,
+                        (advance_q4, bearing_x, baseline_y),
+                    )));
                 } else {
                     results.push(None);
                 }
@@ -7858,15 +7921,13 @@ fn rasterize_web_canvas_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>>
                 for (&(_, span_width, span_height, advance), &(adv_q4, bx, by)) in
                     measured.iter().zip(extra_metrics.iter())
                 {
-                    spaces.push(Some(
-                        RasterizedGlyph::new(
-                            span_width,
-                            span_height,
-                            advance,
-                            vec![0; (span_width as usize) * (span_height as usize)],
-                        )
-                        .with_metrics(adv_q4, bx, by),
-                    ));
+                    spaces.push(Some(rasterized_glyph_with_metrics(
+                        span_width,
+                        span_height,
+                        advance,
+                        vec![0; (span_width as usize) * (span_height as usize)],
+                        (adv_q4, bx, by),
+                    )));
                 }
                 return spaces;
             }
@@ -7920,19 +7981,17 @@ fn rasterize_web_canvas_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>>
                 let gw: usize = placement.get_width() as usize;
                 let gh: usize = placement.get_height() as usize;
                 if placement.get_key().get_codepoint() == ' ' {
-                    results.push(Some(
-                        RasterizedGlyph::new(
-                            placement.get_width(),
-                            placement.get_height(),
-                            placement.get_advance(),
-                            vec![0; gw * gh],
-                        )
-                        .with_metrics(
+                    results.push(Some(rasterized_glyph_with_metrics(
+                        placement.get_width(),
+                        placement.get_height(),
+                        placement.get_advance(),
+                        vec![0; gw * gh],
+                        (
                             placement.get_advance_q4(),
                             placement.get_bearing_x(),
                             placement.get_baseline_y(),
                         ),
-                    ));
+                    )));
                     continue;
                 }
                 let px_x: usize = placement.get_x() as usize;
@@ -7975,19 +8034,17 @@ fn rasterize_web_canvas_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>>
                         coverage.resize(coverage.len() + gw, 0);
                     }
                 }
-                results.push(Some(
-                    RasterizedGlyph::new(
-                        placement.get_width(),
-                        placement.get_height(),
-                        placement.get_advance(),
-                        coverage,
-                    )
-                    .with_metrics(
+                results.push(Some(rasterized_glyph_with_metrics(
+                    placement.get_width(),
+                    placement.get_height(),
+                    placement.get_advance(),
+                    coverage,
+                    (
                         placement.get_advance_q4(),
                         placement.get_bearing_x(),
                         placement.get_baseline_y(),
                     ),
-                ));
+                )));
             }
             results
         })
@@ -8063,19 +8120,25 @@ fn rasterize_web_canvas_cluster(
                 }
             }
             if is_color {
-                return Some(
-                    RasterizedGlyph::new(out_w, out_h, advance, rgba.0)
-                        .with_metrics(advance_q4, bearing_x, baseline_y),
-                );
+                return Some(rasterized_glyph_with_metrics(
+                    out_w,
+                    out_h,
+                    advance,
+                    rgba.0,
+                    (advance_q4, bearing_x, baseline_y),
+                ));
             }
             let mut alpha: Vec<u8> = Vec::with_capacity((out_w as usize) * (out_h as usize));
             for px in rgba.0.as_chunks::<4>().0.iter() {
                 alpha.push(px[3]);
             }
-            Some(
-                RasterizedGlyph::new(out_w, out_h, advance, alpha)
-                    .with_metrics(advance_q4, bearing_x, baseline_y),
-            )
+            Some(rasterized_glyph_with_metrics(
+                out_w,
+                out_h,
+                advance,
+                alpha,
+                (advance_q4, bearing_x, baseline_y),
+            ))
         })
         .ok()
         .flatten()

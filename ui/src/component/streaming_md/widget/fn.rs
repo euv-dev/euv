@@ -136,7 +136,9 @@ pub(crate) fn try_plan_in_place_tail_update(
                 return None;
             }
             let prefix_keep_len: usize = prev_span_text.len().saturating_sub(prev_last_piece.len());
-            if next_span_text.len() < prefix_keep_len
+            if !prev_span_text.is_char_boundary(prefix_keep_len)
+                || !next_span_text.is_char_boundary(prefix_keep_len)
+                || next_span_text.len() < prefix_keep_len
                 || !next_span_text
                     .as_bytes()
                     .starts_with(&prev_span_text.as_bytes()[..prefix_keep_len])

@@ -1945,3 +1945,48 @@ fn web_shell_boot_guards_compile_streaming_fallback_against_network_errors() {
         "WEB_SHELL_BOOT_BODY must not unconditionally refetch on mid-stream network aborts"
     );
 }
+
+#[test]
+fn mobile_templates_expose_android_accessibility_node_provider_and_ios_keychain_dispatch() {
+    let android_activity: &str = include_str!("../../src/builder/android/euv_activity.java.tmpl");
+    let android_bridge: &str =
+        include_str!("../../src/builder/android/euv_native_bridge.java.tmpl");
+    assert!(
+        android_activity.contains("extends AccessibilityNodeProvider"),
+        "Android canvas view must provide a real AccessibilityNodeProvider subclass"
+    );
+    assert!(
+        android_activity
+            .contains("public AccessibilityNodeProvider getAccessibilityNodeProvider()"),
+        "Android EuvCanvasView must override getAccessibilityNodeProvider()"
+    );
+    assert!(
+        android_activity.contains(
+            "public AccessibilityNodeInfo createAccessibilityNodeInfo(int virtualViewId)"
+        ),
+        "Android AccessibilityNodeProvider must populate virtual AccessibilityNodeInfo nodes"
+    );
+    assert!(
+        android_activity.contains(
+            "public boolean performAction(int virtualViewId, int action, Bundle arguments)"
+        ),
+        "Android AccessibilityNodeProvider must handle TalkBack actions"
+    );
+    assert!(
+        android_activity.contains("EuvNativeBridge.getLatestA11yTreeJson()"),
+        "Android AccessibilityNodeProvider must parse latestA11yTreeJson"
+    );
+    assert!(
+        android_bridge.contains("notifyA11yTreeUpdated()"),
+        "Android a11y_tree action must notify EuvActivity accessibility provider"
+    );
+    let ios_m: &str = include_str!("../../src/builder/apple/ios_main.m.tmpl");
+    assert!(
+        ios_m.contains("[k isEqualToString:@\"keychain\"]"),
+        "iOS native action dispatcher must handle keychain mutations"
+    );
+    assert!(
+        ios_m.contains("euvKeychainMirrorSet(") && ios_m.contains("euvKeychainMirrorDelete("),
+        "iOS keychain action must reuse euvKeychainMirrorSet and euvKeychainMirrorDelete"
+    );
+}

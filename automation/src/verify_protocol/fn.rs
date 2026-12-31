@@ -364,8 +364,8 @@ fn create_probe_app(
     scale: f32,
     safe_area: SafeAreaInsets,
 ) -> Result<App, PlatformError> {
-    let backend: HeadlessPlatform =
-        HeadlessPlatform::emulating(kind, scale, safe_area).with_refresh_rate_hz(60.0);
+    let mut backend: HeadlessPlatform = HeadlessPlatform::emulating(kind, scale, safe_area);
+    let _: &mut HeadlessPlatform = backend.set_refresh_rate_hz(60.0);
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win
         .set_size(width, height)

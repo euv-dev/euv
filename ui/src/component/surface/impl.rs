@@ -325,19 +325,22 @@ impl EuvScrollArea {
         let _: &mut LayoutStyle = scroll_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column);
-        let area_st: Style = self.get_parts().apply_root(
-            style! {
-                scroll_st
-                Width::Size(Length::Percent(100.0))
-                Height::Size(Length::Number(240.0))
-                Space::Padding(Edges::all(SPACE_SM))
-                Space::Gap(Length::Number(SPACE_SM))
-                Paint::Background(surface.get_bg())
-                Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
-                Paint::Radius(Length::Number(geometry.get_radius_md()))
-            },
-            self.get_style(),
-        );
+        let mut area_base: Style = style! {
+            scroll_st
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(240.0))
+            Space::Padding(Edges::all(SPACE_SM))
+            Space::Gap(Length::Number(SPACE_SM))
+            Paint::Background(surface.get_bg())
+            Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
+            Paint::Radius(Length::Number(geometry.get_radius_md()))
+        };
+        if self.get_contain_scroll() {
+            area_base = area_base.with_overrides(Some(style! {
+                Interact::StopScroll(Toggle::On)
+            }));
+        }
+        let area_st: Style = self.get_parts().apply_root(area_base, self.get_style());
         let root: NodeId = view! {
             scroll {
                 style: area_st

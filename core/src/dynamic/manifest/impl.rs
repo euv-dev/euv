@@ -85,66 +85,6 @@ impl BlobArtifact {
     pub fn artifact_key(&self) -> String {
         format_artifact_key(self.get_module_id(), self.get_version())
     }
-
-    /// Configures interface contract metadata and host ABI range on this artifact.
-    ///
-    /// # Arguments
-    ///
-    /// - `&str` - Compile-time interface identifier.
-    /// - `u32` - Interface version number.
-    /// - `u32` - Local state schema version number.
-    /// - `u32` - Minimum host ABI version.
-    /// - `u32` - Maximum host ABI version.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated artifact descriptor.
-    #[must_use]
-    pub fn with_contract(
-        mut self,
-        interface_id: &str,
-        interface_version: u32,
-        state_schema_version: u32,
-        min_host_abi: u32,
-        max_host_abi: u32,
-    ) -> Self {
-        self.set_interface_id(interface_id.to_string())
-            .set_interface_version(interface_version)
-            .set_state_schema_version(state_schema_version)
-            .set_min_host_abi(min_host_abi)
-            .set_max_host_abi(max_host_abi);
-        self
-    }
-
-    /// Appends a pinned transitive dependency key (`"module_id@version"`).
-    ///
-    /// # Arguments
-    ///
-    /// - `String` - Pinned dependency artifact key.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated artifact descriptor.
-    #[must_use]
-    pub fn with_dependency(mut self, dep_key: String) -> Self {
-        self.get_mut_dependencies().push(dep_key);
-        self
-    }
-
-    /// Appends a required host capability string to this artifact.
-    ///
-    /// # Arguments
-    ///
-    /// - `String` - Capability identifier.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated artifact descriptor.
-    #[must_use]
-    pub fn with_capability(mut self, capability: String) -> Self {
-        self.get_mut_required_capabilities().push(capability);
-        self
-    }
 }
 
 /// Builder helpers on `RouteManifest`.

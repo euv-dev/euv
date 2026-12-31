@@ -102,6 +102,8 @@ pub(crate) const RT_VP_PRESET_CORNELL: &str = "Cornell Box";
 pub(crate) const RT_VP_PRESET_GALLERY: &str = "Glass Gallery";
 /// Short scene preset display name for `EuvRaytracePreset::LitOutdoor`.
 pub(crate) const RT_VP_PRESET_OUTDOOR: &str = "Lit Outdoor";
+/// Short scene preset display name for `EuvRaytracePreset::Custom`.
+pub(crate) const RT_VP_PRESET_CUSTOM: &str = "Custom";
 /// Short mode label for `RtIntegratorMode::PathTrace`.
 pub(crate) const RT_VP_MODE_PATH_TRACE: &str = "PathTrace";
 /// Short mode label for `RtIntegratorMode::Whitted`.

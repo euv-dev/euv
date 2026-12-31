@@ -214,54 +214,6 @@ impl PbrMaterial {
             surface_detail: SurfaceDetailMode::None,
         }
     }
-
-    /// Returns a copy of this material with adjusted surface roughness.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base material.
-    /// - `f32` - Surface roughness clamped to `[0.04, 1.0]`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated material.
-    #[must_use]
-    pub fn with_roughness(mut self, roughness: f32) -> Self {
-        self.set_roughness(roughness.clamp(0.04, 1.0));
-        self
-    }
-
-    /// Returns a copy of this material with adjusted metallic factor.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base material.
-    /// - `f32` - Metallic factor clamped to `[0.0, 1.0]`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated material.
-    #[must_use]
-    pub fn with_metallic(mut self, metallic: f32) -> Self {
-        self.set_metallic(metallic.clamp(0.0, 1.0));
-        self
-    }
-
-    /// Returns a copy of this material with adjusted ray-traced reflectivity.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base material.
-    /// - `f32` - Reflectivity weight clamped to `[0.0, 1.0]`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated material.
-    #[must_use]
-    pub fn with_reflectivity(mut self, reflectivity: f32) -> Self {
-        self.set_reflectivity(reflectivity.clamp(0.0, 1.0));
-        self
-    }
 }
 
 /// Fluent constructors for `BoxMeshDesc`.

@@ -324,6 +324,64 @@ impl AiDynamicRuntime {
                         bus.play_tone(*freq_hz, *duration_ms, ToneWave::from_name(wave), *volume);
                     }
                 }
+                AiDynamicHostEvent::HttpFetch {
+                    url,
+                    method,
+                    body,
+                    headers,
+                    target_key,
+                    error_key,
+                    loading_key,
+                } => {
+                    let mut req: HttpFetchRequest =
+                        HttpFetchRequest::new(url.clone(), method.clone());
+                    let _: &mut HttpFetchRequest =
+                        req.set_body(body.clone()).set_headers(headers.clone());
+                    let state_sig: Signal<AiDynamicStateMap> = *state;
+                    let target_owned: String = target_key.clone();
+                    let error_owned: String = error_key.clone();
+                    let loading_owned: String = loading_key.clone();
+                    HttpFetchClient::fetch_async(
+                        req,
+                        move |result: Result<HttpFetchResponse, String>| {
+                            let mut cur: AiDynamicStateMap = state_sig.get_untracked();
+                            if !loading_owned.is_empty() {
+                                let _: Option<Value> =
+                                    cur.insert(loading_owned, Value::Bool(false));
+                            }
+                            match result {
+                                Ok(resp) if (200..300).contains(&resp.get_status()) => {
+                                    let parsed: Value = from_str::<Value>(resp.get_body())
+                                        .unwrap_or_else(|_: Error| {
+                                            Value::String(resp.get_body().to_string())
+                                        });
+                                    if !target_owned.is_empty() {
+                                        let _: Option<Value> = cur.insert(target_owned, parsed);
+                                    }
+                                    if !error_owned.is_empty() {
+                                        let _: Option<Value> =
+                                            cur.insert(error_owned, Value::String(String::new()));
+                                    }
+                                }
+                                Ok(resp) => {
+                                    if !error_owned.is_empty() {
+                                        let _: Option<Value> = cur.insert(
+                                            error_owned,
+                                            Value::String(format!("HTTP {}", resp.get_status())),
+                                        );
+                                    }
+                                }
+                                Err(err_msg) => {
+                                    if !error_owned.is_empty() {
+                                        let _: Option<Value> =
+                                            cur.insert(error_owned, Value::String(err_msg));
+                                    }
+                                }
+                            }
+                            let _: bool = state_sig.set(cur);
+                        },
+                    );
+                }
                 AiDynamicHostEvent::EmitAction { .. }
                 | AiDynamicHostEvent::CopyText { .. }
                 | AiDynamicHostEvent::SendPrompt { .. }

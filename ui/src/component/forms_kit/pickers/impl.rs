@@ -140,6 +140,9 @@ impl EuvDateRangePreset {
                     EuvCalendarDate::new(anchor.get_year(), anchor.get_month(), last_day);
                 EuvDateRange::normalized(first, last)
             }
+            Self::Custom { days_back, .. } => {
+                EuvDateRange::normalized(anchor.add_days(-(days_back as i32)), anchor)
+            }
         }
     }
 
@@ -155,6 +158,13 @@ impl EuvDateRangePreset {
             Self::Last7Days => DATE_PRESET_LAST_7_LABEL,
             Self::Last30Days => DATE_PRESET_LAST_30_LABEL,
             Self::ThisMonth => DATE_PRESET_THIS_MONTH_LABEL,
+            Self::Custom { label, .. } => {
+                if label.is_empty() {
+                    DATE_PRESET_CUSTOM_LABEL
+                } else {
+                    label
+                }
+            }
         }
     }
 }

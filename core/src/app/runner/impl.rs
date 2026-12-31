@@ -1830,6 +1830,7 @@ impl App {
                         tree,
                         self.get_layout_engine().hit_test(tree, fling_pos),
                         fling_vel,
+                        Some(fling_pos),
                     )
                 },
                 None,
@@ -1852,6 +1853,7 @@ impl App {
                         tree,
                         self.get_layout_engine().hit_test(tree, smooth_pos),
                         smooth_pending,
+                        Some(smooth_pos),
                     )
                 },
                 None,
@@ -7609,8 +7611,24 @@ impl App {
         locked: Option<NodeId>,
         max_pending: f32,
     ) {
-        let cur_pending: Point = self.get_smooth_scroll_pending();
-        let cur_vel: Point = self.get_smooth_scroll_velocity();
+        let prev_target: Option<NodeId> = {
+            let Self {
+                smooth_scroll_target,
+                ..
+            } = self;
+            *smooth_scroll_target
+        };
+        let target_changed: bool = locked != prev_target;
+        let cur_pending: Point = if target_changed {
+            Point::default()
+        } else {
+            self.get_smooth_scroll_pending()
+        };
+        let cur_vel: Point = if target_changed {
+            Point::default()
+        } else {
+            self.get_smooth_scroll_velocity()
+        };
         let (base_x, keep_vx): (f32, f32) = if cur_pending.get_x() * delta.get_x() < 0.0 {
             (0.0, 0.0)
         } else {
@@ -7972,6 +7990,7 @@ impl App {
     /// - `Option<NodeId>` - Live starting hit node inside the overlay.
     /// - `NodeId` - Active vertical scroll target.
     /// - `f32` - Horizontal scroll delta to dispatch alongside vertical drag.
+    /// - `Point` - Logical pointer position for bounds-checked horizontal target resolution.
     ///
     /// # Returns
     ///
@@ -7982,6 +8001,7 @@ impl App {
         live_start: Option<NodeId>,
         vertical_target: NodeId,
         dx: f32,
+        pointer_pos: Point,
     ) -> NodeId {
         if dx.abs() <= SCROLL_DELTA_EPS {
             return vertical_target;
@@ -7994,7 +8014,7 @@ impl App {
         if target_has_x {
             return vertical_target;
         }
-        find_scroll_chain_target(tree, live_start, Point::new(dx, 0.0))
+        find_scroll_chain_target(tree, live_start, Point::new(dx, 0.0), Some(pointer_pos))
             .filter(|&hid: &NodeId| Self::has_ancestor(tree, Some(hid), vertical_target))
             .unwrap_or(vertical_target)
     }
@@ -8956,6 +8976,7 @@ impl App {
                                         live_start,
                                         vertical_target,
                                         dispatch_dx,
+                                        pos,
                                     )
                                 } else {
                                     vertical_target
@@ -9139,6 +9160,7 @@ impl App {
                                                             live_start,
                                                             scroll_node,
                                                             init_dx,
+                                                            pos,
                                                         )
                                                     },
                                                     scroll_node,
@@ -9282,6 +9304,7 @@ impl App {
                                         tree,
                                         Some(hit_id),
                                         Point::new(-total_dx, -total_dy),
+                                        Some(pos),
                                     )
                                 },
                                 None,
@@ -10992,11 +11015,12 @@ impl App {
                     |tree: &SceneTree| {
                         let hit: Option<NodeId> = self.get_layout_engine().hit_test(tree, pos);
                         let can_scroll_v: bool =
-                            find_scroll_chain_target(tree, hit, Point::new(0.0, sy)).is_some();
+                            find_scroll_chain_target(tree, hit, Point::new(0.0, sy), Some(pos))
+                                .is_some();
                         let is_h_only: bool = if sx.abs() >= sy.abs()
                             || (!can_scroll_v && sx.abs() >= sy.abs() * 0.45)
                         {
-                            find_scroll_chain_target(tree, hit, Point::new(sx, 0.0))
+                            find_scroll_chain_target(tree, hit, Point::new(sx, 0.0), Some(pos))
                                 .and_then(|id: NodeId| tree.get_node(id))
                                 .map(|scene_node: &SceneNode| {
                                     let metrics: ScrollAxisMetrics =
@@ -11013,7 +11037,7 @@ impl App {
                         } else {
                             false
                         };
-                        let is_2d: bool = find_scroll_chain_target(tree, hit, shifted)
+                        let is_2d: bool = find_scroll_chain_target(tree, hit, shifted, Some(pos))
                             .and_then(|id: NodeId| tree.get_node(id))
                             .map(|scene_node: &SceneNode| {
                                 let matrix_elems: ScrollAxisMetrics =
@@ -11122,7 +11146,8 @@ impl App {
             self.get_scene().with_read(
                 |tree: &SceneTree| {
                     let hit: Option<NodeId> = self.get_layout_engine().hit_test(tree, pos);
-                    let chain_target: Option<NodeId> = find_scroll_chain_target(tree, hit, delta);
+                    let chain_target: Option<NodeId> =
+                        find_scroll_chain_target(tree, hit, delta, Some(pos));
                     if chain_target.is_some() {
                         return (chain_target, false);
                     }
@@ -11198,13 +11223,14 @@ impl App {
                     tree,
                     self.get_layout_engine().hit_test(tree, pointer_pos),
                     probe,
+                    Some(pointer_pos),
                 )
                 .or_else(|| {
                     let hovered: Option<NodeId> =
                         tree.get_focus().hovered_node().filter(|id: &NodeId| {
                             tree.get_node(*id).is_some() && tree.is_node_visible(*id)
                         });
-                    find_scroll_chain_target(tree, hovered, probe)
+                    find_scroll_chain_target(tree, hovered, probe, None)
                 });
                 if target.is_none() {
                     target = Self::find_fallback_vertical_scroll_node(tree, probe.get_y());
@@ -11287,7 +11313,7 @@ impl App {
             |tree: &SceneTree| {
                 let hit: Option<NodeId> = self.get_layout_engine().hit_test(tree, pos);
                 let hit_barrier: Option<NodeId> = GestureArena::find_overlay_barrier(tree, hit);
-                find_scroll_chain_target(tree, hit, delta)
+                find_scroll_chain_target(tree, hit, delta, Some(pos))
                     .or_else(|| {
                         prev_smooth_target.filter(|id: &NodeId| {
                             tree.is_node_interactive(*id)
@@ -11313,7 +11339,11 @@ impl App {
             return;
         }
         if allow_large_extent {
-            let cur_vel: Point = self.get_smooth_scroll_velocity();
+            let cur_vel: Point = if locked == prev_smooth_target {
+                self.get_smooth_scroll_velocity()
+            } else {
+                Point::default()
+            };
             let keep_vy: f32 = if cur_vel.get_y() * delta.get_y() > 0.0 {
                 cur_vel.get_y()
             } else {
@@ -11369,7 +11399,7 @@ impl App {
                         locked_target.filter(|id: &NodeId| tree.is_node_interactive(*id));
                     let mut cursor: Option<NodeId> = live_locked.or_else(|| {
                         let hit: Option<NodeId> = layout_engine.hit_test(tree, lookup_pos);
-                        find_scroll_chain_target(tree, hit, delta).or(hit)
+                        find_scroll_chain_target(tree, hit, delta, Some(lookup_pos)).or(hit)
                     });
                     if cursor.is_none() && allow_scene_fallback {
                         cursor = tree.get_focus().hovered_node().filter(|id: &NodeId| {

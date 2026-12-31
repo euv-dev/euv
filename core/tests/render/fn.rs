@@ -3940,9 +3940,8 @@ fn renderer_single_backend_lazy_fallback_zero_cpu_fb_and_software_reference_conf
     let default_cfg: RenderConfig = RenderConfig::default();
     assert_eq!(default_cfg.max_fps_limit(), None);
     assert_eq!(default_cfg.get_max_frames_in_flight(), 1);
-    let capped_cfg: RenderConfig = default_cfg
-        .with_max_fps(Some(240))
-        .with_max_frames_in_flight(2);
+    let mut capped_cfg: RenderConfig = default_cfg;
+    let _: &mut RenderConfig = capped_cfg.set_max_fps(240).set_max_frames_in_flight(2);
     assert_eq!(capped_cfg.max_fps_limit(), Some(240));
     assert_eq!(capped_cfg.get_max_frames_in_flight(), 2);
     let sw_ref_cfg: RenderConfig = RenderConfig::software();
@@ -6808,14 +6807,16 @@ fn uncapped_fps_default_present_mode_plumbing_and_sub_ms_transition_accuracy() {
     let default_cfg: RenderConfig = RenderConfig::default();
     assert_eq!(default_cfg.get_present_mode(), PresentMode::VSync);
     assert_eq!(default_cfg.max_fps_limit(), None);
-    let mut immediate_cfg: RenderConfig = default_cfg.with_max_fps(Some(240));
-    let _: &mut RenderConfig = immediate_cfg.set_present_mode(PresentMode::Immediate);
+    let mut immediate_cfg: RenderConfig = default_cfg;
+    let _: &mut RenderConfig = immediate_cfg
+        .set_max_fps(240)
+        .set_present_mode(PresentMode::Immediate);
     assert_eq!(immediate_cfg.get_present_mode(), PresentMode::Immediate);
     assert_eq!(immediate_cfg.max_fps_limit(), Some(240));
     let mut win_cfg: WindowConfig = WindowConfig::default();
-    win_cfg
-        .set_size(320, 240)
-        .set_render(RenderConfig::software().with_max_fps(Some(1440)));
+    let mut sw_cfg: RenderConfig = RenderConfig::software();
+    let _: &mut RenderConfig = sw_cfg.set_max_fps(1440);
+    win_cfg.set_size(320, 240).set_render(sw_cfg);
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
     let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
@@ -6841,12 +6842,13 @@ fn uncapped_fps_default_present_mode_plumbing_and_sub_ms_transition_accuracy() {
     let mut tree: SceneTree = SceneTree::default();
     let node_id: NodeId = tree.create_node(NodeKind::View, Style::default());
     tree.append_child(tree.get_root(), node_id);
-    tree.start_transition(
-        *NodeTransition::for_node(node_id)
-            .with_duration(1.0)
-            .with_opacity(0.0, 1.0)
-            .set_easing(Easing::Linear),
-    );
+    let mut transition: NodeTransition = NodeTransition::for_node(node_id);
+    let _: &mut NodeTransition = transition
+        .set_duration(1.0)
+        .set_from_opacity(0.0)
+        .set_to_opacity(1.0)
+        .set_easing(Easing::Linear);
+    tree.start_transition(transition);
     for _ in 0..500usize {
         let _: bool = tree.tick_transitions(0.000_2);
     }

@@ -23,7 +23,7 @@ pub struct GlyphKey {
 }
 
 /// Rasterized alpha-coverage glyph bitmap ready for software blitting or GPU atlas upload.
-#[derive(Clone, Debug, Default, Eq, Getter, New, PartialEq)]
+#[derive(Clone, Data, Debug, Default, Eq, New, PartialEq)]
 pub struct RasterizedGlyph {
     /// Bitmap width in physical pixels.
     #[get(type(copy))]

@@ -2472,3 +2472,21 @@ fn a11y_dom_reconcile_plan_covers_reinit_stale_mounted_added_existing_and_unmoun
         edge_tree.plan_dom_reconcile(&input_upd_diff, &empty_m2, true);
     assert_eq!(input_miss_plan.get_create(), &vec![input_id]);
 }
+
+#[test]
+fn secure_storage_and_bg_task_report_honest_os_backing() {
+    let mut vault: SecureStorage = SecureStorage::with_master_key("audit".to_string(), [9u8; 32]);
+    assert!(!vault.is_os_backed());
+    vault.set("token", b"secret", 100).expect("vault set");
+    assert!(!vault.is_os_backed());
+    assert!(vault.delete("token"));
+    assert!(!vault.is_os_backed());
+    let mut sched: BackgroundTaskScheduler = BackgroundTaskScheduler::default();
+    assert!(!sched.is_os_backed());
+    let tid: u64 = sched
+        .schedule_once("sync".to_string(), BackgroundTaskPolicy::default(), 50)
+        .expect("schedule once");
+    assert!(!sched.is_os_backed());
+    assert!(sched.cancel(tid));
+    assert!(!sched.is_os_backed());
+}

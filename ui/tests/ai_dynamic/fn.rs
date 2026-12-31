@@ -211,12 +211,13 @@ fn schema_and_prompt_contract_advertise_all_nodes_and_ops() {
         .as_array()
         .expect("op enum array");
     assert_eq!(node_enum.len(), 50);
-    assert_eq!(op_enum.len(), 31);
+    assert_eq!(op_enum.len(), 32);
     let contract: &str = AiDynamicSpec::prompt_contract();
     assert!(contract.contains("AiDynamicSpec v1/v2"));
     assert!(contract.contains("canvas2d"));
     assert!(contract.contains("viewport3d"));
     assert!(contract.contains("run_script"));
+    assert!(contract.contains("http_fetch"));
     assert!(contract.contains("conditional"));
     assert!(contract.contains("repeat"));
     assert!(contract.contains("append_item"));
@@ -1312,18 +1313,13 @@ fn ai_dynamic_script_vm_supports_user_functions_rich_2d_3d_audio_host_and_fuel_c
     let res: AiScriptExecResult =
         AiDynamicScriptVm::execute_compiled(&compiled, &state, &event, (320.0, 200.0))
             .expect("execute compiled v2 script");
-    assert_eq!(res.get_next_state().get("fib6"), Some(&Value::from(8)));
-    assert_eq!(res.get_next_state().get("scaled"), Some(&Value::from(5)));
-    assert_eq!(res.get_next_state().get("bits"), Some(&Value::from(19)));
-    assert_eq!(res.get_next_state().get("arr_len"), Some(&Value::from(3)));
-    assert_eq!(
-        res.get_next_state().get("upper_txt"),
-        Some(&Value::String("EUV".to_string()))
-    );
-    assert_eq!(
-        res.get_next_state().get("noise_ok"),
-        Some(&Value::Bool(true))
-    );
+    let st: &BTreeMap<String, Value> = res.resolved_state(&state);
+    assert_eq!(st.get("fib6"), Some(&Value::from(8)));
+    assert_eq!(st.get("scaled"), Some(&Value::from(5)));
+    assert_eq!(st.get("bits"), Some(&Value::from(19)));
+    assert_eq!(st.get("arr_len"), Some(&Value::from(3)));
+    assert_eq!(st.get("upper_txt"), Some(&Value::String("EUV".to_string())));
+    assert_eq!(st.get("noise_ok"), Some(&Value::Bool(true)));
     assert_eq!(res.return_value, Some(Value::from(13)));
     assert_eq!(res.get_draw_commands().len(), 20);
     assert_eq!(res.get_scene3d_commands().len(), 7);
@@ -1747,7 +1743,10 @@ fn ai_dynamic_vm_full_language_stdlib_and_diagnostics_coverage() {
     let res: AiScriptExecResult =
         AiDynamicScriptVm::execute(script, &empty, &empty, (320.0, 240.0))
             .expect("execute full stdlib vm script");
-    assert_eq!(res.get_next_state().get("arr_m"), Some(&json!([10, 25])));
+    assert_eq!(
+        res.resolved_state(&empty).get("arr_m"),
+        Some(&json!([10, 25]))
+    );
     assert!(res.return_value.is_some());
     let big: String = "a".repeat(AI_SCRIPT_MAX_BYTES + 16);
     assert!(AiDynamicScriptVm::compile(&big).is_err());
@@ -2416,7 +2415,9 @@ fn ai_dynamic_vm_openui_and_serde_defaults_full_branch_coverage() {
     )
     .expect("execute comprehensive stdlib and flat 3d script");
     assert_eq!(
-        vm_res.get_next_state().get("flags"),
+        vm_res
+            .mutated_state()
+            .and_then(|m: &BTreeMap<String, Value>| m.get("flags")),
         Some(&Value::Bool(true))
     );
     assert!(vm_res.get_scene3d_commands().len() >= 9);
@@ -2444,7 +2445,9 @@ fn ai_dynamic_vm_openui_and_serde_defaults_full_branch_coverage() {
     )
     .expect("execute index and builtins script");
     assert_eq!(
-        idx_res.get_next_state().get("idx_ok"),
+        idx_res
+            .mutated_state()
+            .and_then(|m: &BTreeMap<String, Value>| m.get("idx_ok")),
         Some(&Value::Bool(true))
     );
     for bad_src in [
@@ -2552,7 +2555,9 @@ rep = Repeat("items", [Text("{{item}}")], "Empty")
     )
     .expect("execute cap boundary script");
     assert_eq!(
-        cap_res.get_next_state().get("cap_ok"),
+        cap_res
+            .mutated_state()
+            .and_then(|m: &BTreeMap<String, Value>| m.get("cap_ok")),
         Some(&Value::Bool(true))
     );
     assert_eq!(cap_res.get_draw_commands().len(), AI_SCRIPT_MAX_DRAW_CMDS);
@@ -2737,7 +2742,8 @@ fn ai_dynamic_vm_cow_state_tracking_direct_lookups_and_game_math_builtins() {
         AiDynamicScriptVm::execute_compiled(&compiled, &state, &event, (320.0, 240.0))
             .expect("execute readonly script");
     assert!(!res.get_state_changed());
-    assert_eq!(res.get_next_state(), &state);
+    assert!(res.mutated_state().is_none());
+    assert_eq!(res.resolved_state(&state), &state);
     assert_eq!(res.get_draw_commands().len(), 1);
     assert_eq!(res.get_scene3d_commands().len(), 1);
     let ret: &Value = res.return_value().expect("return array");
@@ -2783,7 +2789,7 @@ fn ai_dynamic_vm_cow_state_tracking_direct_lookups_and_game_math_builtins() {
     assert!(mutate_res.get_state_changed());
     assert_eq!(
         mutate_res
-            .get_next_state()
+            .resolved_state(&state)
             .get("px")
             .and_then(|v: &Value| v.as_f64()),
         Some(13.0)
@@ -3878,7 +3884,9 @@ fn round3_script_vm_v2_ast_cache_hofs_event_bus_and_diagnostic_cards() {
             AiDynamicScriptVm::execute(hot_script, &cur_state, &empty, (320.0, 200.0))
                 .expect("execute cached hot script");
         assert_eq!(out.return_value(), Some(&Value::from(step)));
-        cur_state = out.get_next_state().clone();
+        if let Some(next_st) = out.into_mutated_state() {
+            cur_state = next_st;
+        }
     }
     assert_eq!(AiDynamicScriptVm::ast_cache_stats(), (4, 1));
     let draw_src: &str = r##"clear("#111827"); rect(4, 4, 20, 20, "#38bdf8", 4);"##;
@@ -4020,7 +4028,7 @@ state.topics_now = topics_now;
     let exec: AiScriptExecResult =
         AiDynamicScriptVm::execute_diagnostic(lang_script, &empty, &empty, (320.0, 200.0))
             .expect("execute round3 language suite");
-    let st: &BTreeMap<String, Value> = exec.get_next_state();
+    let st: &BTreeMap<String, Value> = exec.resolved_state(&empty);
     assert_eq!(st.get("scaled"), Some(&json!([3, 6, 9, 12])));
     assert_eq!(st.get("doubled_fn"), Some(&json!([2, 4, 6, 8])));
     assert_eq!(st.get("doubled_str"), Some(&json!([2, 4, 6, 8])));
@@ -4265,28 +4273,23 @@ fn round4_dynamic_game_engine_pbr_240hz_scratch_physics_particles_and_audio() {
     let res: AiScriptExecResult =
         AiDynamicScriptVm::execute(phys_script, &empty_state, &empty_ev, (400.0, 260.0))
             .expect("round4 physics/pbr script");
-    assert_eq!(res.get_next_state().get("rs_hit"), Some(&json!(true)));
-    assert_eq!(res.get_next_state().get("rs_miss"), Some(&json!(false)));
-    assert_eq!(res.get_next_state().get("rs_behind"), Some(&json!(false)));
-    assert_eq!(res.get_next_state().get("rs_zero"), Some(&json!(false)));
-    assert_eq!(res.get_next_state().get("rb_hit"), Some(&json!(true)));
-    assert_eq!(res.get_next_state().get("rb_miss"), Some(&json!(false)));
-    assert_eq!(res.get_next_state().get("rb_par"), Some(&json!(false)));
-    assert_eq!(res.get_next_state().get("rb_behind"), Some(&json!(false)));
-    assert_eq!(res.get_next_state().get("rb_zero"), Some(&json!(false)));
-    assert_eq!(res.get_next_state().get("col_hit"), Some(&json!(true)));
-    assert!(
-        res.get_next_state()
-            .get("col_avx")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0)
-            < 0.0
-    );
-    assert_eq!(res.get_next_state().get("col_sep"), Some(&json!(true)));
-    assert_eq!(res.get_next_state().get("col_same"), Some(&json!(true)));
-    assert_eq!(res.get_next_state().get("col_miss"), Some(&json!(false)));
-    assert_eq!(res.get_next_state().get("part_cnt"), Some(&json!(12)));
-    assert_eq!(res.get_next_state().get("exp_cnt"), Some(&json!(0)));
+    let st: &BTreeMap<String, Value> = res.resolved_state(&empty_state);
+    assert_eq!(st.get("rs_hit"), Some(&json!(true)));
+    assert_eq!(st.get("rs_miss"), Some(&json!(false)));
+    assert_eq!(st.get("rs_behind"), Some(&json!(false)));
+    assert_eq!(st.get("rs_zero"), Some(&json!(false)));
+    assert_eq!(st.get("rb_hit"), Some(&json!(true)));
+    assert_eq!(st.get("rb_miss"), Some(&json!(false)));
+    assert_eq!(st.get("rb_par"), Some(&json!(false)));
+    assert_eq!(st.get("rb_behind"), Some(&json!(false)));
+    assert_eq!(st.get("rb_zero"), Some(&json!(false)));
+    assert_eq!(st.get("col_hit"), Some(&json!(true)));
+    assert!(st.get("col_avx").and_then(Value::as_f64).unwrap_or(0.0) < 0.0);
+    assert_eq!(st.get("col_sep"), Some(&json!(true)));
+    assert_eq!(st.get("col_same"), Some(&json!(true)));
+    assert_eq!(st.get("col_miss"), Some(&json!(false)));
+    assert_eq!(st.get("part_cnt"), Some(&json!(12)));
+    assert_eq!(st.get("exp_cnt"), Some(&json!(0)));
     assert!(res.get_draw_commands().len() >= 13);
     assert_eq!(res.get_scene3d_commands().len(), 12);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
@@ -5193,4 +5196,330 @@ fn round9_a11y_high_contrast_theme_and_dynamic_rtl_i18n_parity() {
     let _: NodeId = app.mount(move || EuvAiDynamicUi::from_spec(spec.clone(), hc_dark).render());
     let stats: FrameStats = app.step_frame().unwrap();
     assert!(stats.get_layout_nodes() >= 5);
+}
+
+#[test]
+fn ai_dynamic_vm_readonly_execution_skips_state_clone() {
+    let mut state: BTreeMap<String, Value> = BTreeMap::new();
+    for i in 0..128_u32 {
+        let _: Option<Value> = state.insert(format!("k_{i}"), Value::from(i));
+    }
+    let event: BTreeMap<String, Value> = BTreeMap::new();
+    let ro_compiled: CompiledDynamicScript =
+        AiDynamicScriptVm::compile("let total = state.k_1 + state.k_2; return total;")
+            .expect("compile readonly");
+    let ro_res: AiScriptExecResult =
+        AiDynamicScriptVm::execute_compiled(&ro_compiled, &state, &event, (320.0, 200.0))
+            .expect("execute readonly");
+    assert!(!ro_res.get_state_changed());
+    assert!(ro_res.mutated_state().is_none());
+    assert_eq!(ro_res.resolved_state(&state), &state);
+    assert_eq!(ro_res.return_value(), Some(&Value::from(3)));
+    let mut_compiled: CompiledDynamicScript =
+        AiDynamicScriptVm::compile("state.k_0 = 777; return state.k_0;").expect("compile mutating");
+    let mut_res: AiScriptExecResult =
+        AiDynamicScriptVm::execute_compiled(&mut_compiled, &state, &event, (320.0, 200.0))
+            .expect("execute mutating");
+    assert!(mut_res.get_state_changed());
+    assert!(mut_res.mutated_state().is_some());
+    assert_eq!(
+        mut_res.resolved_state(&state).get("k_0"),
+        Some(&Value::from(777))
+    );
+}
+
+#[test]
+fn ai_dynamic_http_fetch_op_supports_get_post_errors_and_sandbox_policy() {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr: SocketAddr = listener.local_addr().expect("local addr");
+    let server_handle: JoinHandle<()> = spawn(move || {
+        for _ in 0..3 {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut req_buf: [u8; 4096] = [0u8; 4096];
+                let n: usize = stream.read(&mut req_buf).unwrap_or(0);
+                let req_str: String = String::from_utf8_lossy(&req_buf[..n]).into_owned();
+                let resp: String = if req_str.starts_with("GET /json ") {
+                    let body: &str = r#"{"ok":true,"count":42}"#;
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                } else if req_str.starts_with("POST /echo ") {
+                    let body_part: &str = req_str.split("\r\n\r\n").nth(1).unwrap_or("");
+                    let body: String = format!("echo:{body_part}");
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                } else {
+                    let body: &str = "not found";
+                    format!(
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                };
+                let _: Result<(), io::Error> = stream.write_all(resp.as_bytes());
+                let _: Result<(), io::Error> = stream.flush();
+            }
+        }
+    });
+    let json_url: String = format!("http://{addr}/json");
+    let post_url: String = format!("http://{addr}/echo");
+    let err_url: String = format!("http://{addr}/missing");
+    let spec_json: String = format!(
+        r##"{{
+            "version": 2,
+            "initial_state": {{
+                "payload": null,
+                "post_out": "",
+                "err": "",
+                "loading": false
+            }},
+            "on_mount": [
+                {{
+                    "op": "http_fetch",
+                    "url_expr": "{json_url}",
+                    "method": "GET",
+                    "target_key": "payload",
+                    "error_key": "err",
+                    "loading_key": "loading"
+                }},
+                {{
+                    "op": "http_fetch",
+                    "url_expr": "{post_url}",
+                    "method": "POST",
+                    "body_expr": "'hello-euv'",
+                    "target_key": "post_out",
+                    "error_key": "err"
+                }},
+                {{
+                    "op": "http_fetch",
+                    "url_expr": "{err_url}",
+                    "method": "GET",
+                    "target_key": "unused",
+                    "error_key": "missing_err"
+                }}
+            ],
+            "root": {{ "type": "text", "text": "fetch-host" }}
+        }}"##
+    );
+    let spec: AiDynamicSpec = parse_ai_dynamic_spec(&spec_json).expect("parse http_fetch spec");
+    let mut strict_policy: AiDynamicSandboxPolicy = AiDynamicSandboxPolicy::default();
+    let _: &mut AiDynamicSandboxPolicy = strict_policy.set_allow_host_actions(false);
+    let mut blocked_state: AiDynamicStateMap = spec.get_initial_state().clone();
+    let (_, _, blocked_evs, blocked_diag): AiDynamicTrackedExecOutcome =
+        execute_ai_dynamic_ops_tracked_with_policy(
+            spec.get_on_mount(),
+            &mut blocked_state,
+            spec.get_initial_state(),
+            spec.get_handlers(),
+            &AiDynamicEvalScope::default(),
+            &BTreeMap::new(),
+            ((800.0, 600.0), strict_policy),
+        );
+    assert!(blocked_evs.is_empty());
+    assert!(blocked_diag.is_some());
+    let bad_url_spec: AiDynamicSpec = parse_ai_dynamic_spec(
+        r##"{
+            "version": 2,
+            "initial_state": { "bad_err": "" },
+            "on_mount": [
+                {
+                    "op": "http_fetch",
+                    "url_expr": "javascript:alert(1)",
+                    "target_key": "x",
+                    "error_key": "bad_err",
+                    "loading_key": "loading"
+                }
+            ],
+            "root": { "type": "text", "text": "bad" }
+        }"##,
+    )
+    .expect("parse invalid url spec");
+    let mut bad_state: AiDynamicStateMap = bad_url_spec.get_initial_state().clone();
+    let (_, _, bad_evs, _): AiDynamicTrackedExecOutcome = execute_ai_dynamic_ops_tracked(
+        bad_url_spec.get_on_mount(),
+        &mut bad_state,
+        bad_url_spec.get_initial_state(),
+        bad_url_spec.get_handlers(),
+        &AiDynamicEvalScope::default(),
+        &BTreeMap::new(),
+        (800.0, 600.0),
+    );
+    assert!(bad_evs.is_empty());
+    assert!(
+        !bad_state
+            .get("bad_err")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .is_empty()
+    );
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 240).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("create headless app");
+    let shared_state: Signal<AiDynamicStateMap> = Signal::new(spec.get_initial_state().clone());
+    let tokens: ThemeTokens = ThemeTokens::default();
+    let _: NodeId = app.mount(move || {
+        EuvAiDynamicUi::from_spec(spec.clone(), tokens)
+            .state(shared_state)
+            .render()
+    });
+    let deadline: Instant = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let _: usize = app.get_context().drain_due_timeouts();
+        let _: FrameStats = app.step_frame().expect("step frame");
+        let cur: AiDynamicStateMap = shared_state.get_untracked();
+        if cur.get("payload").is_some_and(Value::is_object)
+            && cur
+                .get("post_out")
+                .and_then(Value::as_str)
+                .is_some_and(|s: &str| !s.is_empty())
+            && cur
+                .get("missing_err")
+                .and_then(Value::as_str)
+                .is_some_and(|s: &str| s.contains("404"))
+        {
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    let _: Result<(), Box<dyn Any + Send>> = server_handle.join();
+    let final_state: AiDynamicStateMap = shared_state.get_untracked();
+    assert_eq!(
+        final_state.get("payload"),
+        Some(&json!({"ok": true, "count": 42}))
+    );
+    assert_eq!(
+        final_state.get("post_out"),
+        Some(&Value::String("echo:hello-euv".to_string()))
+    );
+    assert_eq!(
+        final_state.get("missing_err"),
+        Some(&Value::String("HTTP 404".to_string()))
+    );
+    assert_eq!(final_state.get("loading"), Some(&Value::Bool(false)));
+}
+
+#[test]
+fn ai_dynamic_partitioned_tabs_and_collapsible_scale_beyond_single_partition_budget() {
+    let make_texts: fn(usize, &str) -> Vec<AiDynamicNode> =
+        |count: usize, prefix: &str| -> Vec<AiDynamicNode> {
+            (0..count)
+                .map(|i: usize| AiDynamicNode::Text {
+                    text: format!("{prefix}-{i}"),
+                    style: AiDynamicTextStyle::Body,
+                    tone: AiDynamicTone::Neutral,
+                })
+                .collect()
+        };
+    let tabs_spec: AiDynamicSpec = AiDynamicSpec::new(
+        AI_DYNAMIC_SCHEMA_VERSION,
+        "Multi-Tab".to_string(),
+        String::new(),
+        AiDynamicStateMap::new(),
+        AiDynamicNode::Tabs {
+            state_key: "tab".to_string(),
+            tabs: vec![
+                AiDynamicTabPane::new("Tab 0".to_string(), make_texts(200, "t0")),
+                AiDynamicTabPane::new("Tab 1".to_string(), make_texts(200, "t1")),
+                AiDynamicTabPane::new("Tab 2".to_string(), make_texts(200, "t2")),
+                AiDynamicTabPane::new("Tab 3".to_string(), make_texts(200, "t3")),
+            ],
+        },
+    );
+    let tabs_raw: String = serde_json::to_string(&tabs_spec).expect("serialize tabs");
+    let parsed_tabs: AiDynamicSpec =
+        parse_ai_dynamic_spec(&tabs_raw).expect("4 tabs x 200 nodes should pass partitioned cap");
+    assert!(matches!(parsed_tabs.get_root(), AiDynamicNode::Tabs { .. }));
+    let oversized_single_tab: AiDynamicSpec = AiDynamicSpec::new(
+        AI_DYNAMIC_SCHEMA_VERSION,
+        "Oversized Tab".to_string(),
+        String::new(),
+        AiDynamicStateMap::new(),
+        AiDynamicNode::Tabs {
+            state_key: String::new(),
+            tabs: vec![AiDynamicTabPane::new(
+                "Huge".to_string(),
+                make_texts(AI_DYNAMIC_MAX_NODES + 2, "huge"),
+            )],
+        },
+    );
+    let oversized_tab_raw: String =
+        serde_json::to_string(&oversized_single_tab).expect("serialize oversized tab");
+    let single_tab_err: AiDynamicParseError =
+        parse_ai_dynamic_spec(&oversized_tab_raw).expect_err("single tab > 512 must fail");
+    assert!(matches!(
+        single_tab_err,
+        AiDynamicParseError::BudgetExceeded(_)
+    ));
+    let excessive_total_tabs: AiDynamicSpec = AiDynamicSpec::new(
+        AI_DYNAMIC_SCHEMA_VERSION,
+        "Too Many Partitions".to_string(),
+        String::new(),
+        AiDynamicStateMap::new(),
+        AiDynamicNode::Tabs {
+            state_key: String::new(),
+            tabs: (0..10_usize)
+                .map(|t: usize| AiDynamicTabPane::new(format!("T{t}"), make_texts(450, "p")))
+                .collect(),
+        },
+    );
+    let excessive_total_raw: String =
+        serde_json::to_string(&excessive_total_tabs).expect("serialize excessive total");
+    let total_err: AiDynamicParseError =
+        parse_ai_dynamic_spec(&excessive_total_raw).expect_err("total > 4096 must fail");
+    assert!(matches!(total_err, AiDynamicParseError::BudgetExceeded(_)));
+    let collapsible_spec: AiDynamicSpec = AiDynamicSpec::new(
+        AI_DYNAMIC_SCHEMA_VERSION,
+        "Multi-Collapsible".to_string(),
+        String::new(),
+        AiDynamicStateMap::new(),
+        AiDynamicNode::Column {
+            gap: 8.0,
+            padding: 0.0,
+            align: AiDynamicAlign::Stretch,
+            children: vec![
+                AiDynamicNode::Collapsible {
+                    title: "Sec A".to_string(),
+                    default_open: false,
+                    state_key: "sec_a".to_string(),
+                    children: make_texts(200, "a"),
+                },
+                AiDynamicNode::Collapsible {
+                    title: "Sec B".to_string(),
+                    default_open: false,
+                    state_key: "sec_b".to_string(),
+                    children: make_texts(200, "b"),
+                },
+                AiDynamicNode::Collapsible {
+                    title: "Sec C".to_string(),
+                    default_open: false,
+                    state_key: "sec_c".to_string(),
+                    children: make_texts(200, "c"),
+                },
+            ],
+        },
+    );
+    let col_raw: String = serde_json::to_string(&collapsible_spec).expect("serialize collapsibles");
+    let parsed_col: AiDynamicSpec =
+        parse_ai_dynamic_spec(&col_raw).expect("3 collapsibles x 200 nodes should pass");
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(480, 320).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("create headless app");
+    let tokens: ThemeTokens = ThemeTokens::default();
+    let _: NodeId =
+        app.mount(move || EuvAiDynamicUi::from_spec(parsed_col.clone(), tokens).render());
+    let closed_stats: FrameStats = app.step_frame().expect("step closed frame");
+    assert!(
+        closed_stats.get_layout_nodes() < 120,
+        "collapsed branches must mount lazily (got {} layout nodes)",
+        closed_stats.get_layout_nodes()
+    );
 }

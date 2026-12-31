@@ -2150,3 +2150,292 @@ fn number_input_uses_real_input_for_typing_validation_keys_blur_and_steppers() {
     assert_eq!(read_input_str(&app, neg_input), "-7");
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn autocomplete_mention_backdrop_and_scroll_containers_enforce_scroll_containment() {
+    ReactiveRuntime::reset();
+    let _: usize = EuvOverlayStack::dismiss_all();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut app: App = headless_test_app();
+    let wid: WindowId = app.get_window_state().get_id();
+    let page_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let area_default_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let vlist_default_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let area_contained_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let vlist_contained_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let page_out: Rc<Cell<NodeId>> = Rc::clone(&page_scroll_cell);
+    let area_def_out: Rc<Cell<NodeId>> = Rc::clone(&area_default_cell);
+    let vlist_def_out: Rc<Cell<NodeId>> = Rc::clone(&vlist_default_cell);
+    let area_con_out: Rc<Cell<NodeId>> = Rc::clone(&area_contained_cell);
+    let vlist_con_out: Rc<Cell<NodeId>> = Rc::clone(&vlist_contained_cell);
+    let auto_val: Signal<String> = Signal::new("Al".to_string());
+    let mention_val: Signal<String> = Signal::new("Ping @al".to_string());
+    let vlist_def_scroll: Signal<f32> = Signal::new(0.0);
+    let vlist_con_scroll: Signal<f32> = Signal::new(0.0);
+    let _: NodeId = app.mount(move || {
+        let auto_node: NodeId = EuvAutocomplete::new(
+            auto_val,
+            vec!["Alpha".to_string(), "Alpine".to_string()],
+            tokens,
+        )
+        .open_on_empty(true)
+        .mount();
+        let mention_node: NodeId = EuvMentionInput::new(
+            mention_val,
+            vec![EuvMentionCandidate::new(
+                "alice".to_string(),
+                "Alice".to_string(),
+            )],
+            tokens,
+        )
+        .mount();
+        let spacer_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(1200.0))
+        };
+        let area_child_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(480.0))
+        };
+        let area_def_child: NodeId = view! {
+            column {
+                style: area_child_st
+            }
+        };
+        let area_con_child: NodeId = view! {
+            column {
+                style: area_child_st
+            }
+        };
+        let area_default: NodeId = EuvScrollArea::new(tokens)
+            .style(style! {
+                Height::Size(Length::Number(60.0))
+            })
+            .children(vec![area_def_child])
+            .render();
+        let area_contained: NodeId = EuvScrollArea::new(tokens)
+            .contain_scroll(true)
+            .style(style! {
+                Height::Size(Length::Number(120.0))
+            })
+            .children(vec![area_con_child])
+            .render();
+        let vlist_def_handle: EuvVirtualListHandle =
+            EuvVirtualList::new(20, 24.0, vlist_def_scroll, tokens)
+                .viewport_height(60.0)
+                .mount_with_handle(|idx: usize| {
+                    let row_st: Style = style! {
+                        Height::Size(Length::Number(24.0))
+                    };
+                    view! {
+                        row {
+                            style: row_st
+                            text { { format!("Def {idx}") } }
+                        }
+                    }
+                });
+        let vlist_con_handle: EuvVirtualListHandle =
+            EuvVirtualList::new(40, 24.0, vlist_con_scroll, tokens)
+                .viewport_height(120.0)
+                .contain_scroll(true)
+                .mount_with_handle(|idx: usize| {
+                    let row_st: Style = style! {
+                        Height::Size(Length::Number(24.0))
+                    };
+                    view! {
+                        row {
+                            style: row_st
+                            text { { format!("Item {idx}") } }
+                        }
+                    }
+                });
+        let vlist_default: NodeId = vlist_def_handle.root();
+        let vlist_contained: NodeId = vlist_con_handle.root();
+        let page_st: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(800.0))
+            Height::Size(Length::Number(640.0))
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        let mut page_scroll: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            scroll {
+                node_ref: page_scroll
+                style: page_st
+                { auto_node }
+                { mention_node }
+                { area_default }
+                { vlist_default }
+                { area_contained }
+                { vlist_contained }
+                column {
+                    style: spacer_st
+                }
+            }
+        };
+        page_out.set(page_scroll);
+        area_def_out.set(area_default);
+        vlist_def_out.set(vlist_default);
+        area_con_out.set(area_contained);
+        vlist_con_out.set(vlist_contained);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_scroll: NodeId = page_scroll_cell.get();
+    let area_default: NodeId = area_default_cell.get();
+    let vlist_default: NodeId = vlist_default_cell.get();
+    let area_contained: NodeId = area_contained_cell.get();
+    let vlist_contained: NodeId = vlist_contained_cell.get();
+    let (area_def_stops, vlist_def_stops, area_con_stops, vlist_con_stops): (
+        bool,
+        bool,
+        bool,
+        bool,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let ad: bool = tree.get_node(area_default).is_some_and(|n: &SceneNode| {
+                n.style_ref().get_paint().get_stop_scroll_propagation()
+            });
+            let vd: bool = tree.get_node(vlist_default).is_some_and(|n: &SceneNode| {
+                n.style_ref().get_paint().get_stop_scroll_propagation()
+            });
+            let ac: bool = tree.get_node(area_contained).is_some_and(|n: &SceneNode| {
+                n.style_ref().get_paint().get_stop_scroll_propagation()
+            });
+            let vc: bool = tree.get_node(vlist_contained).is_some_and(|n: &SceneNode| {
+                n.style_ref().get_paint().get_stop_scroll_propagation()
+            });
+            (ad, vd, ac, vc)
+        },
+        (true, true, false, false),
+    );
+    assert!(!area_def_stops);
+    assert!(!vlist_def_stops);
+    assert!(area_con_stops);
+    assert!(vlist_con_stops);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(720.0, 560.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_y_mention_open: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(page_scroll)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(-1.0)
+        },
+        -1.0,
+    );
+    assert!(page_y_mention_open.abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(720.0, 560.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(720.0, 560.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let auto_input: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(id) = stack.pop() {
+                if let Some(n) = tree.get_node(id) {
+                    if matches!(n.get_kind(), NodeKind::Input(s) if s.get_value() == "Al") {
+                        return id;
+                    }
+                    for child in tree.children_iter(id) {
+                        stack.push(child);
+                    }
+                }
+            }
+            NodeId::default()
+        },
+        NodeId::default(),
+    );
+    click_node_with_pointer(&mut app, auto_input);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowDown, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(720.0, 560.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_y_auto_open: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(page_scroll)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(-1.0)
+        },
+        -1.0,
+    );
+    assert!(page_y_auto_open.abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(720.0, 560.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(720.0, 560.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (area_rect, vlist_rect): (Rect, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.node_screen_bounds(area_contained).unwrap_or_default(),
+                tree.node_screen_bounds(vlist_contained).unwrap_or_default(),
+            )
+        },
+        (Rect::default(), Rect::default()),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(
+            area_rect.get_x() + area_rect.get_width() * 0.5,
+            area_rect.get_y() + area_rect.get_height() * 0.5,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 1000.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (area_con_y, page_y_after_area): (f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let ay: f32 = tree
+                .get_node(area_contained)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(-1.0);
+            let py: f32 = tree
+                .get_node(page_scroll)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(-1.0);
+            (ay, py)
+        },
+        (-1.0, -1.0),
+    );
+    assert!(area_con_y > 100.0);
+    assert!(page_y_after_area.abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(
+            vlist_rect.get_x() + vlist_rect.get_width() * 0.5,
+            vlist_rect.get_y() + vlist_rect.get_height() * 0.5,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 1500.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_y_after_vlist: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(page_scroll)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(-1.0)
+        },
+        -1.0,
+    );
+    assert!(vlist_con_scroll.get_untracked() > 100.0);
+    assert!(page_y_after_vlist.abs() <= 0.01);
+    ReactiveRuntime::reset();
+}

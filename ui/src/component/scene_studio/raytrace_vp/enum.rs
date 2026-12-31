@@ -8,4 +8,6 @@ pub enum EuvRaytracePreset {
     GlassGallery,
     /// Sun-lit outdoor PBR stage with physical sky dome and reflective metallic spheres.
     LitOutdoor,
+    /// Caller-defined procedural studio stage seeded by a custom numeric preset identifier.
+    Custom(u16),
 }
