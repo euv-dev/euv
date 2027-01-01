@@ -37,6 +37,41 @@ pub(crate) fn global_engine3d_pool() -> &'static Engine3dWorkerPool {
     ENGINE3D_WORKER_POOL.get_or_init(Engine3dWorkerPool::new)
 }
 
+/// Executes dynamic work-stealing chunks for `job` until all chunks are claimed, tracking any unclaimed tail of the current guided batch in `rem_batch` for unwind-safe caller drain.
+///
+/// # Arguments
+///
+/// - `&Engine3dJob` - Caller-pinned parallel chunk job descriptor.
+/// - `&mut (usize, usize)` - Remaining `(next_chunk, end_chunk)` range within the active guided batch.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn run_engine3d_job_loop_tracked(job: &Engine3dJob, rem_batch: &mut (usize, usize)) {
+    let total_chunks: usize = job.total_chunks;
+    let participants: usize = job.participant_count.max(1);
+    let guided_div: usize = participants.saturating_mul(2).max(2);
+    loop {
+        let cur: usize = job.next_chunk.value.load(Ordering::Relaxed);
+        if cur >= total_chunks {
+            break;
+        }
+        let remaining: usize = total_chunks - cur;
+        let claim_n: usize = (remaining / guided_div).clamp(1, 4);
+        let chunk_idx: usize = job.next_chunk.value.fetch_add(claim_n, Ordering::Relaxed);
+        if chunk_idx >= total_chunks {
+            break;
+        }
+        let end_chunk: usize = (chunk_idx + claim_n).min(total_chunks);
+        for cur_chunk in chunk_idx..end_chunk {
+            *rem_batch = (cur_chunk + 1, end_chunk);
+            let start: usize = cur_chunk * job.chunk_size;
+            let end: usize = (start + job.chunk_size).min(job.total_items);
+            if start < end {
+                (job.trampoline)(job.ctx_ptr, start, end);
+            }
+        }
+        *rem_batch = (0, 0);
+    }
+}
+
 /// Executes dynamic work-stealing chunks for `job` until all chunks are claimed.
 ///
 /// # Arguments
@@ -44,17 +79,8 @@ pub(crate) fn global_engine3d_pool() -> &'static Engine3dWorkerPool {
 /// - `&Engine3dJob` - Caller-pinned parallel chunk job descriptor.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn run_engine3d_job_loop(job: &Engine3dJob) {
-    loop {
-        let chunk_idx: usize = job.next_chunk.value.fetch_add(1, Ordering::Relaxed);
-        if chunk_idx >= job.total_chunks {
-            break;
-        }
-        let start: usize = chunk_idx * job.chunk_size;
-        let end: usize = (start + job.chunk_size).min(job.total_items);
-        if start < end {
-            (job.trampoline)(job.ctx_ptr, start, end);
-        }
-    }
+    let mut rem_batch: (usize, usize) = (0, 0);
+    run_engine3d_job_loop_tracked(job, &mut rem_batch);
 }
 
 /// Type-erased trampoline invoking `F(start, end)` on a claimed range `[start, end)`.
@@ -99,18 +125,29 @@ pub(crate) fn parallel_for_ranges_on_pool<CallbackFn>(
         work(0, total_items);
         return;
     }
-    let Ok(_dispatch_guard) = pool.dispatch_lock.try_write() else {
+    if pool
+        .dispatch_active
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
         work(0, total_items);
         return;
+    }
+    let _dispatch_guard: Engine3dDispatchLockGuard<'_> = Engine3dDispatchLockGuard {
+        active: &pool.dispatch_active,
     };
     let mut live_slots: StackBuf<usize, ENGINE3D_WORKER_MAX_THREADS> = StackBuf::new();
-    for (slot_idx, handle) in pool.handles.iter().enumerate() {
-        if pool.shared.slots[slot_idx].alive.load(Ordering::Acquire) != 0 && !handle.is_finished() {
+    let max_needed_workers: usize = total_chunks.saturating_sub(1);
+    for (slot_idx, slot) in pool.shared.slots.iter().enumerate() {
+        if slot.alive.load(Ordering::Relaxed) != 0 {
             let _: Result<(), usize> = live_slots.try_push(slot_idx);
+            if live_slots.len() >= max_needed_workers {
+                break;
+            }
         }
     }
     let live_slice: &[usize] = live_slots.as_slice();
-    let dispatch_workers: usize = live_slice.len().min(total_chunks.saturating_sub(1));
+    let dispatch_workers: usize = live_slice.len().min(max_needed_workers);
     if dispatch_workers == 0 {
         work(0, total_items);
         return;
@@ -121,6 +158,7 @@ pub(crate) fn parallel_for_ranges_on_pool<CallbackFn>(
         total_items,
         chunk_size: grain,
         total_chunks,
+        participant_count: dispatch_workers + 1,
         caller_thread: current(),
         completion: AlignedAtomicUsize {
             value: AtomicUsize::new(dispatch_workers),
@@ -144,9 +182,23 @@ pub(crate) fn parallel_for_ranges_on_pool<CallbackFn>(
         job: &job,
         dispatched_slots: &live_slice[..dispatch_workers],
     };
-    let Err(primary) = catch_unwind(AssertUnwindSafe(|| run_engine3d_job_loop(&job))) else {
+    let mut caller_rem: (usize, usize) = (0, 0);
+    let Err(primary) = catch_unwind(AssertUnwindSafe(|| {
+        run_engine3d_job_loop_tracked(&job, &mut caller_rem);
+    })) else {
         return;
     };
+    for rem_chunk in caller_rem.0..caller_rem.1 {
+        let start: usize = rem_chunk * job.chunk_size;
+        let end: usize = start.saturating_add(job.chunk_size).min(job.total_items);
+        if start < end
+            && let Err(payload) = catch_unwind(AssertUnwindSafe(|| {
+                (job.trampoline)(job.ctx_ptr, start, end);
+            }))
+        {
+            secondary.push(payload);
+        }
+    }
     loop {
         let chunk_idx: usize = job.next_chunk.value.fetch_add(1, Ordering::Relaxed);
         if chunk_idx >= job.total_chunks {

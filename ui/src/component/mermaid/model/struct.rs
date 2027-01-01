@@ -422,28 +422,26 @@ pub struct EuvMermaid {
     pub(crate) parts: EuvPartStyles,
 }
 
-/// Cached inline Mermaid display-list entry keyed by `(bounds, tokens, scale_bits)`.
+/// Cached inline Mermaid display-list entry normalized to local origin `(0, 0)` and keyed by `(size, tokens, scale_bits)`.
 pub(crate) struct MermaidInlinePaintEntry {
-    /// Logical canvas bounds when cached.
-    pub(crate) bounds: Rect,
+    /// Logical canvas size when cached.
+    pub(crate) size: Size,
     /// Active theme tokens when cached.
     pub(crate) tokens: ThemeTokens,
     /// Display DPI scale factor raw `f32` bits when cached.
     pub(crate) scale_bits: u32,
-    /// Cached draw commands.
+    /// Cached draw commands in local `(0, 0)` coordinates.
     pub(crate) commands: Vec<DrawCommand>,
 }
 
-/// Cached scaled fullscreen display-list entry keyed by `(bounds, tokens, zoom_bits, scale_bits)`.
+/// Cached scaled fullscreen display-list entry normalized to local origin `(0, 0)` and keyed by `(tokens, zoom_bits, scale_bits)`.
 pub(crate) struct MermaidModalPaintEntry {
-    /// Logical canvas bounds when cached.
-    pub(crate) bounds: Rect,
     /// Active theme tokens when cached.
     pub(crate) tokens: ThemeTokens,
     /// Zoom factor raw `f32` bits when cached.
     pub(crate) zoom_bits: u32,
     /// Display DPI scale factor raw `f32` bits when cached.
     pub(crate) scale_bits: u32,
-    /// Cached scaled draw commands.
+    /// Cached scaled draw commands in local `(0, 0)` coordinates.
     pub(crate) commands: Vec<DrawCommand>,
 }

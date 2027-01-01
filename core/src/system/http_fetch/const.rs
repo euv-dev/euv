@@ -4,7 +4,9 @@ pub const HTTP_FETCH_DEFAULT_TIMEOUT_MS: u64 = 15_000;
 /// Maximum permitted HTTP response body size in bytes (4 MiB).
 pub const HTTP_FETCH_MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const HTTP_FETCH_SCHEME_HTTP: &str = "http://";
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const HTTP_FETCH_SCHEME_HTTPS: &str = "https://";
 pub(crate) const HTTP_FETCH_METHOD_GET: &str = "GET";
 pub(crate) const HTTP_FETCH_METHOD_POST: &str = "POST";
@@ -12,6 +14,7 @@ pub(crate) const HTTP_FETCH_METHOD_PUT: &str = "PUT";
 pub(crate) const HTTP_FETCH_METHOD_PATCH: &str = "PATCH";
 pub(crate) const HTTP_FETCH_METHOD_DELETE: &str = "DELETE";
 pub(crate) const HTTP_FETCH_METHOD_HEAD: &str = "HEAD";
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const HTTP_FETCH_ERR_INVALID_URL: &str =
     "HTTP fetch URL must start with http:// or https:// and contain a valid host";
 pub(crate) const HTTP_FETCH_ERR_UNSUPPORTED_METHOD: &str =

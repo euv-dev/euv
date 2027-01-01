@@ -38,8 +38,8 @@ use std::{
     borrow::Cow,
     cell::{Cell, Ref, RefCell, RefMut},
     collections::HashMap,
-    hash::Hash,
-    mem::swap,
+    hash::{BuildHasherDefault, Hash, Hasher},
+    mem::{swap, take},
     rc::{Rc, Weak},
     sync::{
         OnceLock,

@@ -141,11 +141,11 @@ pub struct Renderer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) last_aa_mode: Option<AntialiasingMode>,
-    /// Persistent boxed direct-GPU frame submission scratch container reused across frames with zero atlas or batch cloning and minimal stack footprint.
+    /// Lazily allocated boxed direct-GPU frame submission scratch container reused across frames with zero atlas or batch cloning.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) direct_submission_scratch: Box<GpuFrameSubmission>,
+    pub(crate) direct_submission_scratch: Option<Box<GpuFrameSubmission>>,
     /// Persistent pool stashing inactive tail `GpuBatch` slots during zero-copy swapchain submission.
     #[get(skip)]
     #[get_mut(skip)]

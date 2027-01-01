@@ -61,6 +61,13 @@ pub(crate) struct ContextReactiveSignals {
     pub(crate) deep_link: Option<Signal<Option<DeepLinkEvent>>>,
 }
 
+/// Fast non-cryptographic 64-bit FxHash accumulator used for keyed child reconciliation tables.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct KeyedFxHasher {
+    /// Rolling 64-bit hash state.
+    pub(crate) state: u64,
+}
+
 /// Extension bag payload bridging an imperative `Context` to lazy bidirectional reactive signals.
 #[derive(Debug)]
 pub(crate) struct ContextReactiveExt {

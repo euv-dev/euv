@@ -127,6 +127,10 @@ pub(crate) struct CachedPackedRgbaState {
     pub(crate) cursor_y: u32,
     /// Active shelf height in pixels after packing `packed_entry_count` entries.
     pub(crate) shelf_h: u32,
+    /// Running sum of `(glyph.width + 1)` across the `packed_entry_count` leading entries for O(delta) width calculation.
+    pub(crate) total_row_w: u32,
+    /// Running maximum glyph width across the `packed_entry_count` leading entries for O(delta) width calculation.
+    pub(crate) max_glyph_w: u32,
 }
 
 /// Thread-safe revision-keyed cache holding the latest packed RGBA8 glyph atlas snapshot without cloning pixel buffers.

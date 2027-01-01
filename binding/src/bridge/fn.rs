@@ -13,6 +13,7 @@ pub(crate) fn install_bridge_slow() {
             .set_is_flush_deferred(Some(bridge_is_flush_deferred))
             .set_on_flush_deferred(Some(bridge_on_flush_deferred))
             .set_on_work_scheduled(Some(bridge_on_work_scheduled))
+            .set_run_flush_batch(Some(bridge_run_flush_batch))
             .set_on_runtime_reset(Some(bridge_on_runtime_reset));
         hooks
     });
@@ -30,6 +31,7 @@ pub(crate) fn install_bridge_slow() {
             .set_register_current_owner_cleanup(Some(bridge_register_current_owner_cleanup))
             .set_is_owner_tag_frozen(Some(bridge_is_owner_tag_frozen))
             .set_is_owner_tag_in_subtree(Some(bridge_is_owner_tag_in_subtree))
+            .set_dispose_owner_tag(Some(bridge_dispose_owner_tag))
             .set_on_context_state_read(Some(bridge_on_context_state_read))
             .set_on_router_read(Some(bridge_on_router_read));
         hooks
@@ -37,6 +39,15 @@ pub(crate) fn install_bridge_slow() {
     ReactiveRuntime::install_global_host_hooks(reactive_hooks);
     CoreRuntimeHooks::install_global(core_hooks);
     BRIDGE_INSTALLED.store(true, Ordering::Release);
+}
+
+/// Disposes the reactive `Scope` identified by raw `owner_tag` without requiring a boxed per-node cleanup closure.
+///
+/// # Arguments
+///
+/// - `u64` - Raw `ScopeId` tag captured from a disposed scene node.
+pub(crate) fn bridge_dispose_owner_tag(tag: u64) {
+    Scope::dispose_id(ScopeId::from_raw_u64(tag));
 }
 
 /// Captures the innermost active `euv-core` error boundary isolation token for `euv-reactive`.
@@ -101,6 +112,15 @@ pub(crate) fn bridge_on_flush_deferred() {
 /// Notifies `euv-core` that reactive work was scheduled and a new frame presentation is needed.
 pub(crate) fn bridge_on_work_scheduled() {
     Context::notify_frame_needed();
+}
+
+/// Coalesces multi-effect scene mutations in `operation` under a single outer `SceneTree` write borrow.
+///
+/// # Arguments
+///
+/// - `&mut dyn FnMut()` - Multi-effect flush loop callback.
+pub(crate) fn bridge_run_flush_batch(operation: &mut dyn FnMut()) {
+    SceneHandle::with_ambient_batch(operation);
 }
 
 /// Resets host thread-local scene borrow, system event hub, and error boundary stacks when `ReactiveRuntime::reset()` runs.

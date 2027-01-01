@@ -1382,6 +1382,30 @@ impl A11yTree {
         A11yTreeDiff::new(added, updated, removed, focus_changed, live_announcements)
     }
 
+    /// Appends a base-10 unsigned 32-bit integer into `out` without allocating an intermediate `String`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut String` - Destination UTF-8 buffer.
+    /// - `u32` - Unsigned integer to format.
+    #[inline]
+    fn push_u32_decimal(out: &mut String, mut value: u32) {
+        if value == 0 {
+            out.push('0');
+            return;
+        }
+        let mut buf: [u8; 10] = [0u8; 10];
+        let mut pos: usize = buf.len();
+        while value > 0 {
+            pos -= 1;
+            buf[pos] = b'0' + (value % 10) as u8;
+            value /= 10;
+        }
+        if let Ok(digits) = from_utf8(&buf[pos..]) {
+            out.push_str(digits);
+        }
+    }
+
     /// Serializes this accessibility tree into a compact deterministic JSON payload for native OS bridges (iOS, Android, HarmonyOS, Linux).
     ///
     /// # Arguments
@@ -1397,10 +1421,10 @@ impl A11yTree {
         let mut out: String =
             String::with_capacity(self.get_nodes().len().saturating_mul(160) + 64);
         out.push_str(A11Y_JSON_PREFIX);
-        out.push_str(&self.get_root().get_index().to_string());
+        Self::push_u32_decimal(&mut out, self.get_root().get_index());
         out.push_str(A11Y_JSON_FOCUSED_PREFIX);
         match self.focused_node() {
-            Some(fid) => out.push_str(&fid.get_index().to_string()),
+            Some(fid) => Self::push_u32_decimal(&mut out, fid.get_index()),
             None => out.push_str(A11Y_JSON_NULL),
         }
         out.push_str(A11Y_JSON_NODES_PREFIX);
@@ -1425,7 +1449,7 @@ impl A11yTree {
         let props: &A11yProps = node.get_props();
         let bounds: Rect = node.get_bounds();
         out.push_str(A11Y_JSON_NODE_ID);
-        out.push_str(&node.get_id().get_index().to_string());
+        Self::push_u32_decimal(out, node.get_id().get_index());
         out.push_str(A11Y_JSON_ROLE);
         out.push_str(props.get_role().as_str());
         out.push_str(A11Y_JSON_NATIVE_ROLE);
@@ -1457,7 +1481,7 @@ impl A11yTree {
             A11Y_JSON_FALSE
         });
         out.push_str(A11Y_JSON_HEADING);
-        out.push_str(&props.get_heading_level().to_string());
+        Self::push_u32_decimal(out, props.get_heading_level() as u32);
         out.push_str(A11Y_JSON_CHECKED);
         Self::push_opt_bool(out, props.checked_state());
         out.push_str(A11Y_JSON_EXPANDED);
@@ -1465,19 +1489,22 @@ impl A11yTree {
         out.push_str(A11Y_JSON_SELECTED);
         Self::push_opt_bool(out, props.selected_state());
         out.push_str(A11Y_JSON_BOUNDS);
-        out.push_str(&format!(
-            "{:.1},{:.1},{:.1},{:.1}",
-            bounds.get_x(),
-            bounds.get_y(),
-            bounds.get_width(),
-            bounds.get_height()
-        ));
+        let _: fmt::Result = fmt::Write::write_fmt(
+            out,
+            format_args!(
+                "{:.1},{:.1},{:.1},{:.1}",
+                bounds.get_x(),
+                bounds.get_y(),
+                bounds.get_width(),
+                bounds.get_height()
+            ),
+        );
         out.push_str(A11Y_JSON_CHILDREN);
         for (c_idx, child_id) in node.get_children().iter().enumerate() {
             if c_idx > 0 {
                 out.push(',');
             }
-            out.push_str(&child_id.get_index().to_string());
+            Self::push_u32_decimal(out, child_id.get_index());
         }
         out.push_str(A11Y_JSON_SUFFIX);
     }
@@ -1709,6 +1736,7 @@ impl A11yBridgeSync {
 
 /// Semantic HTML tag classification helpers for `A11yDomTag`.
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+/// Inherent implementation of [`A11yDomTag`].
 impl A11yDomTag {
     /// Maps an `A11yRole` to its canonical Web ARIA DOM mirror HTML tag category.
     ///
@@ -1739,6 +1767,7 @@ impl A11yDomTag {
 
 /// Inspection helpers for `A11yDomReconcilePlan`.
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+/// Inherent implementation of [`A11yDomReconcilePlan`].
 impl A11yDomReconcilePlan {
     /// Returns `true` when the reconciliation plan requires zero DOM removals, creations, attribute patches, or child reorders.
     ///
@@ -1760,6 +1789,7 @@ impl A11yDomReconcilePlan {
 
 /// Incremental Web ARIA DOM mirror planning for `A11yTree`.
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+/// Inherent implementation of [`A11yTree`].
 impl A11yTree {
     /// Computes the minimal DOM reconciliation plan transforming `mounted` into `self` using `diff`.
     ///

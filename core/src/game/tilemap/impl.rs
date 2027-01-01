@@ -30,6 +30,7 @@ impl TileMap {
                 false,
             )],
             cached_chunks: Vec::new(),
+            chunk_slot_index: vec![u32::MAX; chunk_count],
             cache_revision: 1,
             built_revision: 0,
             dirty_chunks: vec![0; dirty_words],
@@ -225,6 +226,7 @@ impl TileMap {
             cells,
             palette,
             cached_chunks,
+            chunk_slot_index,
             built_revision,
             dirty_chunks,
             all_chunks_dirty,
@@ -232,6 +234,9 @@ impl TileMap {
             ..
         } = self;
         let total_chunks: usize = chunk_cols.saturating_mul(chunk_rows);
+        if chunk_slot_index.len() != total_chunks {
+            chunk_slot_index.resize(total_chunks, u32::MAX);
+        }
         if *built_revision != 0 && !*all_chunks_dirty {
             let mut rebuilt: usize = 0;
             for (word_idx, word_ref) in dirty_chunks.iter_mut().enumerate() {
@@ -259,12 +264,18 @@ impl TileMap {
                         cols,
                         (min_c, max_c, min_r, max_r),
                     );
-                    let existing_pos: Option<usize> = cached_chunks
-                        .iter()
-                        .position(|b: &TileMapChunkBatch| b.chunk_col == cc && b.chunk_row == cr);
+                    let slot_raw: u32 = chunk_slot_index[chunk_idx];
                     if runs.is_empty() {
-                        if let Some(pos) = existing_pos {
+                        if slot_raw != u32::MAX {
+                            let pos: usize = slot_raw as usize;
                             let _: TileMapChunkBatch = cached_chunks.swap_remove(pos);
+                            chunk_slot_index[chunk_idx] = u32::MAX;
+                            if pos < cached_chunks.len() {
+                                let moved: &TileMapChunkBatch = &cached_chunks[pos];
+                                let moved_idx: usize =
+                                    moved.chunk_row * chunk_cols + moved.chunk_col;
+                                chunk_slot_index[moved_idx] = pos as u32;
+                            }
                         }
                     } else {
                         let batch: TileMapChunkBatch = TileMapChunkBatch {
@@ -276,10 +287,12 @@ impl TileMap {
                             max_row: max_r,
                             runs,
                         };
-                        if let Some(pos) = existing_pos {
-                            cached_chunks[pos] = batch;
+                        if slot_raw != u32::MAX {
+                            cached_chunks[slot_raw as usize] = batch;
                         } else {
+                            let new_pos: usize = cached_chunks.len();
                             cached_chunks.push(batch);
+                            chunk_slot_index[chunk_idx] = new_pos as u32;
                         }
                     }
                     rebuilt += 1;
@@ -290,6 +303,7 @@ impl TileMap {
             return;
         }
         cached_chunks.clear();
+        chunk_slot_index.fill(u32::MAX);
         if cached_chunks.capacity() < total_chunks {
             cached_chunks.reserve(total_chunks - cached_chunks.capacity());
         }
@@ -306,6 +320,8 @@ impl TileMap {
                     (min_c, max_c, min_r, max_r),
                 );
                 if !runs.is_empty() {
+                    let pos: usize = cached_chunks.len();
+                    chunk_slot_index[cr * chunk_cols + cc] = pos as u32;
                     cached_chunks.push(TileMapChunkBatch {
                         chunk_col: cc,
                         chunk_row: cr,

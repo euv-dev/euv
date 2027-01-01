@@ -305,11 +305,11 @@ impl CodeFindState {
     #[must_use]
     pub fn counter_label(&self, i18n: &UiI18nStrings) -> String {
         if self.get_query().is_empty() {
-            return i18n.get_find_no_results().clone();
+            return i18n.get_find_no_results().to_string();
         }
         let total: usize = self.get_matches().len();
         if total == 0 {
-            return i18n.get_find_no_results().clone();
+            return i18n.get_find_no_results().to_string();
         }
         let cur: usize = self.get_active_index().min(total - 1) + 1;
         format!("{cur}{}{total}", i18n.get_find_of_sep())

@@ -239,7 +239,7 @@ impl Renderer {
             render_graph: RenderGraph::default(),
             last_scale_bits: 0,
             last_aa_mode: None,
-            direct_submission_scratch: Box::new(GpuFrameSubmission::default()),
+            direct_submission_scratch: None,
             direct_batch_tail_pool: Vec::new(),
         }
     }
@@ -1360,16 +1360,14 @@ impl Renderer {
             };
             *last_stats = stats;
             let hz: f64 = adaptive_router.get_display_mode_hz();
-            let mut skipped_metrics: AdaptiveFrameMetrics = AdaptiveFrameMetrics::with_context(
-                ObservableMetric::Measured(hz),
-                PresentTimingSource::Unobservable,
-                adaptive_router.snapshot(),
-            );
-            skipped_metrics.set_present_outcome(SurfacePresentOutcome::SkippedUnchanged);
-            skipped_metrics.set_upload_strategy(UploadStrategy::None);
-            skipped_metrics.set_texture_upload_bytes(0);
-            skipped_metrics.set_cpu_mirror_active(false);
-            *last_adaptive_metrics = skipped_metrics;
+            let target_ms: f64 = AdaptiveFrameMetrics::target_frame_interval_ms_for_hz(hz);
+            last_adaptive_metrics.set_display_mode_hz(ObservableMetric::Measured(hz));
+            last_adaptive_metrics.set_target_frame_interval_ms(target_ms);
+            last_adaptive_metrics.set_present_timing_source(PresentTimingSource::Unobservable);
+            last_adaptive_metrics.set_present_outcome(SurfacePresentOutcome::SkippedUnchanged);
+            last_adaptive_metrics.set_upload_strategy(UploadStrategy::None);
+            last_adaptive_metrics.set_texture_upload_bytes(0);
+            last_adaptive_metrics.set_cpu_mirror_active(false);
             return Some(stats);
         }
         None
@@ -1599,38 +1597,38 @@ impl Renderer {
         };
         *last_stats = stats;
         let hz: f64 = adaptive_router.get_display_mode_hz();
-        let mut frame_metrics: AdaptiveFrameMetrics = AdaptiveFrameMetrics::with_context(
-            ObservableMetric::Measured(hz),
-            PresentTimingSource::SubmissionProxy,
-            adaptive_router.snapshot(),
-        );
-        frame_metrics.set_frame_callback_count(*frame_index);
-        frame_metrics.set_present_outcome(SurfacePresentOutcome::Submitted);
-        frame_metrics.set_cpu_mirror_active(cpu_mirror_active);
-        frame_metrics.set_texture_upload_bytes(cpu_rgba_upload_bytes as u64);
-        frame_metrics.set_upload_strategy(upload_strategy);
-        *last_adaptive_metrics = frame_metrics;
-        let exec_workload: ExecutionWorkloadFeatures = ExecutionWorkloadFeatures {
-            dirty_nodes: layout_stats.get_nodes_computed(),
-            visible_nodes: cmd_count,
-            tree_depth: 4,
-            gpu_eligible_nodes: if gpu_direct_draw { cmd_count } else { 0 },
-            cpu_chrome_nodes: if gpu_direct_draw { 0 } else { cmd_count },
-            dirty_upload_bytes: cmd_count.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES),
-            wrapping_text_ratio: 0.0,
-            worker_threads: 1,
-            gpu_compute_available: gpu_direct_draw,
-            thermal_throttled: false,
-        };
-        let _: ExecutionRouterDecision = execution_router.evaluate(exec_workload, *frame_index);
-        execution_router.observe_frame(
-            0.0,
-            last_gpu_compute_ns(),
-            last_gpu_render_ns(),
-            exec_workload,
-            false,
-            *frame_index,
-        );
+        let target_ms: f64 = AdaptiveFrameMetrics::target_frame_interval_ms_for_hz(hz);
+        last_adaptive_metrics.set_display_mode_hz(ObservableMetric::Measured(hz));
+        last_adaptive_metrics.set_target_frame_interval_ms(target_ms);
+        last_adaptive_metrics.set_present_timing_source(PresentTimingSource::SubmissionProxy);
+        last_adaptive_metrics.set_frame_callback_count(*frame_index);
+        last_adaptive_metrics.set_present_outcome(SurfacePresentOutcome::Submitted);
+        last_adaptive_metrics.set_cpu_mirror_active(cpu_mirror_active);
+        last_adaptive_metrics.set_texture_upload_bytes(cpu_rgba_upload_bytes as u64);
+        last_adaptive_metrics.set_upload_strategy(upload_strategy);
+        if *telemetry_enabled || gpu_direct_draw {
+            let exec_workload: ExecutionWorkloadFeatures = ExecutionWorkloadFeatures {
+                dirty_nodes: layout_stats.get_nodes_computed(),
+                visible_nodes: cmd_count,
+                tree_depth: 4,
+                gpu_eligible_nodes: if gpu_direct_draw { cmd_count } else { 0 },
+                cpu_chrome_nodes: if gpu_direct_draw { 0 } else { cmd_count },
+                dirty_upload_bytes: cmd_count.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES),
+                wrapping_text_ratio: 0.0,
+                worker_threads: 1,
+                gpu_compute_available: gpu_direct_draw,
+                thermal_throttled: false,
+            };
+            let _: ExecutionRouterDecision = execution_router.evaluate(exec_workload, *frame_index);
+            execution_router.observe_frame(
+                0.0,
+                last_gpu_compute_ns(),
+                last_gpu_render_ns(),
+                exec_workload,
+                false,
+                *frame_index,
+            );
+        }
         Ok(stats)
     }
 
@@ -1662,86 +1660,60 @@ impl Renderer {
         let DisplayList { gpu_scene_pass, .. } = display_list;
         match active_backend_impl {
             ActiveRenderBackend::Hardware(hw) => {
+                let scratch_ref: &mut GpuFrameSubmission = direct_submission_scratch
+                    .get_or_insert_with(|| Box::new(GpuFrameSubmission::default()));
                 let active_len: usize = hw.get_active_batches().min(hw.get_batches().len());
                 direct_batch_tail_pool.clear();
                 direct_batch_tail_pool.extend(hw.get_mut_batches().drain(active_len..));
-                swap(&mut direct_submission_scratch.batches, hw.get_mut_batches());
-                swap(
-                    &mut direct_submission_scratch.blur_passes,
-                    hw.get_mut_blur_passes(),
-                );
-                direct_submission_scratch.width = width;
-                direct_submission_scratch.height = height;
-                direct_submission_scratch.scale_factor = scale_factor;
-                direct_submission_scratch.clear_color = clear_color;
-                direct_submission_scratch.external_texture_handle =
-                    hw.get_driver().get_external_texture_handle();
-                direct_submission_scratch.gpu_scene_pass = gpu_scene_pass.take();
-                Self::attach_glyph_atlas_payload(
-                    direct_submission_scratch,
-                    hw.get_mut_gpu_glyph_atlas(),
-                    true,
-                );
-                Self::attach_image_atlas_payload(
-                    direct_submission_scratch,
-                    hw.get_mut_gpu_image_atlas(),
-                    true,
-                );
-                let outcome: R = callback(direct_submission_scratch);
-                if let Some(upload) = direct_submission_scratch.glyph_atlas_r8.take() {
+                swap(&mut scratch_ref.batches, hw.get_mut_batches());
+                swap(&mut scratch_ref.blur_passes, hw.get_mut_blur_passes());
+                scratch_ref.width = width;
+                scratch_ref.height = height;
+                scratch_ref.scale_factor = scale_factor;
+                scratch_ref.clear_color = clear_color;
+                scratch_ref.external_texture_handle = hw.get_driver().get_external_texture_handle();
+                scratch_ref.gpu_scene_pass = gpu_scene_pass.take();
+                Self::attach_glyph_atlas_payload(scratch_ref, hw.get_mut_gpu_glyph_atlas(), true);
+                Self::attach_image_atlas_payload(scratch_ref, hw.get_mut_gpu_image_atlas(), true);
+                let outcome: R = callback(scratch_ref);
+                if let Some(upload) = scratch_ref.glyph_atlas_r8.take() {
                     hw.get_mut_gpu_glyph_atlas().set_pixels(upload.pixels);
                 }
-                direct_submission_scratch.glyph_dirty_rects.clear();
-                if let Some(upload) = direct_submission_scratch.image_atlas_rgba8.take() {
+                scratch_ref.glyph_dirty_rects.clear();
+                if let Some(upload) = scratch_ref.image_atlas_rgba8.take() {
                     hw.get_mut_gpu_image_atlas().set_pixels(upload.pixels);
                 }
-                direct_submission_scratch.image_dirty_rects.clear();
-                *gpu_scene_pass = direct_submission_scratch.gpu_scene_pass.take();
-                swap(
-                    &mut direct_submission_scratch.blur_passes,
-                    hw.get_mut_blur_passes(),
-                );
-                swap(&mut direct_submission_scratch.batches, hw.get_mut_batches());
+                scratch_ref.image_dirty_rects.clear();
+                *gpu_scene_pass = scratch_ref.gpu_scene_pass.take();
+                swap(&mut scratch_ref.blur_passes, hw.get_mut_blur_passes());
+                swap(&mut scratch_ref.batches, hw.get_mut_batches());
                 hw.get_mut_batches().append(direct_batch_tail_pool);
                 Some(outcome)
             }
             ActiveRenderBackend::Hybrid(hy) => {
-                swap(
-                    &mut direct_submission_scratch.batches,
-                    hy.get_mut_last_batches(),
-                );
-                direct_submission_scratch.blur_passes.clear();
-                direct_submission_scratch.width = width;
-                direct_submission_scratch.height = height;
-                direct_submission_scratch.scale_factor = scale_factor;
-                direct_submission_scratch.clear_color = clear_color;
-                direct_submission_scratch.external_texture_handle =
-                    hy.get_driver().get_external_texture_handle();
-                direct_submission_scratch.gpu_scene_pass = gpu_scene_pass.take();
-                Self::attach_glyph_atlas_payload(
-                    direct_submission_scratch,
-                    hy.get_mut_gpu_glyph_atlas(),
-                    true,
-                );
-                Self::attach_image_atlas_payload(
-                    direct_submission_scratch,
-                    hy.get_mut_gpu_image_atlas(),
-                    true,
-                );
-                let outcome: R = callback(direct_submission_scratch);
-                if let Some(upload) = direct_submission_scratch.glyph_atlas_r8.take() {
+                let scratch_ref: &mut GpuFrameSubmission = direct_submission_scratch
+                    .get_or_insert_with(|| Box::new(GpuFrameSubmission::default()));
+                swap(&mut scratch_ref.batches, hy.get_mut_last_batches());
+                scratch_ref.blur_passes.clear();
+                scratch_ref.width = width;
+                scratch_ref.height = height;
+                scratch_ref.scale_factor = scale_factor;
+                scratch_ref.clear_color = clear_color;
+                scratch_ref.external_texture_handle = hy.get_driver().get_external_texture_handle();
+                scratch_ref.gpu_scene_pass = gpu_scene_pass.take();
+                Self::attach_glyph_atlas_payload(scratch_ref, hy.get_mut_gpu_glyph_atlas(), true);
+                Self::attach_image_atlas_payload(scratch_ref, hy.get_mut_gpu_image_atlas(), true);
+                let outcome: R = callback(scratch_ref);
+                if let Some(upload) = scratch_ref.glyph_atlas_r8.take() {
                     hy.get_mut_gpu_glyph_atlas().set_pixels(upload.pixels);
                 }
-                direct_submission_scratch.glyph_dirty_rects.clear();
-                if let Some(upload) = direct_submission_scratch.image_atlas_rgba8.take() {
+                scratch_ref.glyph_dirty_rects.clear();
+                if let Some(upload) = scratch_ref.image_atlas_rgba8.take() {
                     hy.get_mut_gpu_image_atlas().set_pixels(upload.pixels);
                 }
-                direct_submission_scratch.image_dirty_rects.clear();
-                *gpu_scene_pass = direct_submission_scratch.gpu_scene_pass.take();
-                swap(
-                    &mut direct_submission_scratch.batches,
-                    hy.get_mut_last_batches(),
-                );
+                scratch_ref.image_dirty_rects.clear();
+                *gpu_scene_pass = scratch_ref.gpu_scene_pass.take();
+                swap(&mut scratch_ref.batches, hy.get_mut_last_batches());
                 Some(outcome)
             }
             ActiveRenderBackend::Software(_) => None,

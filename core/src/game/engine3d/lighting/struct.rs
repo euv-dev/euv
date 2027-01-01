@@ -168,6 +168,11 @@ pub struct VsmCascade {
     /// Whether the cached static page depth buffer is clean and valid.
     #[get(type(copy))]
     pub(crate) static_valid: bool,
+    /// Last `World3D::world_revision` composited into `active_depth` so unchanged frames skip dynamic shadow copies.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cached_dynamic_revision: u64,
     /// Cached static geometry shadow depth map (`0.0..=1.0`, `1.0` = far).
     #[get(skip)]
     #[get_mut(skip)]

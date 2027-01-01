@@ -714,7 +714,7 @@ fn extreme_viewports_render_without_panics_and_one_visible_fullscreen_enter() {
                         }))));
                 }
                 let created_inp: NodeId =
-                    tree.create_node(NodeKind::Input(InputNodeState::default()), Style::default());
+                    tree.create_node(NodeKind::Input(Box::default()), Style::default());
                 if let Some(inp_node) = tree.get_node_mut(created_inp) {
                     inp_node.get_mut_interaction().set_focusable(true);
                 }

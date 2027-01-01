@@ -202,7 +202,9 @@ impl SignalSlot {
             storage, vtable, ..
         } = self;
         let vt: &'static SignalVTable = (*vtable)?;
-        if (vt.type_id)() != TypeId::of::<ValueType>() {
+        let same_type: bool = from_ref(vt) == from_ref(SignalVTable::of::<ValueType>())
+            || (vt.type_id)() == TypeId::of::<ValueType>();
+        if !same_type {
             return None;
         }
         if is_sbo_inline::<ValueType>() {
@@ -237,7 +239,9 @@ impl SignalSlot {
             storage, vtable, ..
         } = self;
         let vt: &'static SignalVTable = (*vtable)?;
-        if (vt.type_id)() != TypeId::of::<ValueType>() {
+        let same_type: bool = from_ref(vt) == from_ref(SignalVTable::of::<ValueType>())
+            || (vt.type_id)() == TypeId::of::<ValueType>();
+        if !same_type {
             return None;
         }
         if is_sbo_inline::<ValueType>() {

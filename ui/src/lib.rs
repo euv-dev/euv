@@ -34,7 +34,7 @@ use std::{
     fmt,
     hash::Hash,
     io::Read,
-    mem::{replace, take},
+    mem::{replace, swap, take},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     str::{Chars, from_utf8},

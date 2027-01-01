@@ -815,7 +815,11 @@ impl ThemePalette {
             ),
             SurfaceRole::Custom(colors) => return colors,
         };
-        let opaque_bg: Color = blend_over(bg, self.get_background());
+        let opaque_bg: Color = if bg.get_alpha() == 255 {
+            bg
+        } else {
+            blend_over(bg, self.get_background())
+        };
         SurfaceColors::new(
             bg,
             self.readable_foreground_with(preferred, opaque_bg),

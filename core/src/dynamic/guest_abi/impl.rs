@@ -563,6 +563,37 @@ impl<'a> WireCursor<'a> {
         Ok(slice.to_vec())
     }
 
+    /// Reads a `u32`-length-prefixed UTF-8 string slice borrowing directly from the wire buffer while enforcing `limit`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable cursor.
+    /// - `usize` - Maximum accepted UTF-8 byte length.
+    /// - `&'static str` - Logical field name for error reporting.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<&'a str, GuestAbiError>` - Validated borrowed UTF-8 slice.
+    pub(crate) fn read_str_slice(
+        &mut self,
+        limit: usize,
+        kind: &'static str,
+    ) -> Result<&'a str, GuestAbiError> {
+        let len: usize = self.read_u32()? as usize;
+        if len > limit {
+            return Err(GuestAbiError::LimitExceeded {
+                kind,
+                actual: len,
+                limit,
+            });
+        }
+        let slice: &'a [u8] = self.read_exact(len)?;
+        match from_utf8(slice) {
+            Ok(value) => Ok(value),
+            Err(_) => Err(GuestAbiError::InvalidUtf8),
+        }
+    }
+
     /// Reads a `u32`-length-prefixed UTF-8 string enforcing `limit`.
     ///
     /// # Arguments
@@ -579,19 +610,7 @@ impl<'a> WireCursor<'a> {
         limit: usize,
         kind: &'static str,
     ) -> Result<String, GuestAbiError> {
-        let len: usize = self.read_u32()? as usize;
-        if len > limit {
-            return Err(GuestAbiError::LimitExceeded {
-                kind,
-                actual: len,
-                limit,
-            });
-        }
-        let slice: &'a [u8] = self.read_exact(len)?;
-        let text: &str = match from_utf8(slice) {
-            Ok(value) => value,
-            Err(_) => return Err(GuestAbiError::InvalidUtf8),
-        };
+        let text: &str = self.read_str_slice(limit, kind)?;
         Ok(text.to_string())
     }
 
@@ -1806,252 +1825,392 @@ impl DisplayListWireCodec {
                 limit: cmd_count as usize,
             });
         }
-        let mut decoded: Vec<DrawCommand> = Vec::with_capacity(cmd_count as usize);
-        let mut clip_depth: u32 = 0;
-        for _ in 0..cmd_count {
-            let op: u8 = cursor.read_u8()?;
-            let cmd: DrawCommand = match op {
-                DRAW_OP_CLEAR => DrawCommand::Clear(cursor.read_color()?),
-                DRAW_OP_FILL_ROUNDED_RECT => {
-                    let rect: Rect = cursor.read_rect("fill_rect")?;
-                    let color: Color = cursor.read_color()?;
-                    let radius: CornerRadius = cursor.read_corner_radius()?;
-                    let border: Border = cursor.read_border()?;
-                    DrawCommand::FillRoundedRect {
-                        rect,
-                        color,
-                        radius,
-                        border,
+        let res: Result<(), GuestAbiError> = WIRE_DECODE_SCRATCH.with(
+            |cell: &RefCell<(Vec<DrawCommand>, Vec<String>)>| -> Result<(), GuestAbiError> {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    let pair: &mut (Vec<DrawCommand>, Vec<String>) = &mut guard;
+                    let (decoded, str_pool): (&mut Vec<DrawCommand>, &mut Vec<String>) =
+                        (&mut pair.0, &mut pair.1);
+                    Self::decode_commands_with_scratch(
+                        &mut cursor,
+                        (viewport_w, viewport_h, scale_factor),
+                        (header_flags, portal_split_index, cmd_count),
+                        decoded,
+                        str_pool,
+                        out,
+                        &mut resolve_image,
+                    )
+                } else {
+                    let mut local_cmds: Vec<DrawCommand> = Vec::new();
+                    let mut local_pool: Vec<String> = Vec::new();
+                    Self::decode_commands_with_scratch(
+                        &mut cursor,
+                        (viewport_w, viewport_h, scale_factor),
+                        (header_flags, portal_split_index, cmd_count),
+                        &mut local_cmds,
+                        &mut local_pool,
+                        out,
+                        &mut resolve_image,
+                    )
+                }
+            },
+        );
+        res
+    }
+
+    /// Reuses a pooled `String` buffer from `pool` when available, eliminating per-frame heap allocations during wire decoding.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Vec<String>` - Reusable string capacity pool.
+    /// - `&str` - Validated UTF-8 source slice from the wire buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Reused or freshly allocated string containing `src`.
+    fn alloc_wire_string(pool: &mut Vec<String>, src: &str) -> String {
+        if src.is_empty() {
+            return String::new();
+        }
+        let len: usize = pool.len();
+        if len > 0 {
+            let need: usize = src.len();
+            if pool[len - 1].capacity() >= need
+                && let Some(mut reused) = pool.pop()
+            {
+                reused.clear();
+                reused.push_str(src);
+                return reused;
+            }
+            for idx in (0..len.saturating_sub(1)).rev() {
+                if pool[idx].capacity() >= need {
+                    let mut reused: String = pool.swap_remove(idx);
+                    reused.clear();
+                    reused.push_str(src);
+                    return reused;
+                }
+            }
+            if let Some(mut reused) = pool.pop() {
+                reused.clear();
+                reused.push_str(src);
+                return reused;
+            }
+        }
+        let mut fresh: String = String::with_capacity(src.len().max(64));
+        fresh.push_str(src);
+        fresh
+    }
+
+    /// Drains `decoded` back to empty while salvaging owned text buffers into `pool`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Vec<DrawCommand>` - Partially decoded command buffer to drain.
+    /// - `&mut Vec<String>` - Reusable string capacity pool.
+    fn recycle_wire_commands(decoded: &mut Vec<DrawCommand>, pool: &mut Vec<String>) {
+        for cmd in decoded.drain(..) {
+            match cmd {
+                DrawCommand::TextRun { mut text, .. } | DrawCommand::TextCaret { mut text, .. }
+                    if text.capacity() > 0 && pool.len() < DISPLAY_LIST_STRING_POOL_CAP =>
+                {
+                    text.clear();
+                    pool.push(text);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Decodes `cmd_count` wire commands into reusable `decoded` and `str_pool` scratch buffers and commits atomically into `out` on success.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut WireCursor<'_>` - Positioned binary wire cursor after header fields.
+    /// - `(f32, f32, f32)` - `(viewport_w, viewport_h, scale_factor)`.
+    /// - `(u16, u32, u32)` - `(header_flags, portal_split_index, cmd_count)`.
+    /// - `&mut Vec<DrawCommand>` - Reusable scratch command buffer.
+    /// - `&mut Vec<String>` - Reusable scratch text buffer pool.
+    /// - `&mut DisplayList` - Destination display list (untouched on error).
+    /// - `&mut F` - Image handle resolver callback.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), GuestAbiError>` - `Ok(())` when all commands validate and commit cleanly.
+    fn decode_commands_with_scratch<F>(
+        cursor: &mut WireCursor<'_>,
+        viewport_spec: (f32, f32, f32),
+        header_spec: (u16, u32, u32),
+        decoded: &mut Vec<DrawCommand>,
+        str_pool: &mut Vec<String>,
+        out: &mut DisplayList,
+        resolve_image: &mut F,
+    ) -> Result<(), GuestAbiError>
+    where
+        F: FnMut(u64) -> Option<ImageBuffer>,
+    {
+        let (viewport_w, viewport_h, scale_factor): (f32, f32, f32) = viewport_spec;
+        let (header_flags, portal_split_index, cmd_count): (u16, u32, u32) = header_spec;
+        Self::recycle_wire_commands(decoded, str_pool);
+        let need_cmds: usize = cmd_count as usize;
+        if decoded.capacity() < need_cmds {
+            decoded.reserve(need_cmds - decoded.len());
+        }
+        let decode_res: Result<(), GuestAbiError> = (|| -> Result<(), GuestAbiError> {
+            let mut clip_depth: u32 = 0;
+            for _ in 0..cmd_count {
+                let op: u8 = cursor.read_u8()?;
+                let cmd: DrawCommand = match op {
+                    DRAW_OP_CLEAR => DrawCommand::Clear(cursor.read_color()?),
+                    DRAW_OP_FILL_ROUNDED_RECT => {
+                        let rect: Rect = cursor.read_rect(ABI_FIELD_FILL_RECT)?;
+                        let color: Color = cursor.read_color()?;
+                        let radius: CornerRadius = cursor.read_corner_radius()?;
+                        let border: Border = cursor.read_border()?;
+                        DrawCommand::FillRoundedRect {
+                            rect,
+                            color,
+                            radius,
+                            border,
+                        }
                     }
-                }
-                DRAW_OP_LINEAR_GRADIENT_RECT => {
-                    let rect: Rect = cursor.read_rect(ABI_FIELD_GRADIENT_RECT)?;
-                    let gradient: LinearGradient = cursor.read_linear_gradient()?;
-                    let radius: CornerRadius = cursor.read_corner_radius()?;
-                    DrawCommand::LinearGradientRect {
-                        rect,
-                        gradient,
-                        radius,
+                    DRAW_OP_LINEAR_GRADIENT_RECT => {
+                        let rect: Rect = cursor.read_rect(ABI_FIELD_GRADIENT_RECT)?;
+                        let gradient: LinearGradient = cursor.read_linear_gradient()?;
+                        let radius: CornerRadius = cursor.read_corner_radius()?;
+                        DrawCommand::LinearGradientRect {
+                            rect,
+                            gradient,
+                            radius,
+                        }
                     }
-                }
-                DRAW_OP_RADIAL_GRADIENT_RECT => {
-                    let rect: Rect = cursor.read_rect(ABI_FIELD_RADIAL_GRADIENT_RECT)?;
-                    let gradient: RadialGradient = cursor.read_radial_gradient()?;
-                    let radius: CornerRadius = cursor.read_corner_radius()?;
-                    DrawCommand::RadialGradientRect {
-                        rect,
-                        gradient,
-                        radius,
+                    DRAW_OP_RADIAL_GRADIENT_RECT => {
+                        let rect: Rect = cursor.read_rect(ABI_FIELD_RADIAL_GRADIENT_RECT)?;
+                        let gradient: RadialGradient = cursor.read_radial_gradient()?;
+                        let radius: CornerRadius = cursor.read_corner_radius()?;
+                        DrawCommand::RadialGradientRect {
+                            rect,
+                            gradient,
+                            radius,
+                        }
                     }
-                }
-                DRAW_OP_CONIC_GRADIENT_RECT => {
-                    let rect: Rect = cursor.read_rect(ABI_FIELD_CONIC_GRADIENT_RECT)?;
-                    let gradient: ConicGradient = cursor.read_conic_gradient()?;
-                    let radius: CornerRadius = cursor.read_corner_radius()?;
-                    DrawCommand::ConicGradientRect {
-                        rect,
-                        gradient,
-                        radius,
+                    DRAW_OP_CONIC_GRADIENT_RECT => {
+                        let rect: Rect = cursor.read_rect(ABI_FIELD_CONIC_GRADIENT_RECT)?;
+                        let gradient: ConicGradient = cursor.read_conic_gradient()?;
+                        let radius: CornerRadius = cursor.read_corner_radius()?;
+                        DrawCommand::ConicGradientRect {
+                            rect,
+                            gradient,
+                            radius,
+                        }
                     }
-                }
-                DRAW_OP_BOX_SHADOW => {
-                    let rect: Rect = cursor.read_rect(ABI_FIELD_SHADOW_RECT)?;
-                    let radius: CornerRadius = cursor.read_corner_radius()?;
-                    let shadow: Shadow = cursor.read_shadow()?;
-                    DrawCommand::BoxShadow {
-                        rect,
-                        radius,
-                        shadow,
+                    DRAW_OP_BOX_SHADOW => {
+                        let rect: Rect = cursor.read_rect(ABI_FIELD_SHADOW_RECT)?;
+                        let radius: CornerRadius = cursor.read_corner_radius()?;
+                        let shadow: Shadow = cursor.read_shadow()?;
+                        DrawCommand::BoxShadow {
+                            rect,
+                            radius,
+                            shadow,
+                        }
                     }
-                }
-                DRAW_OP_BACKDROP_BLUR => {
-                    let rect: Rect = cursor.read_rect(ABI_FIELD_BLUR_RECT)?;
-                    let radius: CornerRadius = cursor.read_corner_radius()?;
-                    let blur_radius: f32 = cursor.read_f32_finite(ABI_FIELD_BLUR_RADIUS)?;
-                    DrawCommand::BackdropBlur {
-                        rect,
-                        radius,
-                        blur_radius,
+                    DRAW_OP_BACKDROP_BLUR => {
+                        let rect: Rect = cursor.read_rect(ABI_FIELD_BLUR_RECT)?;
+                        let radius: CornerRadius = cursor.read_corner_radius()?;
+                        let blur_radius: f32 = cursor.read_f32_finite(ABI_FIELD_BLUR_RADIUS)?;
+                        DrawCommand::BackdropBlur {
+                            rect,
+                            radius,
+                            blur_radius,
+                        }
                     }
-                }
-                DRAW_OP_TEXT_RUN => {
-                    let rect: Rect = cursor.read_rect(ABI_FIELD_TEXT_RECT)?;
-                    let text: String = cursor.read_string(DISPLAY_LIST_MAX_TEXT_BYTES, "text")?;
-                    let style: TextStyle = cursor.read_text_style()?;
-                    DrawCommand::TextRun { rect, text, style }
-                }
-                DRAW_OP_TEXT_CARET => {
-                    let text_rect: Rect = cursor.read_rect(ABI_FIELD_CARET_TEXT_RECT)?;
-                    let content_rect: Rect = cursor.read_rect(ABI_FIELD_CARET_CONTENT_RECT)?;
-                    let text: String =
-                        cursor.read_string(DISPLAY_LIST_MAX_TEXT_BYTES, "caret_text")?;
-                    let style: TextStyle = cursor.read_text_style()?;
-                    let caret_height: f32 = cursor.read_f32_finite(ABI_FIELD_CARET_HEIGHT)?;
-                    let color: Color = cursor.read_color()?;
-                    let multiline: bool = cursor.read_bool("caret_multiline")?;
-                    DrawCommand::TextCaret {
-                        text_rect,
-                        content_rect,
-                        text,
-                        style,
-                        caret_height,
-                        color,
-                        multiline,
+                    DRAW_OP_TEXT_RUN => {
+                        let rect: Rect = cursor.read_rect(ABI_FIELD_TEXT_RECT)?;
+                        let text_slice: &str = cursor
+                            .read_str_slice(DISPLAY_LIST_MAX_TEXT_BYTES, ABI_FIELD_TEXT_RUN)?;
+                        let text: String = Self::alloc_wire_string(str_pool, text_slice);
+                        let style: TextStyle = cursor.read_text_style()?;
+                        DrawCommand::TextRun { rect, text, style }
                     }
-                }
-                DRAW_OP_IMAGE => {
-                    let rect: Rect = cursor.read_rect(ABI_FIELD_IMAGE_RECT)?;
-                    let buffer: ImageBuffer = cursor.read_image_buffer(&mut resolve_image)?;
-                    let radius: CornerRadius = cursor.read_corner_radius()?;
-                    let opacity: f32 = cursor.read_f32_finite(ABI_FIELD_IMAGE_OPACITY)?;
-                    DrawCommand::Image {
-                        rect,
-                        buffer,
-                        radius,
-                        opacity,
+                    DRAW_OP_TEXT_CARET => {
+                        let text_rect: Rect = cursor.read_rect(ABI_FIELD_CARET_TEXT_RECT)?;
+                        let content_rect: Rect = cursor.read_rect(ABI_FIELD_CARET_CONTENT_RECT)?;
+                        let text_slice: &str = cursor
+                            .read_str_slice(DISPLAY_LIST_MAX_TEXT_BYTES, ABI_FIELD_CARET_TEXT)?;
+                        let text: String = Self::alloc_wire_string(str_pool, text_slice);
+                        let style: TextStyle = cursor.read_text_style()?;
+                        let caret_height: f32 = cursor.read_f32_finite(ABI_FIELD_CARET_HEIGHT)?;
+                        let color: Color = cursor.read_color()?;
+                        let multiline: bool = cursor.read_bool(ABI_FIELD_CARET_MULTILINE)?;
+                        DrawCommand::TextCaret {
+                            text_rect,
+                            content_rect,
+                            text,
+                            style,
+                            caret_height,
+                            color,
+                            multiline,
+                        }
                     }
-                }
-                DRAW_OP_SHARED_IMAGE => {
-                    let rect: Rect = cursor.read_rect(ABI_FIELD_SHARED_IMAGE_RECT)?;
-                    let width: u32 = cursor.read_u32()?;
-                    let height: u32 = cursor.read_u32()?;
-                    let pixels_vec: Vec<u8> = cursor
-                        .read_bytes(DISPLAY_LIST_MAX_IMAGE_BYTES, ABI_FIELD_SHARED_IMAGE_PIXELS)?;
-                    let expected: usize = (width as usize)
-                        .checked_mul(height as usize)
-                        .and_then(|px: usize| px.checked_mul(4))
-                        .ok_or(GuestAbiError::ImageDimensionMismatch {
+                    DRAW_OP_IMAGE => {
+                        let rect: Rect = cursor.read_rect(ABI_FIELD_IMAGE_RECT)?;
+                        let buffer: ImageBuffer = cursor.read_image_buffer(&mut *resolve_image)?;
+                        let radius: CornerRadius = cursor.read_corner_radius()?;
+                        let opacity: f32 = cursor.read_f32_finite(ABI_FIELD_IMAGE_OPACITY)?;
+                        DrawCommand::Image {
+                            rect,
+                            buffer,
+                            radius,
+                            opacity,
+                        }
+                    }
+                    DRAW_OP_SHARED_IMAGE => {
+                        let rect: Rect = cursor.read_rect(ABI_FIELD_SHARED_IMAGE_RECT)?;
+                        let width: u32 = cursor.read_u32()?;
+                        let height: u32 = cursor.read_u32()?;
+                        let pixels_vec: Vec<u8> = cursor.read_bytes(
+                            DISPLAY_LIST_MAX_IMAGE_BYTES,
+                            ABI_FIELD_SHARED_IMAGE_PIXELS,
+                        )?;
+                        let expected: usize = (width as usize)
+                            .checked_mul(height as usize)
+                            .and_then(|px: usize| px.checked_mul(4))
+                            .ok_or(GuestAbiError::ImageDimensionMismatch {
+                                width,
+                                height,
+                                byte_len: pixels_vec.len(),
+                            })?;
+                        if pixels_vec.len() != expected {
+                            return Err(GuestAbiError::ImageDimensionMismatch {
+                                width,
+                                height,
+                                byte_len: pixels_vec.len(),
+                            });
+                        }
+                        let radius: CornerRadius = cursor.read_corner_radius()?;
+                        let opacity: f32 =
+                            cursor.read_f32_finite(ABI_FIELD_SHARED_IMAGE_OPACITY)?;
+                        DrawCommand::SharedImage {
+                            rect,
                             width,
                             height,
-                            byte_len: pixels_vec.len(),
-                        })?;
-                    if pixels_vec.len() != expected {
-                        return Err(GuestAbiError::ImageDimensionMismatch {
+                            pixels: Arc::new(pixels_vec),
+                            radius,
+                            opacity,
+                        }
+                    }
+                    DRAW_OP_LINE => {
+                        let from: Point = cursor.read_point(ABI_FIELD_LINE_FROM)?;
+                        let to: Point = cursor.read_point(ABI_FIELD_LINE_TO)?;
+                        let color: Color = cursor.read_color()?;
+                        let width: f32 = cursor.read_f32_finite(ABI_FIELD_LINE_WIDTH)?;
+                        DrawCommand::Line {
+                            from,
+                            to,
+                            color,
                             width,
-                            height,
-                            byte_len: pixels_vec.len(),
+                        }
+                    }
+                    DRAW_OP_DASHED_LINE => {
+                        let from: Point = cursor.read_point(ABI_FIELD_LINE_FROM)?;
+                        let to: Point = cursor.read_point(ABI_FIELD_LINE_TO)?;
+                        let color: Color = cursor.read_color()?;
+                        let width: f32 = cursor.read_f32_finite(ABI_FIELD_LINE_WIDTH)?;
+                        let dash: StrokeDash = cursor.read_stroke_dash()?;
+                        DrawCommand::DashedLine {
+                            from,
+                            to,
+                            color,
+                            width,
+                            dash,
+                        }
+                    }
+                    DRAW_OP_CIRCLE => {
+                        let center: Point = cursor.read_point(ABI_FIELD_CIRCLE_CENTER)?;
+                        let radius: f32 = cursor.read_f32_finite(ABI_FIELD_CIRCLE_RADIUS)?;
+                        let color: Color = cursor.read_color()?;
+                        DrawCommand::Circle {
+                            center,
+                            radius,
+                            color,
+                        }
+                    }
+                    DRAW_OP_TRIANGLE => {
+                        let p0: Point = cursor.read_point(ABI_FIELD_TRIANGLE_P0)?;
+                        let p1: Point = cursor.read_point(ABI_FIELD_TRIANGLE_P1)?;
+                        let p2: Point = cursor.read_point(ABI_FIELD_TRIANGLE_P2)?;
+                        let color: Color = cursor.read_color()?;
+                        DrawCommand::Triangle { p0, p1, p2, color }
+                    }
+                    DRAW_OP_SPRITE_REGION => {
+                        let rect: Rect = cursor.read_rect(ABI_FIELD_SPRITE_RECT)?;
+                        let buffer: ImageBuffer = cursor.read_image_buffer(&mut *resolve_image)?;
+                        let src_rect: Rect = cursor.read_rect(ABI_FIELD_SPRITE_SRC_RECT)?;
+                        let tint: Color = cursor.read_color()?;
+                        DrawCommand::SpriteRegion {
+                            rect,
+                            buffer,
+                            src_rect,
+                            tint,
+                        }
+                    }
+                    DRAW_OP_EXTERNAL_SURFACE => {
+                        let rect: Rect = cursor.read_rect(ABI_FIELD_EXTERNAL_SURFACE_RECT)?;
+                        let radius: CornerRadius = cursor.read_corner_radius()?;
+                        DrawCommand::ExternalSurface { rect, radius }
+                    }
+                    DRAW_OP_PUSH_CLIP => {
+                        clip_depth += 1;
+                        if clip_depth > DISPLAY_LIST_MAX_CLIP_DEPTH {
+                            return Err(GuestAbiError::LimitExceeded {
+                                kind: ABI_FIELD_CLIP_DEPTH,
+                                actual: clip_depth as usize,
+                                limit: DISPLAY_LIST_MAX_CLIP_DEPTH as usize,
+                            });
+                        }
+                        DrawCommand::PushClip(cursor.read_rect(ABI_FIELD_CLIP_RECT)?)
+                    }
+                    DRAW_OP_PUSH_ROUNDED_CLIP => {
+                        clip_depth += 1;
+                        if clip_depth > DISPLAY_LIST_MAX_CLIP_DEPTH {
+                            return Err(GuestAbiError::LimitExceeded {
+                                kind: ABI_FIELD_CLIP_DEPTH,
+                                actual: clip_depth as usize,
+                                limit: DISPLAY_LIST_MAX_CLIP_DEPTH as usize,
+                            });
+                        }
+                        let rect: Rect = cursor.read_rect(ABI_FIELD_ROUNDED_CLIP_RECT)?;
+                        let radius: CornerRadius = cursor.read_corner_radius()?;
+                        DrawCommand::PushRoundedClip { rect, radius }
+                    }
+                    DRAW_OP_POP_CLIP => {
+                        if clip_depth == 0 {
+                            return Err(GuestAbiError::UnbalancedClipStack(-1));
+                        }
+                        clip_depth -= 1;
+                        DrawCommand::PopClip
+                    }
+                    other => {
+                        return Err(GuestAbiError::InvalidTag {
+                            kind: ABI_FIELD_DRAW_COMMAND,
+                            tag: u32::from(other),
                         });
                     }
-                    let radius: CornerRadius = cursor.read_corner_radius()?;
-                    let opacity: f32 = cursor.read_f32_finite(ABI_FIELD_SHARED_IMAGE_OPACITY)?;
-                    DrawCommand::SharedImage {
-                        rect,
-                        width,
-                        height,
-                        pixels: Arc::new(pixels_vec),
-                        radius,
-                        opacity,
-                    }
-                }
-                DRAW_OP_LINE => {
-                    let from: Point = cursor.read_point(ABI_FIELD_LINE_FROM)?;
-                    let to: Point = cursor.read_point(ABI_FIELD_LINE_TO)?;
-                    let color: Color = cursor.read_color()?;
-                    let width: f32 = cursor.read_f32_finite(ABI_FIELD_LINE_WIDTH)?;
-                    DrawCommand::Line {
-                        from,
-                        to,
-                        color,
-                        width,
-                    }
-                }
-                DRAW_OP_DASHED_LINE => {
-                    let from: Point = cursor.read_point(ABI_FIELD_LINE_FROM)?;
-                    let to: Point = cursor.read_point(ABI_FIELD_LINE_TO)?;
-                    let color: Color = cursor.read_color()?;
-                    let width: f32 = cursor.read_f32_finite(ABI_FIELD_LINE_WIDTH)?;
-                    let dash: StrokeDash = cursor.read_stroke_dash()?;
-                    DrawCommand::DashedLine {
-                        from,
-                        to,
-                        color,
-                        width,
-                        dash,
-                    }
-                }
-                DRAW_OP_CIRCLE => {
-                    let center: Point = cursor.read_point("circle_center")?;
-                    let radius: f32 = cursor.read_f32_finite("circle_radius")?;
-                    let color: Color = cursor.read_color()?;
-                    DrawCommand::Circle {
-                        center,
-                        radius,
-                        color,
-                    }
-                }
-                DRAW_OP_TRIANGLE => {
-                    let p0: Point = cursor.read_point(ABI_FIELD_TRIANGLE_P0)?;
-                    let p1: Point = cursor.read_point(ABI_FIELD_TRIANGLE_P1)?;
-                    let p2: Point = cursor.read_point(ABI_FIELD_TRIANGLE_P2)?;
-                    let color: Color = cursor.read_color()?;
-                    DrawCommand::Triangle { p0, p1, p2, color }
-                }
-                DRAW_OP_SPRITE_REGION => {
-                    let rect: Rect = cursor.read_rect(ABI_FIELD_SPRITE_RECT)?;
-                    let buffer: ImageBuffer = cursor.read_image_buffer(&mut resolve_image)?;
-                    let src_rect: Rect = cursor.read_rect(ABI_FIELD_SPRITE_SRC_RECT)?;
-                    let tint: Color = cursor.read_color()?;
-                    DrawCommand::SpriteRegion {
-                        rect,
-                        buffer,
-                        src_rect,
-                        tint,
-                    }
-                }
-                DRAW_OP_EXTERNAL_SURFACE => {
-                    let rect: Rect = cursor.read_rect(ABI_FIELD_EXTERNAL_SURFACE_RECT)?;
-                    let radius: CornerRadius = cursor.read_corner_radius()?;
-                    DrawCommand::ExternalSurface { rect, radius }
-                }
-                DRAW_OP_PUSH_CLIP => {
-                    clip_depth += 1;
-                    if clip_depth > DISPLAY_LIST_MAX_CLIP_DEPTH {
-                        return Err(GuestAbiError::LimitExceeded {
-                            kind: ABI_FIELD_CLIP_DEPTH,
-                            actual: clip_depth as usize,
-                            limit: DISPLAY_LIST_MAX_CLIP_DEPTH as usize,
-                        });
-                    }
-                    DrawCommand::PushClip(cursor.read_rect(ABI_FIELD_CLIP_RECT)?)
-                }
-                DRAW_OP_PUSH_ROUNDED_CLIP => {
-                    clip_depth += 1;
-                    if clip_depth > DISPLAY_LIST_MAX_CLIP_DEPTH {
-                        return Err(GuestAbiError::LimitExceeded {
-                            kind: ABI_FIELD_CLIP_DEPTH,
-                            actual: clip_depth as usize,
-                            limit: DISPLAY_LIST_MAX_CLIP_DEPTH as usize,
-                        });
-                    }
-                    let rect: Rect = cursor.read_rect(ABI_FIELD_ROUNDED_CLIP_RECT)?;
-                    let radius: CornerRadius = cursor.read_corner_radius()?;
-                    DrawCommand::PushRoundedClip { rect, radius }
-                }
-                DRAW_OP_POP_CLIP => {
-                    if clip_depth == 0 {
-                        return Err(GuestAbiError::UnbalancedClipStack(-1));
-                    }
-                    clip_depth -= 1;
-                    DrawCommand::PopClip
-                }
-                other => {
-                    return Err(GuestAbiError::InvalidTag {
-                        kind: "DrawCommand",
-                        tag: u32::from(other),
-                    });
-                }
-            };
-            decoded.push(cmd);
+                };
+                decoded.push(cmd);
+            }
+            if clip_depth != 0 {
+                return Err(GuestAbiError::UnbalancedClipStack(clip_depth as i32));
+            }
+            cursor.ensure_eof()?;
+            Ok(())
+        })();
+        if let Err(err) = decode_res {
+            Self::recycle_wire_commands(decoded, str_pool);
+            return Err(err);
         }
-        if clip_depth != 0 {
-            return Err(GuestAbiError::UnbalancedClipStack(clip_depth as i32));
-        }
-        cursor.ensure_eof()?;
         out.reset(Size::new(viewport_w, viewport_h), scale_factor);
         out.set_direct_gpu_scene_enabled((header_flags & DISPLAY_LIST_FLAG_DIRECT_GPU_SCENE) != 0);
-        for cmd in decoded {
-            out.push(cmd);
-        }
+        out.accept_wire_commands(decoded, str_pool);
         out.set_portal_split_index(portal_split_index as usize);
         Ok(())
     }

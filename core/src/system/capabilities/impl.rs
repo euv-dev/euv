@@ -190,7 +190,7 @@ impl PlatformServiceHub {
             let next: u64 = self.get_haptic_count().saturating_add(1);
             self.set_haptic_count(next);
             GuestSdkHost::host_haptic(AppGuestHostBridge::haptic_style_to_code(style));
-            return true;
+            true
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         {

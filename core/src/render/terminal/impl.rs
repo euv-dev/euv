@@ -322,14 +322,17 @@ impl TerminalCellGrid {
         let clamped_cols: u16 = cols.max(TERMINAL_MIN_COLS);
         let clamped_rows: u16 = rows.max(TERMINAL_MIN_ROWS);
         let total: usize = (clamped_cols as usize).saturating_mul(clamped_rows as usize);
+        let rows_usize: usize = clamped_rows as usize;
         let cells: Vec<TerminalCell> = vec![TerminalCell::blank(); total];
-        let blank_hash: u64 = hash_terminal_row(&cells[..(clamped_cols as usize)]);
+        let blank_hash: u64 = TERMINAL_FNV_OFFSET_BASIS;
         Self {
             cols: clamped_cols,
             rows: clamped_rows,
             cells,
-            row_hashes: vec![blank_hash; clamped_rows as usize],
-            dirty_rows: vec![false; clamped_rows as usize],
+            row_hashes: vec![blank_hash; rows_usize],
+            dirty_rows: vec![false; rows_usize],
+            row_written_cols: vec![0; rows_usize],
+            row_has_wide: vec![false; rows_usize],
             blank_row_hash: blank_hash,
         }
     }
@@ -351,26 +354,34 @@ impl TerminalCellGrid {
             && self.get_rows() == clamped_rows
             && self.get_cells().len() == total
             && self.get_row_hashes().len() == rows_usize
-            && self.get_dirty_rows().len() == rows_usize;
+            && self.get_dirty_rows().len() == rows_usize
+            && self.get_row_written_cols().len() == rows_usize
+            && self.get_row_has_wide().len() == rows_usize;
         if same_shape {
             let blank_hash: u64 = self.get_blank_row_hash();
             let Self {
                 cells,
                 row_hashes,
                 dirty_rows,
+                row_written_cols,
+                row_has_wide,
                 ..
             } = self;
             for row in 0..rows_usize {
                 if dirty_rows[row] {
-                    let start: usize = row * cols_usize;
-                    cells[start..(start + cols_usize)].fill(TerminalCell::blank());
+                    let written: usize = (row_written_cols[row] as usize).min(cols_usize);
+                    if written > 0 {
+                        let start: usize = row * cols_usize;
+                        cells[start..(start + written)].fill(TerminalCell::blank());
+                    }
                     row_hashes[row] = blank_hash;
                     dirty_rows[row] = false;
+                    row_written_cols[row] = 0;
+                    row_has_wide[row] = false;
                 }
             }
             return;
         }
-        let cols_changed: bool = self.get_cols() != clamped_cols || self.get_cells().is_empty();
         self.set_cols(clamped_cols);
         self.set_rows(clamped_rows);
         let cells: &mut Vec<TerminalCell> = self.get_mut_cells();
@@ -380,13 +391,8 @@ impl TerminalCellGrid {
             cells.clear();
             cells.resize(total, TerminalCell::blank());
         }
-        let blank_hash: u64 = if cols_changed {
-            let computed: u64 = hash_terminal_row(&self.get_cells()[..cols_usize]);
-            self.set_blank_row_hash(computed);
-            computed
-        } else {
-            self.get_blank_row_hash()
-        };
+        let blank_hash: u64 = TERMINAL_FNV_OFFSET_BASIS;
+        self.set_blank_row_hash(blank_hash);
         let row_hashes: &mut Vec<u64> = self.get_mut_row_hashes();
         if row_hashes.len() == rows_usize {
             row_hashes.fill(blank_hash);
@@ -400,6 +406,20 @@ impl TerminalCellGrid {
         } else {
             dirty_rows.clear();
             dirty_rows.resize(rows_usize, false);
+        }
+        let row_written_cols: &mut Vec<u16> = self.get_mut_row_written_cols();
+        if row_written_cols.len() == rows_usize {
+            row_written_cols.fill(0);
+        } else {
+            row_written_cols.clear();
+            row_written_cols.resize(rows_usize, 0);
+        }
+        let row_has_wide: &mut Vec<bool> = self.get_mut_row_has_wide();
+        if row_has_wide.len() == rows_usize {
+            row_has_wide.fill(false);
+        } else {
+            row_has_wide.clear();
+            row_has_wide.resize(rows_usize, false);
         }
     }
 
@@ -415,6 +435,7 @@ impl TerminalCellGrid {
             cells,
             row_hashes,
             dirty_rows,
+            row_written_cols,
             ..
         } = self;
         for row in 0..rows {
@@ -422,7 +443,9 @@ impl TerminalCellGrid {
                 continue;
             }
             let start: usize = row * cols;
-            let end: usize = (start + cols).min(cells.len());
+            let written: usize =
+                (row_written_cols.get(row).copied().unwrap_or(cols as u16) as usize).min(cols);
+            let end: usize = (start + written).min(cells.len());
             if let Some(slot) = row_hashes.get_mut(row) {
                 *slot = hash_terminal_row(&cells[start..end]);
             }
@@ -462,6 +485,35 @@ impl TerminalCellGrid {
             return None;
         }
         Some((row as usize) * (cols as usize) + (col as usize))
+    }
+
+    /// Marks `row` as modified up to exclusive column `written_end` for incremental clear, hash, and diff scans.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable grid.
+    /// - `u16` - Zero-based row coordinate.
+    /// - `u16` - Exclusive rightmost column mutated on `row`.
+    /// - `bool` - Whether a double-width cell was written on `row`.
+    fn mark_row_written(&mut self, row: u16, written_end: u16, wrote_wide: bool) {
+        let row_idx: usize = row as usize;
+        let Self {
+            dirty_rows,
+            row_written_cols,
+            row_has_wide,
+            ..
+        } = self;
+        if let Some(flag) = dirty_rows.get_mut(row_idx) {
+            *flag = true;
+        }
+        if let Some(end_col) = row_written_cols.get_mut(row_idx)
+            && written_end > *end_col
+        {
+            *end_col = written_end;
+        }
+        if wrote_wide && let Some(wide_flag) = row_has_wide.get_mut(row_idx) {
+            *wide_flag = true;
+        }
     }
 
     /// Marks `row` as modified for incremental hash recomputation.
@@ -557,7 +609,7 @@ impl TerminalCellGrid {
                 {
                     *slot = TerminalCell::blank();
                 }
-                self.mark_row_dirty(row);
+                self.mark_row_written(row, col.saturating_add(1), false);
                 return 0;
             }
             self.clear_wide_conflict(col, row);
@@ -578,7 +630,7 @@ impl TerminalCellGrid {
                     cell.get_underline(),
                 );
             }
-            self.mark_row_dirty(row);
+            self.mark_row_written(row, col.saturating_add(2), true);
             return 2;
         }
         self.clear_wide_conflict(col, row);
@@ -587,7 +639,7 @@ impl TerminalCellGrid {
         {
             *slot = cell;
         }
-        self.mark_row_dirty(row);
+        self.mark_row_written(row, col.saturating_add(1), false);
         1
     }
 
@@ -630,22 +682,41 @@ impl TerminalCellGrid {
             style_cell.get_underline(),
         );
         let Self {
-            cells, dirty_rows, ..
+            cells,
+            dirty_rows,
+            row_written_cols,
+            row_has_wide,
+            ..
         } = self;
         let row_slice: &mut [TerminalCell] = &mut cells[row_start..(row_start + cols)];
-        for (offset, byte) in bytes[..write_len].iter().copied().enumerate() {
-            let idx: usize = col_usize + offset;
-            let existing_w: u8 = row_slice[idx].get_width();
-            if existing_w == 0 && idx > 0 {
-                row_slice[idx - 1] = TerminalCell::blank();
-            } else if existing_w == 2 && idx + 1 < cols {
-                row_slice[idx + 1] = TerminalCell::blank();
+        let has_wide: bool = row_has_wide.get(row_usize).copied().unwrap_or(true);
+        if has_wide {
+            for (offset, byte) in bytes[..write_len].iter().copied().enumerate() {
+                let idx: usize = col_usize + offset;
+                let existing_w: u8 = row_slice[idx].get_width();
+                if existing_w == 0 && idx > 0 {
+                    row_slice[idx - 1] = TerminalCell::blank();
+                } else if existing_w == 2 && idx + 1 < cols {
+                    row_slice[idx + 1] = TerminalCell::blank();
+                }
+                base.set_ch(byte as char);
+                row_slice[idx] = base;
             }
-            base.set_ch(byte as char);
-            row_slice[idx] = base;
+        } else {
+            let dst_slice: &mut [TerminalCell] = &mut row_slice[col_usize..(col_usize + write_len)];
+            for (dst, byte) in dst_slice.iter_mut().zip(bytes[..write_len].iter().copied()) {
+                base.set_ch(byte as char);
+                *dst = base;
+            }
         }
         if let Some(flag) = dirty_rows.get_mut(row_usize) {
             *flag = true;
+        }
+        let end_col: u16 = (col_usize + write_len) as u16;
+        if let Some(written) = row_written_cols.get_mut(row_usize)
+            && end_col > *written
+        {
+            *written = end_col;
         }
         write_len as u16
     }
@@ -2220,21 +2291,26 @@ impl TerminalRenderer {
         ansi_scratch.push_str(ANSI_CLEAR_AND_HOME);
         let mut active_style: Option<TerminalCell> = None;
         let mut cursor_pos: Option<(u16, u16)> = Some((0, 0));
+        let cur_cells: &[TerminalCell] = current.get_cells().as_slice();
+        let cols_usize: usize = cols as usize;
         for row in 0..rows {
+            let row_start: usize = (row as usize) * cols_usize;
+            let row_end: usize = row_start + cols_usize;
+            if row_end > cur_cells.len() {
+                break;
+            }
+            let cur_row: &[TerminalCell] = &cur_cells[row_start..row_end];
             append_cursor_move_smart(ansi_scratch, cursor_pos, 0, row);
             cursor_pos = Some((0, row));
             let mut col: u16 = 0;
             while col < cols {
-                let Some(cell) = current.cell(col, row) else {
-                    col += 1;
-                    continue;
-                };
+                let cell: &TerminalCell = &cur_row[col as usize];
                 if cell.is_continuation() {
                     col += 1;
                     continue;
                 }
-                append_sgr_delta(ansi_scratch, active_style, &cell);
-                active_style = Some(cell);
+                append_sgr_delta(ansi_scratch, active_style, cell);
+                active_style = Some(*cell);
                 cell.push_grapheme_to(ansi_scratch);
                 let step: u16 = cell.get_width().max(1) as u16;
                 cursor_pos = Some((col.saturating_add(step), row));
@@ -2271,36 +2347,53 @@ impl TerminalRenderer {
         let mut active_style: Option<TerminalCell> = None;
         let mut cursor_pos: Option<(u16, u16)> = None;
         let mut emitted_any: bool = false;
+        let cur_cells: &[TerminalCell] = current.get_cells().as_slice();
+        let prev_cells: &[TerminalCell] = previous.get_cells().as_slice();
+        let cur_hashes: &[u64] = current.get_row_hashes().as_slice();
+        let prev_hashes: &[u64] = previous.get_row_hashes().as_slice();
+        let cur_written_cols: &[u16] = current.get_row_written_cols().as_slice();
+        let prev_written_cols: &[u16] = previous.get_row_written_cols().as_slice();
+        let cols_usize: usize = cols as usize;
         for row in 0..rows {
             let row_idx: usize = row as usize;
-            let cur_hash: Option<u64> = current.get_row_hashes().get(row_idx).copied();
-            let prev_hash: Option<u64> = previous.get_row_hashes().get(row_idx).copied();
+            let cur_hash: Option<u64> = cur_hashes.get(row_idx).copied();
+            let prev_hash: Option<u64> = prev_hashes.get(row_idx).copied();
             if cur_hash.is_some() && cur_hash == prev_hash {
                 continue;
             }
+            let row_start: usize = row_idx * cols_usize;
+            let row_end: usize = row_start + cols_usize;
+            if row_end > cur_cells.len() || row_end > prev_cells.len() {
+                continue;
+            }
+            let cur_row: &[TerminalCell] = &cur_cells[row_start..row_end];
+            let prev_row: &[TerminalCell] = &prev_cells[row_start..row_end];
+            let cur_written: u16 = cur_written_cols.get(row_idx).copied().unwrap_or(cols);
+            let prev_written: u16 = prev_written_cols.get(row_idx).copied().unwrap_or(cols);
+            let scan_cols: u16 = cur_written.max(prev_written).min(cols);
             let mut col: u16 = 0;
-            while col < cols {
-                let Some(cur_cell) = current.cell(col, row) else {
-                    col += 1;
-                    continue;
-                };
-                let Some(prev_cell) = previous.cell(col, row) else {
-                    col += 1;
-                    continue;
-                };
+            while col < scan_cols {
+                let col_idx: usize = col as usize;
+                let cur_cell: &TerminalCell = &cur_row[col_idx];
+                let prev_cell: &TerminalCell = &prev_row[col_idx];
                 if cur_cell.is_continuation() {
                     col += 1;
                     continue;
                 }
                 let mut cell_dirty: bool =
-                    Self::is_cell_dirty(current, previous, col, row, cur_cell, prev_cell);
+                    Self::is_row_cell_dirty(cur_row, prev_row, col_idx, cur_cell, prev_cell);
                 if !cell_dirty
                     && let Some((cur_cx, cur_cy)) = cursor_pos
                     && cur_cy == row
                     && cur_cx == col
                     && let Some(active) = active_style
-                    && active.same_style(&cur_cell)
-                    && Self::has_dirty_within_gap(current, previous, col, row, cols)
+                    && active.same_style(cur_cell)
+                    && Self::has_dirty_within_row_gap(
+                        cur_row,
+                        prev_row,
+                        col_idx,
+                        scan_cols as usize,
+                    )
                 {
                     cell_dirty = true;
                 }
@@ -2317,8 +2410,8 @@ impl TerminalRenderer {
                     changed_cells = changed_cells.saturating_add(step as usize);
                 }
                 append_cursor_move_smart(ansi_scratch, cursor_pos, col, row);
-                append_sgr_delta(ansi_scratch, active_style, &cur_cell);
-                active_style = Some(cur_cell);
+                append_sgr_delta(ansi_scratch, active_style, cur_cell);
+                active_style = Some(*cur_cell);
                 cur_cell.push_grapheme_to(ansi_scratch);
                 cursor_pos = Some((col.saturating_add(step), row));
                 col = col.saturating_add(step);
@@ -2341,85 +2434,82 @@ impl TerminalRenderer {
         )
     }
 
-    /// Determines whether cell `(col, row)` must be emitted, including wide-character partner invalidation on both lead and continuation columns.
+    /// Determines whether cell `col_idx` in a row slice must be emitted, including wide-character partner invalidation on both lead and continuation columns.
     ///
     /// # Arguments
     ///
-    /// - `&TerminalCellGrid` - Active grid.
-    /// - `&TerminalCellGrid` - Committed previous grid.
-    /// - `u16` - Zero-based column coordinate.
-    /// - `u16` - Zero-based row coordinate.
-    /// - `TerminalCell` - Current cell value.
-    /// - `TerminalCell` - Previous cell value.
+    /// - `&[TerminalCell]` - Active row cell slice.
+    /// - `&[TerminalCell]` - Committed previous row cell slice.
+    /// - `usize` - Zero-based column index.
+    /// - `&TerminalCell` - Current cell reference.
+    /// - `&TerminalCell` - Previous cell reference.
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when `(col, row)` requires re-emission.
+    /// - `bool` - `true` when `col_idx` requires re-emission.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[must_use]
-    fn is_cell_dirty(
-        current: &TerminalCellGrid,
-        previous: &TerminalCellGrid,
-        col: u16,
-        row: u16,
-        cur_cell: TerminalCell,
-        prev_cell: TerminalCell,
+    fn is_row_cell_dirty(
+        cur_row: &[TerminalCell],
+        prev_row: &[TerminalCell],
+        col_idx: usize,
+        cur_cell: &TerminalCell,
+        prev_cell: &TerminalCell,
     ) -> bool {
         if cur_cell != prev_cell {
             return true;
         }
         if cur_cell.is_wide_lead()
-            && col.saturating_add(1) < current.get_cols()
-            && current.cell(col + 1, row) != previous.cell(col + 1, row)
+            && col_idx + 1 < cur_row.len()
+            && cur_row[col_idx + 1] != prev_row[col_idx + 1]
         {
             return true;
         }
         if prev_cell.is_continuation() && !cur_cell.is_continuation() {
             return true;
         }
-        if col > 0
-            && let Some(prev_left) = previous.cell(col - 1, row)
-            && prev_left.is_wide_lead()
-            && current.cell(col - 1, row) != Some(prev_left)
+        if col_idx > 0
+            && prev_row[col_idx - 1].is_wide_lead()
+            && cur_row[col_idx - 1] != prev_row[col_idx - 1]
         {
             return true;
         }
         false
     }
 
-    /// Checks whether another dirty cell appears within `TERMINAL_COALESCE_GAP_MAX` columns so short same-style gaps avoid expensive cursor-move escapes.
+    /// Checks whether another dirty cell appears within `TERMINAL_COALESCE_GAP_MAX` columns in a row slice so short same-style gaps avoid expensive cursor-move escapes.
     ///
     /// # Arguments
     ///
-    /// - `&TerminalCellGrid` - Active grid.
-    /// - `&TerminalCellGrid` - Committed previous grid.
-    /// - `u16` - Starting column coordinate.
-    /// - `u16` - Zero-based row coordinate.
-    /// - `u16` - Total columns in the grid.
+    /// - `&[TerminalCell]` - Active row cell slice.
+    /// - `&[TerminalCell]` - Committed previous row cell slice.
+    /// - `usize` - Starting column index.
+    /// - `usize` - Exclusive upper bound of active columns to scan.
     ///
     /// # Returns
     ///
     /// - `bool` - `true` if coalescing across the current cell saves cursor movement.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[must_use]
-    fn has_dirty_within_gap(
-        current: &TerminalCellGrid,
-        previous: &TerminalCellGrid,
-        start_col: u16,
-        row: u16,
-        cols: u16,
+    fn has_dirty_within_row_gap(
+        cur_row: &[TerminalCell],
+        prev_row: &[TerminalCell],
+        start_col: usize,
+        scan_cols: usize,
     ) -> bool {
-        let mut probe: u16 = start_col.saturating_add(1);
-        let max_probe: u16 = start_col
-            .saturating_add(TERMINAL_COALESCE_GAP_MAX)
-            .min(cols.saturating_sub(1));
+        let mut probe: usize = start_col + 1;
+        let max_probe: usize = start_col
+            .saturating_add(TERMINAL_COALESCE_GAP_MAX as usize)
+            .min(scan_cols.saturating_sub(1));
         while probe <= max_probe {
-            if let (Some(char_item), Some(point_val)) =
-                (current.cell(probe, row), previous.cell(probe, row))
-                && !char_item.is_continuation()
-                && Self::is_cell_dirty(current, previous, probe, row, char_item, point_val)
+            let cur_cell: &TerminalCell = &cur_row[probe];
+            let prev_cell: &TerminalCell = &prev_row[probe];
+            if !cur_cell.is_continuation()
+                && Self::is_row_cell_dirty(cur_row, prev_row, probe, cur_cell, prev_cell)
             {
                 return true;
             }
-            probe = probe.saturating_add(1);
+            probe += 1;
         }
         false
     }

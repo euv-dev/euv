@@ -1464,7 +1464,7 @@ fn enter_fullscreen_for_portal_requires_visible_nonempty_portal() {
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             let child: NodeId = tree.create_view(Style::default());
-            tree.replace_children(portal_id, vec![child]);
+            tree.replace_children(portal_id, &[child]);
             if let Some(item_count) = tree.get_node_mut(portal_id) {
                 item_count
                     .get_mut_style()

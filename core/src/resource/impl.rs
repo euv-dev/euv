@@ -22,8 +22,7 @@ impl ResourceActivityFlag {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            bits: Arc::new(AtomicU8::new(RESOURCE_ACTIVITY_IDLE)),
-            generation: Arc::new(AtomicU64::new(0)),
+            packed: Arc::new(AtomicU64::new(RESOURCE_ACTIVITY_IDLE as u64)),
         }
     }
 
@@ -33,9 +32,10 @@ impl ResourceActivityFlag {
     ///
     /// - `u8` - Current active bitmask.
     #[must_use]
+    #[inline(always)]
     pub fn state(&self) -> u8 {
-        let Self { bits, .. } = self;
-        bits.load(Ordering::Acquire)
+        let Self { packed } = self;
+        (packed.load(Ordering::Acquire) & 0xFF) as u8
     }
 
     /// Returns `true` when any activity bit is set.
@@ -44,6 +44,7 @@ impl ResourceActivityFlag {
     ///
     /// - `bool` - `true` when active, `false` when idle.
     #[must_use]
+    #[inline(always)]
     pub fn is_active(&self) -> bool {
         self.state() != RESOURCE_ACTIVITY_IDLE
     }
@@ -58,6 +59,7 @@ impl ResourceActivityFlag {
     ///
     /// - `bool` - `true` when all bits in `mask` are set.
     #[must_use]
+    #[inline(always)]
     pub fn has_flag(&self, mask: u8) -> bool {
         (self.state() & mask) == mask
     }
@@ -72,13 +74,19 @@ impl ResourceActivityFlag {
     ///
     /// - `bool` - `true` when the bitmask changed.
     pub fn set_state(&self, next: u8) -> bool {
-        let Self { bits, generation } = self;
-        let prev: u8 = bits.swap(next, Ordering::AcqRel);
-        if prev != next {
-            let _: u64 = generation.fetch_add(1, Ordering::AcqRel);
-            true
-        } else {
-            false
+        let Self { packed } = self;
+        let mut cur: u64 = packed.load(Ordering::Acquire);
+        loop {
+            let cur_bits: u8 = (cur & 0xFF) as u8;
+            if cur_bits == next {
+                return false;
+            }
+            let next_gen: u64 = (cur >> 8).wrapping_add(1);
+            let desired: u64 = (next_gen << 8) | (next as u64);
+            match packed.compare_exchange_weak(cur, desired, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return true,
+                Err(observed) => cur = observed,
+            }
         }
     }
 
@@ -93,18 +101,24 @@ impl ResourceActivityFlag {
     ///
     /// - `bool` - `true` when the bitmask changed.
     pub fn set_flag(&self, mask: u8, active: bool) -> bool {
-        let Self { bits, generation } = self;
-        let prev: u8 = if active {
-            bits.fetch_or(mask, Ordering::AcqRel)
-        } else {
-            bits.fetch_and(!mask, Ordering::AcqRel)
-        };
-        let next: u8 = if active { prev | mask } else { prev & !mask };
-        if prev != next {
-            let _: u64 = generation.fetch_add(1, Ordering::AcqRel);
-            true
-        } else {
-            false
+        let Self { packed } = self;
+        let mut cur: u64 = packed.load(Ordering::Acquire);
+        loop {
+            let cur_bits: u8 = (cur & 0xFF) as u8;
+            let next_bits: u8 = if active {
+                cur_bits | mask
+            } else {
+                cur_bits & !mask
+            };
+            if cur_bits == next_bits {
+                return false;
+            }
+            let next_gen: u64 = (cur >> 8).wrapping_add(1);
+            let desired: u64 = (next_gen << 8) | (next_bits as u64);
+            match packed.compare_exchange_weak(cur, desired, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return true,
+                Err(observed) => cur = observed,
+            }
         }
     }
 
@@ -114,9 +128,10 @@ impl ResourceActivityFlag {
     ///
     /// - `u64` - Current generation token.
     #[must_use]
+    #[inline(always)]
     pub fn generation(&self) -> u64 {
-        let Self { generation, .. } = self;
-        generation.load(Ordering::Acquire)
+        let Self { packed } = self;
+        packed.load(Ordering::Acquire) >> 8
     }
 
     /// Explicitly increments the generation token to trigger immediate UI-side re-sync.
@@ -125,8 +140,9 @@ impl ResourceActivityFlag {
     ///
     /// - `u64` - Newly incremented generation token.
     pub fn bump_generation(&self) -> u64 {
-        let Self { generation, .. } = self;
-        generation.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
+        let Self { packed } = self;
+        let prev: u64 = packed.fetch_add(1u64 << 8, Ordering::AcqRel);
+        (prev >> 8).wrapping_add(1) & 0x00FF_FFFF_FFFF_FFFF
     }
 
     /// Returns `Some(current_bits)` and advances `last_generation` only when the atomic generation changed since the caller's previous check.
@@ -138,11 +154,14 @@ impl ResourceActivityFlag {
     /// # Returns
     ///
     /// - `Option<u8>` - Latest activity bitmask when a transition occurred, or `None` when unchanged.
+    #[inline(always)]
     pub fn poll_changed(&self, last_generation: &mut u64) -> Option<u8> {
-        let cur_gen: u64 = self.generation();
+        let Self { packed } = self;
+        let raw: u64 = packed.load(Ordering::Acquire);
+        let cur_gen: u64 = raw >> 8;
         if cur_gen != *last_generation {
             *last_generation = cur_gen;
-            Some(self.state())
+            Some((raw & 0xFF) as u8)
         } else {
             None
         }
@@ -267,7 +286,7 @@ impl<T> Clone for ResourceEventSender<T> {
         {
             let Self { queue } = self;
             Self {
-                queue: Rc::clone(queue),
+                queue: Arc::clone(queue),
             }
         }
     }
@@ -294,8 +313,13 @@ impl<T> ResourceEventSender<T> {
         #[cfg(target_arch = "wasm32")]
         {
             let Self { queue } = self;
-            queue.borrow_mut().push_back(event);
-            Ok(())
+            match queue.try_write() {
+                Ok(mut guard) => {
+                    guard.push_back(event);
+                    Ok(())
+                }
+                Err(_) => Err(event),
+            }
         }
     }
 
@@ -343,7 +367,7 @@ impl<T> BudgetedEventChannel<T> {
         #[cfg(target_arch = "wasm32")]
         {
             Self {
-                queue: Rc::new(RefCell::new(VecDeque::new())),
+                queue: Arc::new(RwLock::new(VecDeque::new())),
             }
         }
     }
@@ -366,8 +390,12 @@ impl<T> BudgetedEventChannel<T> {
         #[cfg(target_arch = "wasm32")]
         {
             let Self { queue } = self;
-            queue.borrow_mut().push_back(event);
-            true
+            if let Ok(mut guard) = queue.try_write() {
+                guard.push_back(event);
+                true
+            } else {
+                false
+            }
         }
     }
 
@@ -393,7 +421,7 @@ impl<T> BudgetedEventChannel<T> {
         {
             let Self { queue } = self;
             ResourceEventSender {
-                queue: Rc::clone(queue),
+                queue: Arc::clone(queue),
             }
         }
     }
@@ -442,7 +470,10 @@ impl<T> BudgetedEventChannel<T> {
                 #[cfg(target_arch = "wasm32")]
                 {
                     let Self { queue } = self;
-                    queue.borrow_mut().pop_front()
+                    queue
+                        .try_write()
+                        .ok()
+                        .and_then(|mut guard: RwLockWriteGuard<'_, VecDeque<T>>| guard.pop_front())
                 }
             };
             let Some(ev) = next_event else {

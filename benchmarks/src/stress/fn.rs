@@ -2865,7 +2865,7 @@ pub(crate) fn stress_bind_children_1k_diff(iterations: usize) -> StressMatrixEnt
         (),
     );
     app.get_scene()
-        .replace_children_safe(list_id, active_rows.clone());
+        .replace_children_safe(list_id, &active_rows.clone());
     let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
     let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
     let layout_before: LayoutTelemetry = app.last_frame_telemetry().get_layout_telemetry();
@@ -2891,7 +2891,7 @@ pub(crate) fn stress_bind_children_1k_diff(iterations: usize) -> StressMatrixEnt
         }
         let next_children: Vec<NodeId> = active_rows.clone();
         app.get_scene()
-            .replace_children_safe(list_id, next_children);
+            .replace_children_safe(list_id, &next_children);
         let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
         let elapsed_us: f64 = (started.elapsed().as_nanos() as f64) / 1_000.0;
         let alloc_delta: AllocationSnapshot =

@@ -489,21 +489,46 @@ impl SceneLayoutSoa {
     ///
     /// - `SoaSyncMode` - Whether sync was skipped, incremental, or a full topology rebuild.
     pub fn sync_from_tree(&mut self, tree: &SceneTree) -> SoaSyncMode {
+        self.sync_from_tree_with_gpu(tree, true)
+    }
+
+    /// Synchronizes `FlatBfsTopology` and dense SoA slabs from `tree`, optionally skipping GPU compute buffers for CPU-only parallel passes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree to mirror into SoA slabs.
+    /// - `bool` - Whether to allocate and populate `gpu_inputs`, `gpu_outputs`, and `gpu_visuals`.
+    ///
+    /// # Returns
+    ///
+    /// - `SoaSyncMode` - Whether sync was skipped, incremental, or a full topology rebuild.
+    pub(crate) fn sync_from_tree_with_gpu(
+        &mut self,
+        tree: &SceneTree,
+        sync_gpu_buffers: bool,
+    ) -> SoaSyncMode {
         let tree_rev: u64 = tree.get_revision();
         let tree_topo_rev: u64 = tree.get_topology_revision();
         let tree_serial_epoch: u64 = tree.get_serial_layout_epoch();
         let tree_paint_only_rev: u64 = tree.get_paint_only_revision();
-        if self.get_synced_revision() == tree_rev
+        let tree_clean: bool = self.get_synced_revision() == tree_rev
             && self.get_synced_topology_revision() == tree_topo_rev
             && self.get_synced_serial_epoch() == tree_serial_epoch
-            && !self.get_topology().get_bfs_to_arena().is_empty()
-        {
+            && !self.get_topology().get_bfs_to_arena().is_empty();
+        let gpu_ready: bool = !sync_gpu_buffers
+            || (self.get_gpu_inputs().len() == self.get_topology().node_count()
+                && self.get_gpu_visuals().len() == self.get_topology().node_count());
+        if tree_clean && gpu_ready {
             self.get_mut_input_dirty_spans().clear();
             self.get_mut_visual_dirty_spans().clear();
             self.set_last_sync_mode(SoaSyncMode::SkippedClean);
             return SoaSyncMode::SkippedClean;
         }
-        let topo_rebuilt: bool = self.get_mut_topology().rebuild_from_tree(tree);
+        let topo_rebuilt: bool = if tree_clean {
+            false
+        } else {
+            self.get_mut_topology().rebuild_from_tree(tree)
+        };
         let arena_len: usize = tree.get_nodes().len();
         let bfs_len: usize = self.get_topology().node_count();
         let Self {
@@ -533,15 +558,16 @@ impl SceneLayoutSoa {
             visual_dirty_spans,
         } = self;
         let serial_diverged: bool = *synced_serial_epoch != tree_serial_epoch;
-        let force_full: bool = topo_rebuilt
+        let gpu_lazy_init: bool =
+            sync_gpu_buffers && (gpu_inputs.len() != bfs_len || gpu_visuals.len() != bfs_len);
+        let cpu_full: bool = topo_rebuilt
             || node_ids.len() != arena_len
             || synced_node_epochs.len() != arena_len
-            || text_hashes.len() != arena_len
-            || gpu_inputs.len() != bfs_len
-            || gpu_visuals.len() != bfs_len;
+            || text_hashes.len() != arena_len;
+        let force_full: bool = cpu_full || gpu_lazy_init;
         input_dirty_spans.clear();
         visual_dirty_spans.clear();
-        if force_full {
+        if cpu_full {
             node_ids.resize(arena_len, NodeId::default());
             node_kinds.resize(arena_len, SoaNodeKindTag::Container);
             layout_styles.resize(arena_len, LayoutStyle::default());
@@ -555,6 +581,8 @@ impl SceneLayoutSoa {
             text_hashes.resize(arena_len, (0, 0));
             image_sizes.resize(arena_len, Size::default());
             text_bytes.clear();
+        }
+        if sync_gpu_buffers && (cpu_full || gpu_lazy_init) {
             gpu_inputs.resize(bfs_len, GpuLayoutNodeInput::default());
             gpu_outputs.resize(bfs_len, GpuLayoutNodeOutput::default());
             gpu_visuals.resize(bfs_len, GpuVisualStyleInput::default());
@@ -571,7 +599,7 @@ impl SceneLayoutSoa {
         let sparse_layout_only: bool = !force_full
             && !serial_diverged
             && !tree.get_dirty_layout_overflow()
-            && *synced_paint_only_revision == tree_paint_only_rev
+            && (!sync_gpu_buffers || *synced_paint_only_revision == tree_paint_only_rev)
             && !dirty_layout_nodes.is_empty();
         let iter_count: usize = if sparse_layout_only {
             dirty_layout_nodes.len()
@@ -605,22 +633,24 @@ impl SceneLayoutSoa {
                     let cur_box: LayoutBox = node.get_layout_box();
                     layout_boxes[arena_idx] = cur_box;
                     dirty_masks[arena_idx] = dirty_bits;
-                    let bounds: Rect = cur_box.get_bounds();
-                    let content_bounds: Rect = cur_box.get_content_bounds();
-                    gpu_outputs[bfs_idx] = GpuLayoutNodeOutput {
-                        rect: [
-                            bounds.get_x(),
-                            bounds.get_y(),
-                            bounds.get_width(),
-                            bounds.get_height(),
-                        ],
-                        content_rect: [
-                            content_bounds.get_x(),
-                            content_bounds.get_y(),
-                            content_bounds.get_width(),
-                            content_bounds.get_height(),
-                        ],
-                    };
+                    if sync_gpu_buffers {
+                        let bounds: Rect = cur_box.get_bounds();
+                        let content_bounds: Rect = cur_box.get_content_bounds();
+                        gpu_outputs[bfs_idx] = GpuLayoutNodeOutput {
+                            rect: [
+                                bounds.get_x(),
+                                bounds.get_y(),
+                                bounds.get_width(),
+                                bounds.get_height(),
+                            ],
+                            content_rect: [
+                                content_bounds.get_x(),
+                                content_bounds.get_y(),
+                                content_bounds.get_width(),
+                                content_bounds.get_height(),
+                            ],
+                        };
+                    }
                 }
                 continue;
             }
@@ -721,66 +751,68 @@ impl SceneLayoutSoa {
                     text_hashes[arena_idx] = (0, 0);
                 }
             }
-            let p_bfs: u32 = parent_bfs[bfs_idx];
-            let clip_ancestor_bfs: u32 = if p_bfs == GPU_LAYOUT_INDEX_NONE {
-                GPU_LAYOUT_INDEX_NONE
-            } else {
-                let p_arena: usize = bfs_to_arena[p_bfs as usize] as usize;
-                if matches!(
-                    layout_styles[p_arena].get_overflow(),
-                    Overflow::Hidden | Overflow::Scroll
-                ) {
-                    p_bfs
+            if sync_gpu_buffers {
+                let p_bfs: u32 = parent_bfs[bfs_idx];
+                let clip_ancestor_bfs: u32 = if p_bfs == GPU_LAYOUT_INDEX_NONE {
+                    GPU_LAYOUT_INDEX_NONE
                 } else {
-                    gpu_visuals[p_bfs as usize].get_clip_ancestor_bfs()
+                    let p_arena: usize = bfs_to_arena[p_bfs as usize] as usize;
+                    if matches!(
+                        layout_styles[p_arena].get_overflow(),
+                        Overflow::Hidden | Overflow::Scroll
+                    ) {
+                        p_bfs
+                    } else {
+                        gpu_visuals[p_bfs as usize].get_clip_ancestor_bfs()
+                    }
+                };
+                let scroll_layer_id: u32 = if p_bfs == GPU_LAYOUT_INDEX_NONE {
+                    0
+                } else {
+                    gpu_visuals[p_bfs as usize].get_scroll_layer_id()
+                };
+                let next_input: GpuLayoutNodeInput = pack_gpu_layout_node_input(
+                    (p_bfs, child_first[bfs_idx], child_count[bfs_idx]),
+                    layout_style,
+                    kind_tag,
+                    (border_width, dirty_bits, intrinsic_size, wrapping_text),
+                );
+                if force_full || gpu_inputs[bfs_idx] != next_input {
+                    gpu_inputs[bfs_idx] = next_input;
+                    if !force_full {
+                        input_dirty_spans.mark_element(bfs_idx, GPU_LAYOUT_NODE_INPUT_BYTES);
+                    }
                 }
-            };
-            let scroll_layer_id: u32 = if p_bfs == GPU_LAYOUT_INDEX_NONE {
-                0
-            } else {
-                gpu_visuals[p_bfs as usize].get_scroll_layer_id()
-            };
-            let next_input: GpuLayoutNodeInput = pack_gpu_layout_node_input(
-                (p_bfs, child_first[bfs_idx], child_count[bfs_idx]),
-                layout_style,
-                kind_tag,
-                (border_width, dirty_bits, intrinsic_size, wrapping_text),
-            );
-            if force_full || gpu_inputs[bfs_idx] != next_input {
-                gpu_inputs[bfs_idx] = next_input;
-                if !force_full {
-                    input_dirty_spans.mark_element(bfs_idx, GPU_LAYOUT_NODE_INPUT_BYTES);
+                let next_visual: GpuVisualStyleInput = pack_gpu_visual_style_input(
+                    paint_style,
+                    layout_style,
+                    clip_ancestor_bfs,
+                    scroll_layer_id,
+                );
+                if force_full || gpu_visuals[bfs_idx] != next_visual {
+                    gpu_visuals[bfs_idx] = next_visual;
+                    if !force_full {
+                        visual_dirty_spans.mark_element(bfs_idx, GPU_VISUAL_STYLE_INPUT_BYTES);
+                    }
                 }
+                let cur_box: LayoutBox = layout_boxes[arena_idx];
+                let bounds: Rect = cur_box.get_bounds();
+                let content_bounds: Rect = cur_box.get_content_bounds();
+                gpu_outputs[bfs_idx] = GpuLayoutNodeOutput {
+                    rect: [
+                        bounds.get_x(),
+                        bounds.get_y(),
+                        bounds.get_width(),
+                        bounds.get_height(),
+                    ],
+                    content_rect: [
+                        content_bounds.get_x(),
+                        content_bounds.get_y(),
+                        content_bounds.get_width(),
+                        content_bounds.get_height(),
+                    ],
+                };
             }
-            let next_visual: GpuVisualStyleInput = pack_gpu_visual_style_input(
-                paint_style,
-                layout_style,
-                clip_ancestor_bfs,
-                scroll_layer_id,
-            );
-            if force_full || gpu_visuals[bfs_idx] != next_visual {
-                gpu_visuals[bfs_idx] = next_visual;
-                if !force_full {
-                    visual_dirty_spans.mark_element(bfs_idx, GPU_VISUAL_STYLE_INPUT_BYTES);
-                }
-            }
-            let cur_box: LayoutBox = layout_boxes[arena_idx];
-            let bounds: Rect = cur_box.get_bounds();
-            let content_bounds: Rect = cur_box.get_content_bounds();
-            gpu_outputs[bfs_idx] = GpuLayoutNodeOutput {
-                rect: [
-                    bounds.get_x(),
-                    bounds.get_y(),
-                    bounds.get_width(),
-                    bounds.get_height(),
-                ],
-                content_rect: [
-                    content_bounds.get_x(),
-                    content_bounds.get_y(),
-                    content_bounds.get_width(),
-                    content_bounds.get_height(),
-                ],
-            };
         }
         if sparse_layout_only {
             for &nid in dirty_layout_nodes.iter() {
@@ -804,7 +836,7 @@ impl SceneLayoutSoa {
                 }
             }
         }
-        if force_full && bfs_len > 0 {
+        if sync_gpu_buffers && force_full && bfs_len > 0 {
             input_dirty_spans.mark_range(0, bfs_len.saturating_mul(GPU_LAYOUT_NODE_INPUT_BYTES));
             visual_dirty_spans.mark_range(0, bfs_len.saturating_mul(GPU_VISUAL_STYLE_INPUT_BYTES));
         }
@@ -812,7 +844,9 @@ impl SceneLayoutSoa {
         *synced_topology_revision = tree_topo_rev;
         *synced_serial_epoch = tree_serial_epoch;
         *synced_paint_only_revision = tree_paint_only_rev;
-        let sync_mode: SoaSyncMode = if force_full {
+        let sync_mode: SoaSyncMode = if tree_clean {
+            SoaSyncMode::SkippedClean
+        } else if cpu_full {
             SoaSyncMode::FullRebuild
         } else {
             SoaSyncMode::Incremental

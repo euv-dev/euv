@@ -1423,7 +1423,7 @@ impl ReleaseUpdateController {
                         });
                     }
                     let expected_name: String = asset_name.clone();
-                    let emit_final: Box<dyn FnOnce(Vec<u8>, bool, &WebUpdateEventQueue)> = Box::new(
+                    let emit_final: WebUpdateFinalEmit = Box::new(
                         move |raw_bytes: Vec<u8>,
                               verified: bool,
                               target_q: &WebUpdateEventQueue| {

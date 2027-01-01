@@ -30,6 +30,22 @@ pub(crate) fn dispatch_system_event_listeners(event: &SystemEvent) {
     invoke_system_callbacks(callbacks, event);
 }
 
+/// Returns `true` when at least one scoped system event listener is registered on the current UI thread.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `SYSTEM_EVENT_HUB` contains one or more active listeners.
+#[must_use]
+pub(crate) fn has_any_system_event_listeners() -> bool {
+    SYSTEM_EVENT_HUB
+        .try_with(|cell: &RefCell<SystemEventHub>| {
+            cell.try_borrow()
+                .map(|hub: Ref<'_, SystemEventHub>| !hub.is_empty())
+                .unwrap_or(false)
+        })
+        .unwrap_or(false)
+}
+
 /// Dispatches `event` synchronously to listeners owned by any tag within `owner_tags`.
 ///
 /// # Arguments

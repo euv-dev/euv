@@ -73,7 +73,10 @@ pub struct HeadlessPlatform {
     pub(crate) storage: PlatformStorageHandle,
     /// Last accessibility tree snapshot synchronized to this headless platform backend.
     #[get(skip)]
-    pub(crate) last_a11y_tree: Option<A11yTree>,
+    pub(crate) last_a11y_tree: Option<Arc<A11yTree>>,
+    /// Whether automatic per-frame accessibility tree synchronization is enabled for headless inspection.
+    #[get(type(copy))]
+    pub(crate) a11y_sync_enabled: bool,
     /// Recorded live accessibility announcements emitted during headless testing.
     pub(crate) a11y_announcements: Vec<A11yAnnouncement>,
     /// Simulated host OS/browser accessibility preferences.

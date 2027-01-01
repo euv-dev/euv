@@ -419,6 +419,7 @@ impl AiDynamicScriptVm {
             event,
             functions: &compiled.functions,
             scopes: vec![BTreeMap::new()],
+            frame_pool: Vec::with_capacity(4),
             lambdas: Vec::new(),
             canvas_size: (safe_w, safe_h),
             draw_commands: Vec::new(),
@@ -1902,12 +1903,18 @@ impl<'a> AiScriptExecEnv<'a> {
     /// - `Result<AiScriptFlow, String>` - Control-flow signal or error.
     pub(crate) fn exec_block(&mut self, stmts: &[AiScriptStmt]) -> Result<AiScriptFlow, String> {
         {
-            let Self { depth, scopes, .. } = self;
+            let Self {
+                depth,
+                scopes,
+                frame_pool,
+                ..
+            } = self;
             if *depth >= AI_SCRIPT_MAX_DEPTH {
                 return Err(AI_SCRIPT_ERR_DEPTH_LIMIT.to_string());
             }
             *depth += 1;
-            scopes.push(BTreeMap::new());
+            let frame: BTreeMap<String, Value> = frame_pool.pop().unwrap_or_default();
+            scopes.push(frame);
         }
         let mut outcome: Result<AiScriptFlow, String> = Ok(AiScriptFlow::Next);
         for stmt in stmts.iter() {
@@ -1920,8 +1927,18 @@ impl<'a> AiScriptExecEnv<'a> {
             }
         }
         {
-            let Self { depth, scopes, .. } = self;
-            let _: Option<BTreeMap<String, Value>> = scopes.pop();
+            let Self {
+                depth,
+                scopes,
+                frame_pool,
+                ..
+            } = self;
+            if let Some(mut popped) = scopes.pop()
+                && frame_pool.len() < 8
+            {
+                popped.clear();
+                frame_pool.push(popped);
+            }
             *depth = depth.saturating_sub(1);
         }
         outcome
@@ -1955,6 +1972,44 @@ impl<'a> AiScriptExecEnv<'a> {
                 op,
                 value,
             } => {
+                if path.is_empty() {
+                    let rhs: Value = self.eval_expr(value)?;
+                    self.charge_heap(ai_script_estimate_val_bytes(&rhs))?;
+                    if root != AI_SCRIPT_IDENT_STATE {
+                        let Self { scopes, .. } = self;
+                        for frame in scopes.iter_mut().rev() {
+                            if let Some(slot) = frame.get_mut(root.as_str()) {
+                                apply_ai_script_assign(slot, *op, rhs);
+                                return Ok(AiScriptFlow::Next);
+                            }
+                        }
+                        if let Some(frame) = scopes.last_mut() {
+                            let mut slot: Value = Value::Null;
+                            apply_ai_script_assign(&mut slot, *op, rhs);
+                            let _: Option<Value> = frame.insert(root.clone(), slot);
+                        }
+                    }
+                    return Ok(AiScriptFlow::Next);
+                }
+                if root == AI_SCRIPT_IDENT_STATE
+                    && path.len() == 1
+                    && let AiScriptPathSeg::Field(field) = &path[0]
+                {
+                    let rhs: Value = self.eval_expr(value)?;
+                    self.charge_heap(ai_script_estimate_val_bytes(&rhs))?;
+                    let state: &mut BTreeMap<String, Value> = self.state_mut();
+                    if let Some(slot) = state.get_mut(field.as_str()) {
+                        apply_ai_script_assign(slot, *op, rhs);
+                        return Ok(AiScriptFlow::Next);
+                    }
+                    if state.len() >= AI_SCRIPT_MAX_COLLECTION_LEN {
+                        return Err(AI_SCRIPT_ERR_COLLECTION_LIMIT.to_string());
+                    }
+                    let mut slot: Value = Value::Null;
+                    apply_ai_script_assign(&mut slot, *op, rhs);
+                    let _: Option<Value> = state.insert(field.clone(), slot);
+                    return Ok(AiScriptFlow::Next);
+                }
                 let mut eval_segs: Vec<Value> = Vec::with_capacity(path.len());
                 for seg in path.iter() {
                     match seg {
@@ -2013,26 +2068,60 @@ impl<'a> AiScriptExecEnv<'a> {
                 let e_val: i64 = ai_script_val_as_f64(&self.eval_expr(end)?) as i64;
                 let capped_end: i64 = e_val.min(s_val.saturating_add(AI_SCRIPT_MAX_RANGE_SPAN));
                 let mut cur: i64 = s_val;
-                while cur < capped_end {
-                    self.tick_fuel()?;
+                if cur < capped_end {
                     {
-                        let Self { scopes, .. } = self;
-                        let mut loop_frame: BTreeMap<String, Value> = BTreeMap::new();
+                        let Self {
+                            scopes, frame_pool, ..
+                        } = self;
+                        let mut loop_frame: BTreeMap<String, Value> =
+                            frame_pool.pop().unwrap_or_default();
                         let _: Option<Value> = loop_frame.insert(var.clone(), Value::from(cur));
                         scopes.push(loop_frame);
                     }
-                    let flow: Result<AiScriptFlow, String> = self.exec_block(body);
+                    let mut exit_flow: Result<AiScriptFlow, String> = Ok(AiScriptFlow::Next);
+                    while cur < capped_end {
+                        if let Err(err) = self.tick_fuel() {
+                            exit_flow = Err(err);
+                            break;
+                        }
+                        {
+                            let Self { scopes, .. } = self;
+                            if let Some(frame) = scopes.last_mut()
+                                && let Some(slot) = frame.get_mut(var.as_str())
+                            {
+                                *slot = Value::from(cur);
+                            }
+                        }
+                        match self.exec_block(body) {
+                            Ok(AiScriptFlow::Next | AiScriptFlow::Continue) => {}
+                            Ok(AiScriptFlow::Break) => break,
+                            Ok(AiScriptFlow::Return(val)) => {
+                                exit_flow = Ok(AiScriptFlow::Return(val));
+                                break;
+                            }
+                            Ok(AiScriptFlow::Throw(val)) => {
+                                exit_flow = Ok(AiScriptFlow::Throw(val));
+                                break;
+                            }
+                            Err(err) => {
+                                exit_flow = Err(err);
+                                break;
+                            }
+                        }
+                        cur += 1;
+                    }
                     {
-                        let Self { scopes, .. } = self;
-                        let _: Option<BTreeMap<String, Value>> = scopes.pop();
+                        let Self {
+                            scopes, frame_pool, ..
+                        } = self;
+                        if let Some(mut popped) = scopes.pop()
+                            && frame_pool.len() < 8
+                        {
+                            popped.clear();
+                            frame_pool.push(popped);
+                        }
                     }
-                    match flow? {
-                        AiScriptFlow::Next | AiScriptFlow::Continue => {}
-                        AiScriptFlow::Break => break,
-                        AiScriptFlow::Return(val) => return Ok(AiScriptFlow::Return(val)),
-                        AiScriptFlow::Throw(val) => return Ok(AiScriptFlow::Throw(val)),
-                    }
-                    cur += 1;
+                    return exit_flow;
                 }
                 Ok(AiScriptFlow::Next)
             }
@@ -2047,25 +2136,59 @@ impl<'a> AiScriptExecEnv<'a> {
                     Value::Object(map) => map.keys().cloned().map(Value::String).collect(),
                     _ => Vec::new(),
                 };
-                for item in items.into_iter().take(AI_SCRIPT_MAX_COLLECTION_LEN) {
-                    self.tick_fuel()?;
+                if !items.is_empty() {
                     {
-                        let Self { scopes, .. } = self;
-                        let mut loop_frame: BTreeMap<String, Value> = BTreeMap::new();
-                        let _: Option<Value> = loop_frame.insert(var.clone(), item);
+                        let Self {
+                            scopes, frame_pool, ..
+                        } = self;
+                        let mut loop_frame: BTreeMap<String, Value> =
+                            frame_pool.pop().unwrap_or_default();
+                        let _: Option<Value> = loop_frame.insert(var.clone(), Value::Null);
                         scopes.push(loop_frame);
                     }
-                    let flow: Result<AiScriptFlow, String> = self.exec_block(body);
+                    let mut exit_flow: Result<AiScriptFlow, String> = Ok(AiScriptFlow::Next);
+                    for item in items.into_iter().take(AI_SCRIPT_MAX_COLLECTION_LEN) {
+                        if let Err(err) = self.tick_fuel() {
+                            exit_flow = Err(err);
+                            break;
+                        }
+                        {
+                            let Self { scopes, .. } = self;
+                            if let Some(frame) = scopes.last_mut()
+                                && let Some(slot) = frame.get_mut(var.as_str())
+                            {
+                                *slot = item;
+                            }
+                        }
+                        match self.exec_block(body) {
+                            Ok(AiScriptFlow::Next | AiScriptFlow::Continue) => {}
+                            Ok(AiScriptFlow::Break) => break,
+                            Ok(AiScriptFlow::Return(val)) => {
+                                exit_flow = Ok(AiScriptFlow::Return(val));
+                                break;
+                            }
+                            Ok(AiScriptFlow::Throw(val)) => {
+                                exit_flow = Ok(AiScriptFlow::Throw(val));
+                                break;
+                            }
+                            Err(err) => {
+                                exit_flow = Err(err);
+                                break;
+                            }
+                        }
+                    }
                     {
-                        let Self { scopes, .. } = self;
-                        let _: Option<BTreeMap<String, Value>> = scopes.pop();
+                        let Self {
+                            scopes, frame_pool, ..
+                        } = self;
+                        if let Some(mut popped) = scopes.pop()
+                            && frame_pool.len() < 8
+                        {
+                            popped.clear();
+                            frame_pool.push(popped);
+                        }
                     }
-                    match flow? {
-                        AiScriptFlow::Next | AiScriptFlow::Continue => {}
-                        AiScriptFlow::Break => break,
-                        AiScriptFlow::Return(val) => return Ok(AiScriptFlow::Return(val)),
-                        AiScriptFlow::Throw(val) => return Ok(AiScriptFlow::Throw(val)),
-                    }
+                    return exit_flow;
                 }
                 Ok(AiScriptFlow::Next)
             }
@@ -2236,6 +2359,162 @@ impl<'a> AiScriptExecEnv<'a> {
         }
     }
 
+    /// Resolves a pure path expression (`ident`, `a.b`, `a[i].b`) by reference without cloning intermediate objects or arrays.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiScriptExpr` - Candidate path expression.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<Value>, String>` - `Ok(Some(val))` when resolved directly by reference, `Ok(None)` when general evaluation is required.
+    fn try_eval_borrowed_chain(&mut self, expr: &AiScriptExpr) -> Result<Option<Value>, String> {
+        let mut steps: Vec<Result<&str, &AiScriptExpr>> = Vec::with_capacity(4);
+        let mut cursor: &AiScriptExpr = expr;
+        loop {
+            match cursor {
+                AiScriptExpr::Field { target, field } => {
+                    steps.push(Ok(field.as_str()));
+                    cursor = target.as_ref();
+                }
+                AiScriptExpr::Index { target, index } => {
+                    steps.push(Err(index.as_ref()));
+                    cursor = target.as_ref();
+                }
+                AiScriptExpr::Ident(root_name) => {
+                    if steps.len() < 2 {
+                        return Ok(None);
+                    }
+                    let step_count: usize = steps.len();
+                    let mut eval_indices: Vec<Option<Value>> = Vec::with_capacity(step_count);
+                    for step in steps.iter().rev() {
+                        match step {
+                            Ok(_) => eval_indices.push(None),
+                            Err(idx_expr) => {
+                                eval_indices.push(Some(self.eval_expr(idx_expr)?));
+                            }
+                        }
+                    }
+                    for _ in 0..step_count {
+                        self.tick_fuel()?;
+                    }
+                    let is_state_root: bool = root_name == AI_SCRIPT_IDENT_STATE
+                        && !self.has_local_binding(AI_SCRIPT_IDENT_STATE);
+                    let is_event_root: bool = root_name == AI_SCRIPT_IDENT_EVENT
+                        && !self.has_local_binding(AI_SCRIPT_IDENT_EVENT);
+                    let mut start_idx: usize = 0;
+                    let mut val_ref: &Value = if is_state_root || is_event_root {
+                        let first_step: Result<&str, &AiScriptExpr> = steps[step_count - 1];
+                        let key_str: Cow<'_, str> = match (first_step, eval_indices[0].as_ref()) {
+                            (Ok(f), _) => Cow::Borrowed(f),
+                            (Err(_), Some(idx_v)) => Cow::Owned(ai_script_val_to_string(idx_v)),
+                            _ => return Ok(Some(Value::Null)),
+                        };
+                        let map: &BTreeMap<String, Value> = if is_state_root {
+                            self.state_ref()
+                        } else {
+                            let Self { event, .. } = self;
+                            event
+                        };
+                        let Some(v) = map.get(key_str.as_ref()) else {
+                            return Ok(Some(Value::Null));
+                        };
+                        start_idx = 1;
+                        v
+                    } else {
+                        let Self {
+                            scopes,
+                            base_state,
+                            mutated_state,
+                            event,
+                            ..
+                        } = self;
+                        let mut found: Option<&Value> = None;
+                        for frame in scopes.iter().rev() {
+                            if let Some(v) = frame.get(root_name.as_str()) {
+                                found = Some(v);
+                                break;
+                            }
+                        }
+                        if found.is_none() {
+                            let state_map: &BTreeMap<String, Value> =
+                                mutated_state.as_ref().unwrap_or(base_state);
+                            found = state_map
+                                .get(root_name.as_str())
+                                .or_else(|| event.get(root_name.as_str()));
+                        }
+                        let Some(v) = found else {
+                            return Ok(None);
+                        };
+                        v
+                    };
+                    for idx_pos in start_idx..step_count {
+                        let step: Result<&str, &AiScriptExpr> = steps[step_count - 1 - idx_pos];
+                        let idx_opt: Option<&Value> = eval_indices[idx_pos].as_ref();
+                        match (step, idx_opt) {
+                            (Ok(field), _) => match val_ref {
+                                Value::Object(map) => {
+                                    let Some(next_v) = map.get(field) else {
+                                        return Ok(Some(Value::Null));
+                                    };
+                                    val_ref = next_v;
+                                }
+                                Value::Array(arr)
+                                    if field == AI_SCRIPT_FN_LEN
+                                        || field == AI_SCRIPT_FN_LENGTH =>
+                                {
+                                    return Ok(Some(Value::from(arr.len() as u64)));
+                                }
+                                Value::String(s)
+                                    if field == AI_SCRIPT_FN_LEN
+                                        || field == AI_SCRIPT_FN_LENGTH =>
+                                {
+                                    return Ok(Some(Value::from(s.chars().count() as u64)));
+                                }
+                                _ => return Ok(Some(Value::Null)),
+                            },
+                            (Err(_), Some(idx_v)) => match val_ref {
+                                Value::Array(arr) => {
+                                    let raw_i: i64 = ai_script_val_as_f64(idx_v) as i64;
+                                    if raw_i < 0 {
+                                        return Ok(Some(Value::Null));
+                                    }
+                                    let Some(next_v) = arr.get(raw_i as usize) else {
+                                        return Ok(Some(Value::Null));
+                                    };
+                                    val_ref = next_v;
+                                }
+                                Value::Object(map) => {
+                                    let key: String = ai_script_val_to_string(idx_v);
+                                    let Some(next_v) = map.get(key.as_str()) else {
+                                        return Ok(Some(Value::Null));
+                                    };
+                                    val_ref = next_v;
+                                }
+                                Value::String(s) => {
+                                    let raw_i: i64 = ai_script_val_as_f64(idx_v) as i64;
+                                    if raw_i < 0 {
+                                        return Ok(Some(Value::Null));
+                                    }
+                                    return Ok(Some(
+                                        s.chars()
+                                            .nth(raw_i as usize)
+                                            .map(|c: char| Value::String(c.to_string()))
+                                            .unwrap_or(Value::Null),
+                                    ));
+                                }
+                                _ => return Ok(Some(Value::Null)),
+                            },
+                            _ => return Ok(Some(Value::Null)),
+                        }
+                    }
+                    return Ok(Some(val_ref.clone()));
+                }
+                _ => return Ok(None),
+            }
+        }
+    }
+
     /// Evaluates one expression AST node.
     ///
     /// # Arguments
@@ -2290,6 +2569,8 @@ impl<'a> AiScriptExecEnv<'a> {
                         let Self { event, .. } = self;
                         return Ok(event.get(field).cloned().unwrap_or(Value::Null));
                     }
+                } else if let Some(fast_val) = self.try_eval_borrowed_chain(expr)? {
+                    return Ok(fast_val);
                 }
                 let base: Value = self.eval_expr(target)?;
                 match base {
@@ -2326,6 +2607,8 @@ impl<'a> AiScriptExecEnv<'a> {
                         let Self { event, .. } = self;
                         return Ok(event.get(&key).cloned().unwrap_or(Value::Null));
                     }
+                } else if let Some(fast_val) = self.try_eval_borrowed_chain(expr)? {
+                    return Ok(fast_val);
                 }
                 let base: Value = self.eval_expr(target)?;
                 let idx_val: Value = self.eval_expr(index)?;

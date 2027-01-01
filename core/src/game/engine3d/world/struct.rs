@@ -255,6 +255,26 @@ pub struct World3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) dynamic_instances_bounds: AxisAlignedBox3D,
+    /// Last `world_revision` synchronized into `dynamic_instances` so `Renderer3D` avoids redundant refits on static frames.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) dynamic_instances_synced_rev: u64,
+    /// Last `(static_object_revision, objects.len())` topology signature synced into `dynamic_instances`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) dynamic_instances_topology_sig: (u64, usize),
+    /// Cached playable horizontal ground bounds `(min_x, max_x, min_z, max_z)` validated against `(static_bvh_rebuilds, objects.len())`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) ground_play_bounds_cache: Option<(f32, f32, f32, f32)>,
+    /// Signature `(static_bvh_rebuilds, objects.len())` matching `ground_play_bounds_cache`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) ground_play_bounds_sig: (u64, usize),
     /// Dirty flag triggering static BVH rebuild when static casters are added or modified.
     #[get(type(copy))]
     pub(crate) bvh_dirty: bool,

@@ -1853,7 +1853,7 @@ fn wheel_and_touch_drag_scroll_smoothly_during_per_frame_text_and_child_refresh(
                     },
                     (),
                 );
-                scene_h.replace_children_safe(list_box, rows);
+                scene_h.replace_children_safe(list_box, &rows);
             })
         });
         ctx.get_scene().with_write(

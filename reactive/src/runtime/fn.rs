@@ -66,6 +66,21 @@ pub(crate) fn notify_host_flush_deferred() {
     }
 }
 
+/// Wraps a multi-effect flush batch via `ReactiveHostHooks::run_flush_batch` when installed.
+///
+/// # Arguments
+///
+/// - `&mut dyn FnMut()` - Batch execution closure draining pending effects.
+#[inline(always)]
+pub(crate) fn run_host_flush_batch(operation: &mut dyn FnMut()) {
+    let hooks: ReactiveHostHooks = active_host_hooks();
+    if let Some(hook) = hooks.get_run_flush_batch() {
+        hook(operation);
+    } else {
+        operation();
+    }
+}
+
 /// Reports a cleanup panic message to the active host hook if registered.
 ///
 /// # Arguments
@@ -495,7 +510,7 @@ where
                     .get(slot.as_usize())
                     .is_some_and(|entry: &MemoEntry| {
                         entry.get_generation() == slot.get_generation()
-                            && entry.compute.is_some()
+                            && entry.get_alive()
                             && entry.get_state() != NodeState::Clean
                     })
             },
@@ -573,7 +588,7 @@ fn verify_check_memos(deps: MemoCheckDeps) -> bool {
     }
 }
 
-/// Stages a dirty or verified-changed memo for recomputation by taking its SBO slot and starting dependency tracking.
+/// Stages a dirty or verified-changed memo for recomputation by taking its owned closure, SBO slot, and isolation token.
 ///
 /// # Arguments
 ///
@@ -582,38 +597,38 @@ fn verify_check_memos(deps: MemoCheckDeps) -> bool {
 ///
 /// # Returns
 ///
-/// - `Option<(MemoComputeFn, SignalSlot)>` - Cloned compute callback and prior value slot if the memo is alive and tracking started.
+/// - `Option<StagedMemo>` - Taken compute callback, prior value slot, and optional isolation token if alive and not re-entrant.
 #[inline(always)]
-fn stage_memo_compute(
-    runtime_ref: &mut ReactiveRuntime,
-    id: MemoId,
-) -> Option<(MemoComputeFn, SignalSlot)> {
+fn stage_memo_compute(runtime_ref: &mut ReactiveRuntime, id: MemoId) -> Option<StagedMemo> {
     let slot: SlotId = id.slot();
     let idx: usize = slot.as_usize();
-    let (compute, prev_value): (MemoComputeFn, SignalSlot) = {
+    let (compute, prev_value, owner_isolation): StagedMemo = {
         let entry: &mut MemoEntry = runtime_ref.get_mut_memos().get_mut(idx)?;
-        if entry.get_generation() != slot.get_generation() {
+        if entry.get_generation() != slot.get_generation() || !entry.get_alive() {
             return None;
         }
-        let compute: MemoComputeFn = entry.compute.clone()?;
+        let compute: MemoComputeFn = entry.compute.take()?;
         let prev_value: SignalSlot = entry.get_mut_value().take();
-        (compute, prev_value)
+        let owner_isolation: Option<ReactiveIsolationContext> = entry.owner_isolation.clone();
+        (compute, prev_value, owner_isolation)
     };
     if !runtime_ref.begin_tracking(SubscriberId::Memo(id)) {
         if let Some(entry) = runtime_ref.get_mut_memos().get_mut(idx) {
+            entry.set_compute(Some(compute));
             entry.set_value(prev_value);
         }
         return None;
     }
-    Some((compute, prev_value))
+    Some((compute, prev_value, owner_isolation))
 }
 
-/// Commits a recomputed memo value into the runtime, marks it clean, bumps `clean_epoch`, and propagates dirtiness if changed.
+/// Commits a recomputed memo value and restores its owned compute closure, marking it clean and propagating dirtiness if changed.
 ///
 /// # Arguments
 ///
 /// - `&mut ReactiveRuntime` - Mutable thread-local reactive runtime.
 /// - `MemoId` - Target memo identifier to commit.
+/// - `MemoComputeFn` - Owned compute closure to restore into the memo entry.
 /// - `SignalSlot` - Newly computed SBO value slot.
 /// - `bool` - Whether the memo's computed output changed.
 ///
@@ -624,6 +639,7 @@ fn stage_memo_compute(
 fn finish_memo_commit(
     runtime_ref: &mut ReactiveRuntime,
     id: MemoId,
+    compute: MemoComputeFn,
     value_slot: SignalSlot,
     changed: bool,
 ) -> bool {
@@ -632,9 +648,10 @@ fn finish_memo_commit(
     runtime_ref.finish_tracking();
     let (alive, target): (bool, DirtyTarget) =
         if let Some(entry) = runtime_ref.get_mut_memos().get_mut(idx) {
-            if entry.get_generation() != slot.get_generation() {
+            if entry.get_generation() != slot.get_generation() || !entry.get_alive() {
                 (false, DirtyTarget::Empty)
             } else {
+                entry.set_compute(Some(compute));
                 entry.set_value(value_slot);
                 entry.set_state(NodeState::Clean);
                 if changed {
@@ -659,58 +676,34 @@ fn finish_memo_commit(
     true
 }
 
-/// Evaluates `compute` against `value_slot`, isolating panics when inside or owned by a host isolation context.
+/// Evaluates `compute` against `value_slot`, isolating panics when inside or owned by a host isolation context without extra runtime borrows.
 ///
 /// # Arguments
 ///
-/// - `MemoId` - Memo identifier being recomputed.
-/// - `&MemoComputeFn` - Type-erased recomputation closure.
+/// - `&mut MemoComputeFn` - Owned type-erased recomputation closure.
+/// - `Option<ReactiveIsolationContext>` - Pre-captured memo owner isolation token.
 /// - `&mut SignalSlot` - Mutable cached value slot passed to `compute`.
 ///
 /// # Returns
 ///
-/// - `Option<bool>` - `Some(changed)` on success, or `None` when re-entrantly borrowed or faulted.
+/// - `Option<bool>` - `Some(changed)` on success, or `None` when faulted.
 fn run_memo_compute_isolated(
-    id: MemoId,
-    compute: &MemoComputeFn,
+    compute: &mut MemoComputeFn,
+    owner_isolation: Option<ReactiveIsolationContext>,
     value_slot: &mut SignalSlot,
 ) -> Option<bool> {
     let isolation_opt: Option<ReactiveIsolationContext> =
-        capture_host_isolation_context().or_else(|| {
-            let slot: SlotId = id.slot();
-            with_runtime(
-                |runtime_ref: &mut ReactiveRuntime| {
-                    runtime_ref
-                        .get_memos()
-                        .get(slot.as_usize())
-                        .filter(|entry: &&MemoEntry| {
-                            entry.get_generation() == slot.get_generation()
-                        })
-                        .and_then(|entry: &MemoEntry| entry.owner_isolation.clone())
-                },
-                None,
-            )
-        });
+        capture_host_isolation_context().or(owner_isolation);
     let Some(isolation_ctx) = isolation_opt else {
-        return if let Ok(mut func) = compute.try_borrow_mut() {
-            Some(func(value_slot))
-        } else {
-            None
-        };
+        return Some(compute(value_slot));
     };
     let hooks: ReactiveHostHooks = active_host_hooks();
     let Some(run_hook) = hooks.get_run_isolated_in_context() else {
-        return if let Ok(mut func) = compute.try_borrow_mut() {
-            Some(func(value_slot))
-        } else {
-            None
-        };
+        return Some(compute(value_slot));
     };
     let mut output: Option<bool> = None;
     let exec_res: Result<(), String> = run_hook(&isolation_ctx, &mut || {
-        if let Ok(mut func) = compute.try_borrow_mut() {
-            output = Some(func(value_slot));
-        }
+        output = Some(compute(value_slot));
     });
     match exec_res {
         Ok(()) => output,
@@ -748,7 +741,7 @@ where
                 let Some(entry) = runtime_ref.get_memos().get(idx) else {
                     return MemoReadPrep::Dead;
                 };
-                if entry.get_generation() != slot.get_generation() {
+                if entry.get_generation() != slot.get_generation() || !entry.get_alive() {
                     return MemoReadPrep::Dead;
                 }
                 entry.get_state()
@@ -763,13 +756,12 @@ where
                     MemoReadPrep::Ready(val)
                 }
                 NodeState::Dirty => match stage_memo_compute(runtime_ref, id) {
-                    Some((compute, prev_value)) => MemoReadPrep::Compute(compute, prev_value),
+                    Some((compute, prev_value, owner_iso)) => {
+                        MemoReadPrep::Compute(compute, prev_value, owner_iso)
+                    }
                     None => MemoReadPrep::Dead,
                 },
                 NodeState::Check => {
-                    if runtime_ref.get_memos()[idx].compute.is_none() {
-                        return MemoReadPrep::Dead;
-                    }
                     if let Some(check_deps) = runtime_ref.collect_check_memos(idx) {
                         MemoReadPrep::Check(check_deps)
                     } else {
@@ -787,10 +779,10 @@ where
         },
         MemoReadPrep::Dead,
     );
-    let (compute, mut value_slot): (MemoComputeFn, SignalSlot) = match prep {
+    let (compute, mut value_slot, owner_iso): StagedMemo = match prep {
         MemoReadPrep::Dead => return None,
         MemoReadPrep::Ready(val) => return val,
-        MemoReadPrep::Compute(compute, prev_value) => (compute, prev_value),
+        MemoReadPrep::Compute(compute, prev_value, owner_iso) => (compute, prev_value, owner_iso),
         MemoReadPrep::Check(deps) => {
             if !verify_check_memos(deps) {
                 return with_runtime(
@@ -798,7 +790,8 @@ where
                         let val: Option<ValueType> = {
                             let entry: &mut MemoEntry =
                                 render_target.get_mut_memos().get_mut(idx)?;
-                            if entry.get_generation() != slot.get_generation() {
+                            if entry.get_generation() != slot.get_generation() || !entry.get_alive()
+                            {
                                 return None;
                             }
                             entry.set_state(NodeState::Clean);
@@ -818,13 +811,18 @@ where
         }
     };
     let mut guard: TrackingGuard = TrackingGuard::new();
-    let eval_result: Option<bool> = run_memo_compute_isolated(id, &compute, &mut value_slot);
+    let mut restore_guard: MemoRestoreGuard = MemoRestoreGuard::new(id, compute);
+    let eval_result: Option<bool> = match restore_guard.compute.as_mut() {
+        Some(func) => run_memo_compute_isolated(func, owner_iso, &mut value_slot),
+        None => None,
+    };
+    let restored_compute: Option<MemoComputeFn> = restore_guard.take();
     guard.disarm();
-    match eval_result {
-        Some(changed) => with_runtime(
+    match (eval_result, restored_compute) {
+        (Some(changed), Some(compute_fn)) => with_runtime(
             |runtime_ref_primary: &mut ReactiveRuntime| {
                 let out_val: Option<ValueType> = value_slot.downcast_ref::<ValueType>().cloned();
-                if !finish_memo_commit(runtime_ref_primary, id, value_slot, changed) {
+                if !finish_memo_commit(runtime_ref_primary, id, compute_fn, value_slot, changed) {
                     return None;
                 }
                 runtime_ref_primary.track_dependency(DependencyId::Memo(id));
@@ -832,14 +830,18 @@ where
             },
             None,
         ),
-        None => with_runtime(
+        (_, compute_opt) => with_runtime(
             |runtime_ref_secondary: &mut ReactiveRuntime| {
                 runtime_ref_secondary.abort_tracking();
                 let out_val: Option<ValueType> = value_slot.downcast_ref::<ValueType>().cloned();
                 let alive: bool = if let Some(entry) =
                     runtime_ref_secondary.get_mut_memos().get_mut(idx)
                     && entry.get_generation() == slot.get_generation()
+                    && entry.get_alive()
                 {
+                    if let Some(compute_fn) = compute_opt {
+                        entry.set_compute(Some(compute_fn));
+                    }
                     entry.set_value(value_slot);
                     true
                 } else {
@@ -874,7 +876,7 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
                 let Some(entry) = runtime_ref.get_memos().get(idx) else {
                     return MemoEvalPrep::Clean;
                 };
-                if entry.get_generation() != slot.get_generation() || entry.compute.is_none() {
+                if entry.get_generation() != slot.get_generation() || !entry.get_alive() {
                     return MemoEvalPrep::Clean;
                 }
                 entry.get_state()
@@ -882,7 +884,9 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
             match state {
                 NodeState::Clean => MemoEvalPrep::Clean,
                 NodeState::Dirty => match stage_memo_compute(runtime_ref, id) {
-                    Some((compute, prev_value)) => MemoEvalPrep::Compute(compute, prev_value),
+                    Some((compute, prev_value, owner_iso)) => {
+                        MemoEvalPrep::Compute(compute, prev_value, owner_iso)
+                    }
                     None => MemoEvalPrep::Clean,
                 },
                 NodeState::Check => {
@@ -898,9 +902,9 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
         },
         MemoEvalPrep::Clean,
     );
-    let (compute, mut value_slot): (MemoComputeFn, SignalSlot) = match prep {
+    let (compute, mut value_slot, owner_iso): StagedMemo = match prep {
         MemoEvalPrep::Clean => return false,
-        MemoEvalPrep::Compute(compute, prev_value) => (compute, prev_value),
+        MemoEvalPrep::Compute(compute, prev_value, owner_iso) => (compute, prev_value, owner_iso),
         MemoEvalPrep::Check(deps) => {
             if !verify_check_memos(deps) {
                 with_runtime(
@@ -908,6 +912,7 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
                         let cleaned: bool = if let Some(entry) =
                             render_target.get_mut_memos().get_mut(idx)
                             && entry.get_generation() == slot.get_generation()
+                            && entry.get_alive()
                         {
                             entry.set_state(NodeState::Clean);
                             true
@@ -932,29 +937,48 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
         }
     };
     let mut guard: TrackingGuard = TrackingGuard::new();
-    let Some(changed) = run_memo_compute_isolated(id, &compute, &mut value_slot) else {
-        guard.disarm();
-        with_runtime(
-            |runtime_ref_primary: &mut ReactiveRuntime| {
-                runtime_ref_primary.abort_tracking();
-                if let Some(entry) = runtime_ref_primary.get_mut_memos().get_mut(idx)
-                    && entry.get_generation() == slot.get_generation()
-                {
-                    entry.set_value(value_slot);
-                }
-            },
-            (),
-        );
-        return false;
+    let mut restore_guard: MemoRestoreGuard = MemoRestoreGuard::new(id, compute);
+    let eval_opt: Option<bool> = match restore_guard.compute.as_mut() {
+        Some(func) => run_memo_compute_isolated(func, owner_iso, &mut value_slot),
+        None => None,
     };
+    let restored_compute: Option<MemoComputeFn> = restore_guard.take();
     guard.disarm();
-    with_runtime(
-        |runtime_ref_secondary: &mut ReactiveRuntime| {
-            let _: bool = finish_memo_commit(runtime_ref_secondary, id, value_slot, changed);
-        },
-        (),
-    );
-    changed
+    match (eval_opt, restored_compute) {
+        (Some(changed), Some(compute_fn)) => {
+            with_runtime(
+                |runtime_ref_secondary: &mut ReactiveRuntime| {
+                    let _: bool = finish_memo_commit(
+                        runtime_ref_secondary,
+                        id,
+                        compute_fn,
+                        value_slot,
+                        changed,
+                    );
+                },
+                (),
+            );
+            changed
+        }
+        (_, compute_opt) => {
+            with_runtime(
+                |runtime_ref_primary: &mut ReactiveRuntime| {
+                    runtime_ref_primary.abort_tracking();
+                    if let Some(entry) = runtime_ref_primary.get_mut_memos().get_mut(idx)
+                        && entry.get_generation() == slot.get_generation()
+                        && entry.get_alive()
+                    {
+                        if let Some(func) = compute_opt {
+                            entry.set_compute(Some(func));
+                        }
+                        entry.set_value(value_slot);
+                    }
+                },
+                (),
+            );
+            false
+        }
+    }
 }
 
 /// Runs a single effect outside any `RefCell` borrow while tracking its dependencies via epoch mark-and-sweep.
@@ -964,21 +988,24 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
 /// - `EffectId` - Effect identifier to execute.
 pub(crate) fn run_effect(id: EffectId) {
     let slot: SlotId = id.slot();
+    let idx: usize = slot.as_usize();
     let staged_opt: Option<StagedEffect> = with_runtime(
         |runtime_ref: &mut ReactiveRuntime| {
             let (callback_fn, owner_isolation): StagedEffect = {
-                let entry: &mut EffectEntry =
-                    runtime_ref.get_mut_effects().get_mut(slot.as_usize())?;
+                let entry: &mut EffectEntry = runtime_ref.get_mut_effects().get_mut(idx)?;
                 if entry.get_generation() != slot.get_generation() || !entry.get_alive() {
                     return None;
                 }
                 entry.set_scheduled(false);
-                let cb: EffectCallback = entry.callback.clone()?;
+                let cb: EffectCallback = entry.callback.take()?;
                 let isolation: Option<ReactiveIsolationContext> = entry.owner_isolation.clone();
                 (cb, isolation)
             };
             runtime_ref.bump_clean_epoch();
             if !runtime_ref.begin_tracking(SubscriberId::Effect(id)) {
+                if let Some(entry) = runtime_ref.get_mut_effects().get_mut(idx) {
+                    entry.set_callback(Some(callback_fn));
+                }
                 return None;
             }
             Some((callback_fn, owner_isolation))
@@ -989,64 +1016,69 @@ pub(crate) fn run_effect(id: EffectId) {
         return;
     };
     let mut guard: TrackingGuard = TrackingGuard::new();
-    let hooks: ReactiveHostHooks = active_host_hooks();
+    let mut restore_guard: EffectRestoreGuard = EffectRestoreGuard::new(id, callback);
     let Some(isolation_ctx) = owner_isolation else {
-        let ran: bool = if let Ok(mut func) = callback.try_borrow_mut() {
+        if let Some(func) = restore_guard.callback.as_mut() {
             func();
-            true
-        } else {
-            false
-        };
+        }
+        let restored_cb: Option<EffectCallback> = restore_guard.take();
         guard.disarm();
         with_runtime(
             |render_target: &mut ReactiveRuntime| {
-                if ran {
-                    render_target.finish_tracking();
-                } else {
-                    render_target.abort_tracking();
+                if let Some(cb) = restored_cb
+                    && let Some(entry) = render_target.get_mut_effects().get_mut(idx)
+                    && entry.get_generation() == slot.get_generation()
+                    && entry.get_alive()
+                {
+                    entry.set_callback(Some(cb));
                 }
+                render_target.finish_tracking();
             },
             (),
         );
         return;
     };
+    let hooks: ReactiveHostHooks = active_host_hooks();
     let Some(run_hook) = hooks.get_run_isolated_in_context() else {
-        let ran: bool = if let Ok(mut func) = callback.try_borrow_mut() {
+        if let Some(func) = restore_guard.callback.as_mut() {
             func();
-            true
-        } else {
-            false
-        };
+        }
+        let restored_cb: Option<EffectCallback> = restore_guard.take();
         guard.disarm();
         with_runtime(
             |render_target: &mut ReactiveRuntime| {
-                if ran {
-                    render_target.finish_tracking();
-                } else {
-                    render_target.abort_tracking();
+                if let Some(cb) = restored_cb
+                    && let Some(entry) = render_target.get_mut_effects().get_mut(idx)
+                    && entry.get_generation() == slot.get_generation()
+                    && entry.get_alive()
+                {
+                    entry.set_callback(Some(cb));
                 }
+                render_target.finish_tracking();
             },
             (),
         );
         return;
     };
-    let mut ran: bool = false;
     let exec_res: Result<(), String> = run_hook(&isolation_ctx, &mut || {
-        if let Ok(mut func) = callback.try_borrow_mut() {
+        if let Some(func) = restore_guard.callback.as_mut() {
             func();
-            ran = true;
         }
     });
+    let restored_cb: Option<EffectCallback> = restore_guard.take();
     guard.disarm();
     match exec_res {
         Ok(()) => {
             with_runtime(
                 |render_target: &mut ReactiveRuntime| {
-                    if ran {
-                        render_target.finish_tracking();
-                    } else {
-                        render_target.abort_tracking();
+                    if let Some(cb) = restored_cb
+                        && let Some(entry) = render_target.get_mut_effects().get_mut(idx)
+                        && entry.get_generation() == slot.get_generation()
+                        && entry.get_alive()
+                    {
+                        entry.set_callback(Some(cb));
                     }
+                    render_target.finish_tracking();
                 },
                 (),
             );
@@ -1054,6 +1086,13 @@ pub(crate) fn run_effect(id: EffectId) {
         Err(err_msg) => {
             with_runtime(
                 |render_target: &mut ReactiveRuntime| {
+                    if let Some(cb) = restored_cb
+                        && let Some(entry) = render_target.get_mut_effects().get_mut(idx)
+                        && entry.get_generation() == slot.get_generation()
+                        && entry.get_alive()
+                    {
+                        entry.set_callback(Some(cb));
+                    }
                     render_target.abort_tracking();
                 },
                 (),
@@ -1118,9 +1157,11 @@ pub(crate) fn flush_effects() {
                         });
                     }
                 }
-                for (_, eff_id) in batch.drain(..) {
-                    run_effect(eff_id);
-                }
+                run_host_flush_batch(&mut || {
+                    for (_, eff_id) in batch.drain(..) {
+                        run_effect(eff_id);
+                    }
+                });
                 reusable_batch = batch;
             }
         }

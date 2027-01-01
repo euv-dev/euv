@@ -1023,6 +1023,367 @@ impl GpuPrimitiveInstance {
         }
     }
 
+    /// Directly compiles a 64-byte `PrimKind::RoundedRect` instance without intermediate `GpuQuadInstance` float color expansion.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Logical destination rectangle.
+    /// - `Color` - Fill color.
+    /// - `CornerRadius` - Logical corner radii.
+    /// - `Border` - Logical border descriptor.
+    /// - `[f32; 4]` - Active physical scissor rectangle `[x0, y0, x1, y1]`.
+    /// - `f32` - Active DPI scale factor.
+    /// - `u8` - Active retained layer identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Tightly packed 64-byte rounded rectangle primitive instance.
+    #[inline]
+    #[must_use]
+    pub(crate) fn from_rounded_rect_direct(
+        rect: Rect,
+        color: Color,
+        radius: CornerRadius,
+        border: Border,
+        clip_rect: [f32; 4],
+        scale: f32,
+        layer_id: u8,
+    ) -> Self {
+        let snapped: Rect = snap_physical_rect(rect, scale);
+        let rect_arr: [f32; 4] = [
+            snapped.get_x(),
+            snapped.get_y(),
+            snapped.get_width(),
+            snapped.get_height(),
+        ];
+        let border_width: f32 = if border.get_width() > 0.0 {
+            (border.get_width() * scale).max(1.0)
+        } else {
+            0.0
+        };
+        let radius_cap: f32 = (rect_arr[2] * 0.5).min(rect_arr[3] * 0.5).max(0.0);
+        Self {
+            rect: rect_arr,
+            clip_rect,
+            color_rgba: Self::pack_color_rgba8(color),
+            aux_color_rgba: Self::pack_color_rgba8(border.get_color()),
+            uv_rect: [0, 0, u16::MAX, u16::MAX],
+            radii_border: [
+                Self::pack_u16_q4((radius.get_top_left() * scale).min(radius_cap)),
+                Self::pack_u16_q4((radius.get_top_right() * scale).min(radius_cap)),
+                Self::pack_u16_q4((radius.get_bottom_right() * scale).min(radius_cap)),
+                Self::pack_u16_q4((radius.get_bottom_left() * scale).min(radius_cap)),
+            ],
+            kind_flags: Self::pack_kind_flags(PrimKind::RoundedRect, 0, 0, layer_id),
+            extra_param: Self::pack_f16x2(border_width, 0.0),
+        }
+    }
+
+    /// Directly compiles a 64-byte `PrimKind::LinearGradientRect` instance without intermediate `GpuQuadInstance` float conversion.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Logical destination rectangle.
+    /// - `LinearGradient` - Gradient angle and endpoint colors.
+    /// - `CornerRadius` - Logical corner radii.
+    /// - `[f32; 4]` - Active physical scissor rectangle `[x0, y0, x1, y1]`.
+    /// - `f32` - Active DPI scale factor.
+    /// - `u8` - Active retained layer identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Tightly packed 64-byte linear gradient primitive instance.
+    #[inline]
+    #[must_use]
+    pub(crate) fn from_linear_gradient_direct(
+        rect: Rect,
+        gradient: LinearGradient,
+        radius: CornerRadius,
+        clip_rect: [f32; 4],
+        scale: f32,
+        layer_id: u8,
+    ) -> Self {
+        let snapped: Rect = snap_physical_rect(rect, scale);
+        let rect_arr: [f32; 4] = [
+            snapped.get_x(),
+            snapped.get_y(),
+            snapped.get_width(),
+            snapped.get_height(),
+        ];
+        let radius_cap: f32 = (rect_arr[2] * 0.5).min(rect_arr[3] * 0.5).max(0.0);
+        Self {
+            rect: rect_arr,
+            clip_rect,
+            color_rgba: Self::pack_color_rgba8(gradient.get_start_color()),
+            aux_color_rgba: Self::pack_color_rgba8(gradient.get_end_color()),
+            uv_rect: [0, 0, u16::MAX, u16::MAX],
+            radii_border: [
+                Self::pack_u16_q4((radius.get_top_left() * scale).min(radius_cap)),
+                Self::pack_u16_q4((radius.get_top_right() * scale).min(radius_cap)),
+                Self::pack_u16_q4((radius.get_bottom_right() * scale).min(radius_cap)),
+                Self::pack_u16_q4((radius.get_bottom_left() * scale).min(radius_cap)),
+            ],
+            kind_flags: Self::pack_kind_flags(PrimKind::LinearGradientRect, 0, 0, layer_id),
+            extra_param: Self::pack_f16x2(0.0, gradient.get_angle_deg().to_radians()),
+        }
+    }
+
+    /// Directly compiles a 64-byte `PrimKind::Shadow` instance matching the Gaussian falloff envelope without intermediate `GpuQuadInstance` packing.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Logical caster rectangle.
+    /// - `CornerRadius` - Logical caster corner radii.
+    /// - `Shadow` - Shadow offset, blur, spread, and tint color.
+    /// - `[f32; 4]` - Active physical scissor rectangle `[x0, y0, x1, y1]`.
+    /// - `f32` - Active DPI scale factor.
+    /// - `f32` - Maximum clamped physical blur radius.
+    /// - `u8` - Active retained layer identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Tightly packed 64-byte shadow primitive instance.
+    #[inline]
+    #[must_use]
+    pub(crate) fn from_box_shadow_direct(
+        rect: Rect,
+        radius: CornerRadius,
+        shadow: Shadow,
+        clip_rect: [f32; 4],
+        scale: f32,
+        max_blur_px: f32,
+        layer_id: u8,
+    ) -> Self {
+        let spread: f32 = shadow.get_spread_radius() * scale;
+        let blur: f32 = (shadow.get_blur_radius().max(0.5) * scale).min(max_blur_px);
+        let sigma: f32 = (blur * 0.5).max(0.75);
+        let pad: f32 = (sigma * 3.0).ceil();
+        let base_rect: Rect = snap_physical_rect(rect, scale);
+        let caster_x: f32 = base_rect.get_x() + (shadow.get_offset_x() * scale).round() - spread;
+        let caster_y: f32 = base_rect.get_y() + (shadow.get_offset_y() * scale).round() - spread;
+        let caster_w: f32 = (base_rect.get_width() + spread * 2.0).max(1.0);
+        let caster_h: f32 = (base_rect.get_height() + spread * 2.0).max(1.0);
+        let rect_arr: [f32; 4] = [
+            caster_x - pad,
+            caster_y - pad,
+            caster_w + pad * 2.0,
+            caster_h + pad * 2.0,
+        ];
+        let radius_cap: f32 = (caster_w * 0.5).min(caster_h * 0.5).max(0.0);
+        Self {
+            rect: rect_arr,
+            clip_rect,
+            color_rgba: Self::pack_color_rgba8(shadow.get_color()),
+            aux_color_rgba: 0,
+            uv_rect: [0, 0, u16::MAX, u16::MAX],
+            radii_border: [
+                Self::pack_u16_q4(
+                    (radius.get_top_left() * scale + spread)
+                        .max(0.0)
+                        .min(radius_cap),
+                ),
+                Self::pack_u16_q4(
+                    (radius.get_top_right() * scale + spread)
+                        .max(0.0)
+                        .min(radius_cap),
+                ),
+                Self::pack_u16_q4(
+                    (radius.get_bottom_right() * scale + spread)
+                        .max(0.0)
+                        .min(radius_cap),
+                ),
+                Self::pack_u16_q4(
+                    (radius.get_bottom_left() * scale + spread)
+                        .max(0.0)
+                        .min(radius_cap),
+                ),
+            ],
+            kind_flags: Self::pack_kind_flags(PrimKind::Shadow, 0, 0, layer_id),
+            extra_param: Self::pack_f16x2(sigma, pad),
+        }
+    }
+
+    /// Directly compiles a 64-byte `VectorSubKind::Circle` instance without intermediate `GpuQuadInstance` packing.
+    ///
+    /// # Arguments
+    ///
+    /// - `Point` - Logical circle center.
+    /// - `f32` - Logical circle radius.
+    /// - `Color` - Fill color.
+    /// - `[f32; 4]` - Active physical scissor rectangle `[x0, y0, x1, y1]`.
+    /// - `f32` - Active DPI scale factor.
+    /// - `u8` - Active retained layer identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Tightly packed 64-byte circle primitive instance.
+    #[inline]
+    #[must_use]
+    pub(crate) fn from_circle_direct(
+        center: Point,
+        radius: f32,
+        color: Color,
+        clip_rect: [f32; 4],
+        scale: f32,
+        layer_id: u8,
+    ) -> Self {
+        let rad_px: f32 = radius * scale;
+        let extent: f32 = rad_px + 1.5;
+        let rect_arr: [f32; 4] = [
+            center.get_x() * scale - extent,
+            center.get_y() * scale - extent,
+            extent * 2.0,
+            extent * 2.0,
+        ];
+        let packed_r: u16 = Self::pack_u16_q4(rad_px.min(extent));
+        Self {
+            rect: rect_arr,
+            clip_rect,
+            color_rgba: Self::pack_color_rgba8(color),
+            aux_color_rgba: 0,
+            uv_rect: [0, 0, u16::MAX, u16::MAX],
+            radii_border: [packed_r; 4],
+            kind_flags: Self::pack_kind_flags(
+                PrimKind::VectorShape,
+                VectorSubKind::Circle as u16,
+                0,
+                layer_id,
+            ),
+            extra_param: Self::pack_f16x2(rad_px, 0.0),
+        }
+    }
+
+    /// Directly compiles a 64-byte `VectorSubKind::Line` instance without intermediate `GpuQuadInstance` packing.
+    ///
+    /// # Arguments
+    ///
+    /// - `Point` - Logical start endpoint.
+    /// - `Point` - Logical end endpoint.
+    /// - `Color` - Stroke color.
+    /// - `f32` - Logical stroke width.
+    /// - `[f32; 4]` - Active physical scissor rectangle `[x0, y0, x1, y1]`.
+    /// - `f32` - Active DPI scale factor.
+    /// - `u8` - Active retained layer identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Tightly packed 64-byte line primitive instance.
+    #[inline]
+    #[must_use]
+    pub(crate) fn from_line_direct(
+        from: Point,
+        to: Point,
+        color: Color,
+        width: f32,
+        clip_rect: [f32; 4],
+        scale: f32,
+        layer_id: u8,
+    ) -> Self {
+        let fx0: f32 = from.get_x() * scale;
+        let fy0: f32 = from.get_y() * scale;
+        let fx1: f32 = to.get_x() * scale;
+        let fy1: f32 = to.get_y() * scale;
+        let stroke_px: f32 = (width * scale).max(1.0);
+        let pad: f32 = stroke_px * 0.5 + 1.5;
+        let min_x: f32 = fx0.min(fx1) - pad;
+        let min_y: f32 = fy0.min(fy1) - pad;
+        let max_x: f32 = fx0.max(fx1) + pad;
+        let max_y: f32 = fy0.max(fy1) + pad;
+        let w_px: f32 = (max_x - min_x).max(2.0);
+        let h_px: f32 = (max_y - min_y).max(2.0);
+        let inv_w: f32 = 1.0 / w_px;
+        let inv_h: f32 = 1.0 / h_px;
+        Self {
+            rect: [min_x, min_y, w_px, h_px],
+            clip_rect,
+            color_rgba: Self::pack_color_rgba8(color),
+            aux_color_rgba: 0,
+            uv_rect: [
+                (((fx0 - min_x) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                (((fy0 - min_y) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                (((fx1 - min_x) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                (((fy1 - min_y) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+            ],
+            radii_border: [0; 4],
+            kind_flags: Self::pack_kind_flags(
+                PrimKind::VectorShape,
+                VectorSubKind::Line as u16,
+                0,
+                layer_id,
+            ),
+            extra_param: Self::pack_f16x2(stroke_px, (fy1 - fy0).atan2(fx1 - fx0)),
+        }
+    }
+
+    /// Directly compiles a 64-byte `VectorSubKind::Triangle` instance without intermediate `GpuQuadInstance` packing.
+    ///
+    /// # Arguments
+    ///
+    /// - `Point` - First logical vertex.
+    /// - `Point` - Second logical vertex.
+    /// - `Point` - Third logical vertex.
+    /// - `Color` - Fill color.
+    /// - `[f32; 4]` - Active physical scissor rectangle `[x0, y0, x1, y1]`.
+    /// - `f32` - Active DPI scale factor.
+    /// - `u8` - Active retained layer identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Tightly packed 64-byte triangle primitive instance.
+    #[inline]
+    #[must_use]
+    pub(crate) fn from_triangle_direct(
+        p0: Point,
+        p1: Point,
+        p2: Point,
+        color: Color,
+        clip_rect: [f32; 4],
+        scale: f32,
+        layer_id: u8,
+    ) -> Self {
+        let p0x: f32 = p0.get_x() * scale;
+        let p0y: f32 = p0.get_y() * scale;
+        let p1x: f32 = p1.get_x() * scale;
+        let p1y: f32 = p1.get_y() * scale;
+        let p2x: f32 = p2.get_x() * scale;
+        let p2y: f32 = p2.get_y() * scale;
+        let min_x: f32 = p0x.min(p1x).min(p2x) - 1.5;
+        let min_y: f32 = p0y.min(p1y).min(p2y) - 1.5;
+        let max_x: f32 = p0x.max(p1x).max(p2x) + 1.5;
+        let max_y: f32 = p0y.max(p1y).max(p2y) + 1.5;
+        let w_px: f32 = (max_x - min_x).max(2.0);
+        let h_px: f32 = (max_y - min_y).max(2.0);
+        let inv_w: f32 = 1.0 / w_px;
+        let inv_h: f32 = 1.0 / h_px;
+        let p0_nx: f32 = ((p0x - min_x) * inv_w).clamp(0.0, 1.0);
+        let p0_ny: f32 = ((p0y - min_y) * inv_h).clamp(0.0, 1.0);
+        Self {
+            rect: [min_x, min_y, w_px, h_px],
+            clip_rect,
+            color_rgba: Self::pack_color_rgba8(color),
+            aux_color_rgba: Self::pack_rgba8_f32([p0_nx, p0_ny, 0.0, 1.0]),
+            uv_rect: [
+                (((p1x - min_x) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                (((p1y - min_y) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                (((p2x - min_x) * inv_w).clamp(0.0, 1.0) * 65535.0).round() as u16,
+                (((p2y - min_y) * inv_h).clamp(0.0, 1.0) * 65535.0).round() as u16,
+            ],
+            radii_border: [
+                (p0_nx * 65535.0).round() as u16,
+                (p0_ny * 65535.0).round() as u16,
+                0,
+                0,
+            ],
+            kind_flags: Self::pack_kind_flags(
+                PrimKind::VectorShape,
+                VectorSubKind::Triangle as u16,
+                0,
+                layer_id,
+            ),
+            extra_param: 0,
+        }
+    }
+
     /// Constructs a 64-byte `PrimKind::ExternalGpuSurface` instance for shared-device 3D game or video textures.
     ///
     /// # Arguments
@@ -1225,12 +1586,7 @@ impl HardwareRenderer {
     ) -> Self {
         let driver: NativeGpuDriver = NativeGpuDriver::probe(backend);
         let per_glyph_atlas: bool = config.get_direct_gpu_present();
-        let mut batches: Vec<GpuBatch> = Vec::with_capacity(16);
-        for _ in 0..8usize {
-            let mut batch: GpuBatch = GpuBatch::default();
-            batch.get_mut_primitives().reserve(256);
-            batches.push(batch);
-        }
+        let batches: Vec<GpuBatch> = Vec::with_capacity(4);
         Self {
             driver,
             batches,
@@ -1260,6 +1616,7 @@ impl HardwareRenderer {
             retained_clear_color: COLOR_WHITE,
             retained_batch_hits: 0,
             line_glyphs_scratch: Vec::with_capacity(64),
+            visual_clusters_scratch: Vec::new(),
             rgba_scratch: Vec::new(),
             text_run_cache: GpuTextRunCache::default(),
         }
@@ -1633,6 +1990,7 @@ impl HardwareRenderer {
             retained_clear_color,
             retained_batch_hits,
             line_glyphs_scratch,
+            visual_clusters_scratch,
             rgba_scratch,
             text_run_cache,
         } = self;
@@ -1881,19 +2239,27 @@ impl HardwareRenderer {
                         radius,
                         border,
                     } => {
-                        let inst: GpuQuadInstance = GpuQuadInstance::from_rounded_rect(
-                            *rect, *color, *radius, *border, clip_arr, scale, false,
-                        );
-                        if !Self::quad_intersects_clip(inst.rect, active_clip) {
+                        let prim: GpuPrimitiveInstance =
+                            GpuPrimitiveInstance::from_rounded_rect_direct(
+                                *rect,
+                                *color,
+                                *radius,
+                                *border,
+                                clip_arr,
+                                scale,
+                                tail_state.layer_id,
+                            );
+                        if !Self::quad_intersects_clip(prim.get_rect(), active_clip) {
                             culled_instances += 1;
                             continue;
                         }
-                        Self::push_instance_coalesced(
+                        Self::push_primitive_coalesced(
                             batches,
                             active_batches,
                             &mut tail_state,
                             clip_entry,
-                            inst,
+                            prim,
+                            false,
                             &mut coalesced_merges,
                         );
                         uploaded_instances += 1;
@@ -1903,19 +2269,26 @@ impl HardwareRenderer {
                         gradient,
                         radius,
                     } => {
-                        let inst: GpuQuadInstance = GpuQuadInstance::from_linear_gradient(
-                            *rect, *gradient, *radius, clip_arr, scale,
-                        );
-                        if !Self::quad_intersects_clip(inst.rect, active_clip) {
+                        let prim: GpuPrimitiveInstance =
+                            GpuPrimitiveInstance::from_linear_gradient_direct(
+                                *rect,
+                                *gradient,
+                                *radius,
+                                clip_arr,
+                                scale,
+                                tail_state.layer_id,
+                            );
+                        if !Self::quad_intersects_clip(prim.get_rect(), active_clip) {
                             culled_instances += 1;
                             continue;
                         }
-                        Self::push_instance_coalesced(
+                        Self::push_primitive_coalesced(
                             batches,
                             active_batches,
                             &mut tail_state,
                             clip_entry,
-                            inst,
+                            prim,
+                            false,
                             &mut coalesced_merges,
                         );
                         uploaded_instances += 1;
@@ -1931,19 +2304,26 @@ impl HardwareRenderer {
                             gradient.get_inner_color(),
                             gradient.get_outer_color(),
                         );
-                        let inst: GpuQuadInstance = GpuQuadInstance::from_linear_gradient(
-                            *rect, fallback, *radius, clip_arr, scale,
-                        );
-                        if !Self::quad_intersects_clip(inst.rect, active_clip) {
+                        let prim: GpuPrimitiveInstance =
+                            GpuPrimitiveInstance::from_linear_gradient_direct(
+                                *rect,
+                                fallback,
+                                *radius,
+                                clip_arr,
+                                scale,
+                                tail_state.layer_id,
+                            );
+                        if !Self::quad_intersects_clip(prim.get_rect(), active_clip) {
                             culled_instances += 1;
                             continue;
                         }
-                        Self::push_instance_coalesced(
+                        Self::push_primitive_coalesced(
                             batches,
                             active_batches,
                             &mut tail_state,
                             clip_entry,
-                            inst,
+                            prim,
+                            false,
                             &mut coalesced_merges,
                         );
                         uploaded_instances += 1;
@@ -1959,19 +2339,26 @@ impl HardwareRenderer {
                             gradient.get_start_color(),
                             gradient.get_end_color(),
                         );
-                        let inst: GpuQuadInstance = GpuQuadInstance::from_linear_gradient(
-                            *rect, fallback, *radius, clip_arr, scale,
-                        );
-                        if !Self::quad_intersects_clip(inst.rect, active_clip) {
+                        let prim: GpuPrimitiveInstance =
+                            GpuPrimitiveInstance::from_linear_gradient_direct(
+                                *rect,
+                                fallback,
+                                *radius,
+                                clip_arr,
+                                scale,
+                                tail_state.layer_id,
+                            );
+                        if !Self::quad_intersects_clip(prim.get_rect(), active_clip) {
                             culled_instances += 1;
                             continue;
                         }
-                        Self::push_instance_coalesced(
+                        Self::push_primitive_coalesced(
                             batches,
                             active_batches,
                             &mut tail_state,
                             clip_entry,
-                            inst,
+                            prim,
+                            false,
                             &mut coalesced_merges,
                         );
                         uploaded_instances += 1;
@@ -1981,24 +2368,27 @@ impl HardwareRenderer {
                         radius,
                         shadow,
                     } => {
-                        let inst: GpuQuadInstance = GpuQuadInstance::from_box_shadow(
-                            *rect,
-                            *radius,
-                            *shadow,
-                            clip_arr,
-                            scale,
-                            max_blur_px,
-                        );
-                        if !Self::quad_intersects_clip(inst.rect, active_clip) {
+                        let prim: GpuPrimitiveInstance =
+                            GpuPrimitiveInstance::from_box_shadow_direct(
+                                *rect,
+                                *radius,
+                                *shadow,
+                                clip_arr,
+                                scale,
+                                max_blur_px,
+                                tail_state.layer_id,
+                            );
+                        if !Self::quad_intersects_clip(prim.get_rect(), active_clip) {
                             culled_instances += 1;
                             continue;
                         }
-                        Self::push_instance_coalesced(
+                        Self::push_primitive_coalesced(
                             batches,
                             active_batches,
                             &mut tail_state,
                             clip_entry,
-                            inst,
+                            prim,
+                            false,
                             &mut coalesced_merges,
                         );
                         uploaded_instances += 1;
@@ -2297,8 +2687,7 @@ impl HardwareRenderer {
                             let run_start_img_dims: (u32, u32) = (current_img_w, current_img_h);
                             let run_cache_start: usize = text_run_cache.begin_record();
                             let mut run_cache_ok: bool = line_count <= (u16::MAX as usize);
-                            let mut visual_clusters: Vec<(usize, usize, usize, usize, bool, f32)> =
-                                Vec::new();
+                            visual_clusters_scratch.clear();
                             for line_idx in 0..line_count {
                                 let line_str: &str = if let Some((s_line, _)) = single_line_opt {
                                     s_line
@@ -2321,14 +2710,14 @@ impl HardwareRenderer {
                                         fill_visual_line_clusters(
                                             line_str,
                                             *style,
-                                            &mut visual_clusters,
+                                            visual_clusters_scratch,
                                         );
                                     });
                                 }
                                 let mut visual_idx: usize = 0;
                                 let mut repack_line_aborted: bool = false;
                                 while if use_visual {
-                                    visual_idx < visual_clusters.len()
+                                    visual_idx < visual_clusters_scratch.len()
                                 } else {
                                     byte_idx < line_total_len
                                 } {
@@ -2344,7 +2733,7 @@ impl HardwareRenderer {
                                             usize,
                                             bool,
                                             f32,
-                                        ) = visual_clusters[visual_idx];
+                                        ) = visual_clusters_scratch[visual_idx];
                                         visual_idx += 1;
                                         (&line_str[bs..be], rtl_flag, Some(log_adv * scale))
                                     } else {
@@ -3056,18 +3445,25 @@ impl HardwareRenderer {
                         radius,
                         color,
                     } => {
-                        let inst: GpuQuadInstance =
-                            GpuQuadInstance::from_circle(*center, *radius, *color, clip_arr, scale);
-                        if !Self::quad_intersects_clip(inst.rect, active_clip) {
+                        let prim: GpuPrimitiveInstance = GpuPrimitiveInstance::from_circle_direct(
+                            *center,
+                            *radius,
+                            *color,
+                            clip_arr,
+                            scale,
+                            tail_state.layer_id,
+                        );
+                        if !Self::quad_intersects_clip(prim.get_rect(), active_clip) {
                             culled_instances += 1;
                             continue;
                         }
-                        Self::push_instance_coalesced(
+                        Self::push_primitive_coalesced(
                             batches,
                             active_batches,
                             &mut tail_state,
                             clip_entry,
-                            inst,
+                            prim,
+                            false,
                             &mut coalesced_merges,
                         );
                         uploaded_instances += 1;
@@ -3078,18 +3474,26 @@ impl HardwareRenderer {
                         color,
                         width,
                     } => {
-                        let inst: GpuQuadInstance =
-                            GpuQuadInstance::from_line(*from, *to, *color, *width, clip_arr, scale);
-                        if !Self::quad_intersects_clip(inst.rect, active_clip) {
+                        let prim: GpuPrimitiveInstance = GpuPrimitiveInstance::from_line_direct(
+                            *from,
+                            *to,
+                            *color,
+                            *width,
+                            clip_arr,
+                            scale,
+                            tail_state.layer_id,
+                        );
+                        if !Self::quad_intersects_clip(prim.get_rect(), active_clip) {
                             culled_instances += 1;
                             continue;
                         }
-                        Self::push_instance_coalesced(
+                        Self::push_primitive_coalesced(
                             batches,
                             active_batches,
                             &mut tail_state,
                             clip_entry,
-                            inst,
+                            prim,
+                            false,
                             &mut coalesced_merges,
                         );
                         uploaded_instances += 1;
@@ -3103,37 +3507,53 @@ impl HardwareRenderer {
                     } => {
                         let _: usize =
                             dash.emit_segments(*from, *to, |seg_from: Point, seg_to: Point| {
-                                let inst: GpuQuadInstance = GpuQuadInstance::from_line(
-                                    seg_from, seg_to, *color, *width, clip_arr, scale,
-                                );
-                                if !Self::quad_intersects_clip(inst.rect, active_clip) {
+                                let prim: GpuPrimitiveInstance =
+                                    GpuPrimitiveInstance::from_line_direct(
+                                        seg_from,
+                                        seg_to,
+                                        *color,
+                                        *width,
+                                        clip_arr,
+                                        scale,
+                                        tail_state.layer_id,
+                                    );
+                                if !Self::quad_intersects_clip(prim.get_rect(), active_clip) {
                                     culled_instances += 1;
                                     return;
                                 }
-                                Self::push_instance_coalesced(
+                                Self::push_primitive_coalesced(
                                     batches,
                                     active_batches,
                                     &mut tail_state,
                                     clip_entry,
-                                    inst,
+                                    prim,
+                                    false,
                                     &mut coalesced_merges,
                                 );
                                 uploaded_instances += 1;
                             });
                     }
                     DrawCommand::Triangle { p0, p1, p2, color } => {
-                        let inst: GpuQuadInstance =
-                            GpuQuadInstance::from_triangle(*p0, *p1, *p2, *color, clip_arr, scale);
-                        if !Self::quad_intersects_clip(inst.rect, active_clip) {
+                        let prim: GpuPrimitiveInstance = GpuPrimitiveInstance::from_triangle_direct(
+                            *p0,
+                            *p1,
+                            *p2,
+                            *color,
+                            clip_arr,
+                            scale,
+                            tail_state.layer_id,
+                        );
+                        if !Self::quad_intersects_clip(prim.get_rect(), active_clip) {
                             culled_instances += 1;
                             continue;
                         }
-                        Self::push_instance_coalesced(
+                        Self::push_primitive_coalesced(
                             batches,
                             active_batches,
                             &mut tail_state,
                             clip_entry,
-                            inst,
+                            prim,
+                            false,
                             &mut coalesced_merges,
                         );
                         uploaded_instances += 1;
@@ -3493,7 +3913,7 @@ impl HardwareRenderer {
             batch.set_scissor(scissor);
             batch.set_scroll_offset(tail_state.scroll_offset);
             batch.set_layer_id(tail_state.layer_id);
-            batch.get_mut_primitives().reserve(512);
+            batch.get_mut_primitives().reserve(64);
             batch.get_mut_primitives().push(prim);
             batches.push(batch);
         }

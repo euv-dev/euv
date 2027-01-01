@@ -59,6 +59,8 @@ pub(crate) struct EuvFusedSwapState {
     pub(crate) page_obs: Vec<(NodeId, Rc<dyn Lifecycle>)>,
     /// Scroll offset captured from the leaving page wrapper before hiding it.
     pub(crate) prev_scroll: Point,
+    /// Host container size captured during swap to detect unchanged-size fast unhide.
+    pub(crate) host_size: Size,
 }
 
 /// Snapshot describing a cached route's retention policy and live `LifecyclePhase`.
@@ -102,6 +104,8 @@ pub(crate) struct EuvCachedPage {
     pub(crate) page_id: u64,
     /// True when the mounted page subtree contains at least one `Lifecycle` observer node.
     pub(crate) has_lifecycle: bool,
+    /// Last outlet host size under which this page wrapper was laid out while visible.
+    pub(crate) last_host_size: Size,
 }
 
 /// Internal snapshot of an active or just-released interactive horizontal page drag preview.

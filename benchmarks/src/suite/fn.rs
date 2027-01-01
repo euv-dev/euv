@@ -125,7 +125,7 @@ pub(crate) fn bench_layout_cache(iterations: usize) -> BenchMetric {
     scene.with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
-            tree.replace_children(root, vec![container]);
+            tree.replace_children(root, &[container]);
         },
         (),
     );
@@ -887,7 +887,7 @@ pub(crate) fn bench_stress_complex_layout_2000(iterations: usize) -> BenchMetric
     scene.with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
-            tree.replace_children(root, vec![page]);
+            tree.replace_children(root, &[page]);
         },
         (),
     );

@@ -1073,9 +1073,9 @@ pub(crate) fn sync_code_find_bar_in_tree(
             .get_mut_paint()
             .set_background(Some(COLOR_TRANSPARENT));
         if let NodeKind::Input(in_st) = in_n.get_mut_kind() {
-            if in_st.get_placeholder().as_str() != i18n.get_find_placeholder().as_str() {
+            if in_st.get_placeholder().as_str() != i18n.get_find_placeholder().as_ref() {
                 let _: &mut InputNodeState =
-                    in_st.set_placeholder(i18n.get_find_placeholder().clone());
+                    in_st.set_placeholder(i18n.get_find_placeholder().to_string());
             }
             if in_st.get_value().as_str() != state.get_query().as_str() {
                 let _: &mut InputNodeState = in_st.set_value(state.get_query().clone());
@@ -1089,19 +1089,19 @@ pub(crate) fn sync_code_find_bar_in_tree(
             handles.get_case_btn(),
             handles.get_case_txt(),
             opts.get_match_case(),
-            i18n.get_find_match_case().as_str(),
+            i18n.get_find_match_case().as_ref(),
         ),
         (
             handles.get_word_btn(),
             handles.get_word_txt(),
             opts.get_whole_word(),
-            i18n.get_find_whole_word().as_str(),
+            i18n.get_find_whole_word().as_ref(),
         ),
         (
             handles.get_regex_btn(),
             handles.get_regex_txt(),
             opts.get_use_regex(),
-            i18n.get_find_regex().as_str(),
+            i18n.get_find_regex().as_ref(),
         ),
     ];
     for (btn_id, txt_id, is_active, a11y_lbl) in option_specs {
@@ -1178,19 +1178,19 @@ pub(crate) fn sync_code_find_bar_in_tree(
             handles.get_prev_btn(),
             handles.get_prev_icon(),
             nav_enabled,
-            i18n.get_find_prev().as_str(),
+            i18n.get_find_prev().as_ref(),
         ),
         (
             handles.get_next_btn(),
             handles.get_next_icon(),
             nav_enabled,
-            i18n.get_find_next().as_str(),
+            i18n.get_find_next().as_ref(),
         ),
         (
             handles.get_close_btn(),
             handles.get_close_icon(),
             true,
-            i18n.get_close().as_str(),
+            i18n.get_close().as_ref(),
         ),
     ];
     for (btn_id, icon_id, enabled, a11y_lbl) in nav_specs {
@@ -1495,7 +1495,8 @@ pub(crate) fn mount_code_find_bar_in_tree(
         .set_radius(CornerRadius::all(theme.get_button_radius()));
     let input_wrap_node: NodeId = tree.create_view(input_wrap_st);
     let mut input_state: InputNodeState = InputNodeState::default();
-    let _: &mut InputNodeState = input_state.set_placeholder(i18n.get_find_placeholder().clone());
+    let _: &mut InputNodeState =
+        input_state.set_placeholder(i18n.get_find_placeholder().to_string());
     let mut input_st: Style = Style::default();
     let _: &mut LayoutStyle = input_st
         .get_mut_layout()
@@ -1515,31 +1516,31 @@ pub(crate) fn mount_code_find_bar_in_tree(
         .get_mut_paint()
         .set_background(Some(COLOR_TRANSPARENT))
         .set_cursor(CursorIcon::Text);
-    let input_node: NodeId = tree.create_node(NodeKind::Input(input_state), input_st);
+    let input_node: NodeId = tree.create_input(input_state, input_st);
     if let Some(in_n) = tree.get_node_mut(input_node) {
         in_n.get_mut_interaction().set_focusable(true);
         *in_n.get_mut_a11y() = Some(A11yProps::new(
             A11yRole::TextInput,
-            i18n.get_find_placeholder().clone(),
+            i18n.get_find_placeholder().to_string(),
         ));
     }
     let (case_btn, case_txt): (NodeId, NodeId) = build_code_find_option_btn_in_tree(
         tree,
         theme,
         CODE_FIND_OPT_CASE_TEXT,
-        i18n.get_find_match_case().as_str(),
+        i18n.get_find_match_case().as_ref(),
     );
     let (word_btn, word_txt): (NodeId, NodeId) = build_code_find_option_btn_in_tree(
         tree,
         theme,
         CODE_FIND_OPT_WORD_TEXT,
-        i18n.get_find_whole_word().as_str(),
+        i18n.get_find_whole_word().as_ref(),
     );
     let (regex_btn, regex_txt): (NodeId, NodeId) = build_code_find_option_btn_in_tree(
         tree,
         theme,
         CODE_FIND_OPT_REGEX_TEXT,
-        i18n.get_find_regex().as_str(),
+        i18n.get_find_regex().as_ref(),
     );
     tree.append_children(
         input_wrap_node,
@@ -1559,27 +1560,27 @@ pub(crate) fn mount_code_find_bar_in_tree(
         .set_color(theme.get_widget_fg())
         .set_align(TextAlign::Center)
         .set_overflow(TextOverflow::Clip);
-    let count_txt: NodeId = tree.create_text(i18n.get_find_no_results().clone(), count_st);
+    let count_txt: NodeId = tree.create_text(i18n.get_find_no_results().to_string(), count_st);
     let (prev_btn, prev_icon): (NodeId, NodeId) = build_code_find_nav_btn_in_tree(
         tree,
         base_tokens,
         theme,
         find_sig,
-        (EuvIconName::ArrowUp, false, i18n.get_find_prev().as_str()),
+        (EuvIconName::ArrowUp, false, i18n.get_find_prev().as_ref()),
     );
     let (next_btn, next_icon): (NodeId, NodeId) = build_code_find_nav_btn_in_tree(
         tree,
         base_tokens,
         theme,
         find_sig,
-        (EuvIconName::ArrowDown, false, i18n.get_find_next().as_str()),
+        (EuvIconName::ArrowDown, false, i18n.get_find_next().as_ref()),
     );
     let (close_btn, close_icon): (NodeId, NodeId) = build_code_find_nav_btn_in_tree(
         tree,
         base_tokens,
         theme,
         find_sig,
-        (EuvIconName::Close, true, i18n.get_close().as_str()),
+        (EuvIconName::Close, true, i18n.get_close().as_ref()),
     );
     tree.append_children(
         box_node,

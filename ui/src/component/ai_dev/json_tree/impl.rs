@@ -898,7 +898,7 @@ impl EuvJsonTree {
                             out_nodes
                         }
                     });
-                handle_rows.replace_children_safe(rows_host, built);
+                handle_rows.replace_children_safe(rows_host, &built);
             })
         });
         ctx.get_scene().with_write(

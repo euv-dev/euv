@@ -81,20 +81,15 @@ impl WorkerLayoutScratch {
 /// Thread-safe lane-exclusive scratch bank (`Sync` invariant: each lane is accessed solely by its unique `EngineWorkerPool` lane ID).
 unsafe impl Sync for WorkerScratchBank {}
 
-/// Default bank pre-allocating `PARALLEL_SCRATCH_LANES` lane-exclusive `WorkerLayoutScratch` slots.
+/// Default bank starting empty and growing lazily on the first parallel layout pass to avoid cold-start `TextSizeCache` overhead.
 impl Default for WorkerScratchBank {
-    /// Creates a `WorkerScratchBank` containing `PARALLEL_SCRATCH_LANES` independent scratch lanes.
+    /// Creates an empty `WorkerScratchBank` that allocates scratch lanes on demand.
     ///
     /// # Returns
     ///
-    /// - `Self` - Initialized scratch bank.
+    /// - `Self` - Lazily initialized scratch bank.
     fn default() -> Self {
-        let mut lanes: Vec<UnsafeCell<WorkerLayoutScratch>> =
-            Vec::with_capacity(PARALLEL_SCRATCH_LANES);
-        for _ in 0..PARALLEL_SCRATCH_LANES {
-            lanes.push(UnsafeCell::new(WorkerLayoutScratch::default()));
-        }
-        Self { lanes }
+        Self { lanes: Vec::new() }
     }
 }
 
@@ -112,9 +107,20 @@ impl Clone for WorkerScratchBank {
 
 /// Lane lookup and counter aggregation for `WorkerScratchBank`.
 impl WorkerScratchBank {
-    /// Resets transient stacks and counters across all lanes prior to a layout pass.
-    pub(crate) fn begin_pass(&mut self) {
+    /// Ensures at least `needed_lanes` lane-exclusive scratch buffers exist and resets transient stacks and counters prior to a layout pass.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Number of active worker lanes required for this pass (clamped to `1..=PARALLEL_SCRATCH_LANES`).
+    pub(crate) fn begin_pass(&mut self, needed_lanes: usize) {
         let Self { lanes } = self;
+        let target: usize = needed_lanes.clamp(1, PARALLEL_SCRATCH_LANES);
+        if lanes.len() < target {
+            lanes.reserve(target - lanes.len());
+            while lanes.len() < target {
+                lanes.push(UnsafeCell::new(WorkerLayoutScratch::default()));
+            }
+        }
         for lane_cell in lanes.iter_mut() {
             lane_cell.get_mut().begin_pass();
         }
@@ -571,7 +577,7 @@ impl ParallelLayoutSolver {
         split_cache: &mut SplitLayoutCache,
         viewport: Size,
     ) -> LayoutStats {
-        let _: SoaSyncMode = soa.sync_from_tree(tree);
+        let _: SoaSyncMode = soa.sync_from_tree_with_gpu(tree, false);
         if soa.get_topology().node_count() == 0 {
             return LayoutStats::default();
         }
@@ -603,7 +609,13 @@ impl ParallelLayoutSolver {
             validated_commit_sig,
             last_stats,
         } = self;
-        scratch_bank.begin_pass();
+        #[cfg(not(target_arch = "wasm32"))]
+        let pool: &EngineWorkerPool = global_engine_worker_pool();
+        #[cfg(not(target_arch = "wasm32"))]
+        let available_threads: usize = pool.total_threads();
+        #[cfg(target_arch = "wasm32")]
+        let available_threads: usize = 1;
+        scratch_bank.begin_pass(available_threads);
         output_arena.prepare_from_soa(soa);
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -620,12 +632,6 @@ impl ParallelLayoutSolver {
             placement_meta_scratch.clear();
         }
         let output_view: DisjointOutputView = output_arena.as_disjoint_view();
-        #[cfg(not(target_arch = "wasm32"))]
-        let pool: &EngineWorkerPool = global_engine_worker_pool();
-        #[cfg(not(target_arch = "wasm32"))]
-        let available_threads: usize = pool.total_threads();
-        #[cfg(target_arch = "wasm32")]
-        let available_threads: usize = 1;
         #[cfg(not(target_arch = "wasm32"))]
         let mut dispatched_tasks: usize = 0;
         #[cfg(target_arch = "wasm32")]
@@ -3309,7 +3315,35 @@ impl ParallelLayoutSolver {
         let content_size: Size = match kind_tag {
             SoaNodeKindTag::Text => {
                 if skip_leaf_measure {
-                    Size::new(constraints.inner_avail_w, constraints.inner_avail_h)
+                    let single_line_h: f32 =
+                        (text_style.get_font_size() * text_style.get_line_height()).max(1.0);
+                    let sample_str: &str = soa.text_for_arena(arena_idx);
+                    let single_line_fast: bool = text_style.get_overflow() != TextOverflow::Wrap
+                        && !sample_str.as_bytes().contains(&b'\n');
+                    let needs_wrap_h: bool = mode == LayoutRunMode::PerformLayout
+                        && !single_line_fast
+                        && constraints.inner_avail_h > single_line_h + 0.5;
+                    if single_line_fast {
+                        Size::new(
+                            constraints.inner_avail_w,
+                            single_line_h.min(constraints.inner_avail_h),
+                        )
+                    } else if !needs_wrap_h {
+                        Size::new(constraints.inner_avail_w, constraints.inner_avail_h)
+                    } else {
+                        let text_hash: (u64, u64) = soa.get_text_hashes()[arena_idx];
+                        let measured: TextSizeMeasurement = scratch.measure_text_cached(
+                            sample_str,
+                            text_hash,
+                            text_slice.get_is_ascii(),
+                            text_style,
+                            Some(constraints.inner_avail_w.max(1.0)),
+                        );
+                        Size::new(
+                            measured.size.get_width().min(constraints.inner_avail_w),
+                            measured.size.get_height().min(constraints.inner_avail_h),
+                        )
+                    }
                 } else {
                     let sample_str: &str = soa.text_for_arena(arena_idx);
                     let text_hash: (u64, u64) = soa.get_text_hashes()[arena_idx];

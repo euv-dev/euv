@@ -1205,16 +1205,35 @@ impl WasmDynamicManager {
     /// - `WasmLoadState` - Next load state.
     fn set_scope_state(&self, scope_key: &str, state: WasmLoadState) {
         let Self { inner, .. } = self;
-        if let Ok(mut guard) = inner.try_borrow_mut() {
-            let _: Option<WasmLoadState> = guard
-                .load_states
-                .insert(scope_key.to_string(), state.clone());
+        let notify_state: Option<WasmLoadState> = if let Ok(mut guard) = inner.try_borrow_mut() {
+            if guard.change_listeners.is_empty() {
+                if let Some(slot) = guard.load_states.get_mut(scope_key) {
+                    *slot = state;
+                } else {
+                    let _: Option<WasmLoadState> =
+                        guard.load_states.insert(scope_key.to_string(), state);
+                }
+                None
+            } else {
+                let stored: WasmLoadState = state.clone();
+                if let Some(slot) = guard.load_states.get_mut(scope_key) {
+                    *slot = stored;
+                } else {
+                    let _: Option<WasmLoadState> =
+                        guard.load_states.insert(scope_key.to_string(), stored);
+                }
+                Some(state)
+            }
+        } else {
+            None
+        };
+        if let Some(state_val) = notify_state {
+            let changes: [WasmManagerChange; 1] = [WasmManagerChange::ScopeState {
+                scope_key: scope_key.to_string(),
+                state: state_val,
+            }];
+            self.notify_changes(&changes);
         }
-        let changes: [WasmManagerChange; 1] = [WasmManagerChange::ScopeState {
-            scope_key: scope_key.to_string(),
-            state,
-        }];
-        self.notify_changes(&changes);
     }
 
     /// Updates `telemetry` in place via `mutator` and notifies listeners outside the state borrow.
@@ -1229,13 +1248,16 @@ impl WasmDynamicManager {
     {
         let updated: Option<WasmDynamicTelemetry> = {
             let Self { inner, .. } = self;
-            inner
-                .try_borrow_mut()
-                .ok()
-                .map(|mut guard: RefMut<'_, WasmDynamicManagerState>| {
+            inner.try_borrow_mut().ok().and_then(
+                |mut guard: RefMut<'_, WasmDynamicManagerState>| {
                     mutator(&mut guard.telemetry);
-                    guard.telemetry
-                })
+                    if guard.change_listeners.is_empty() {
+                        None
+                    } else {
+                        Some(guard.telemetry)
+                    }
+                },
+            )
         };
         if let Some(tel) = updated {
             let changes: [WasmManagerChange; 1] = [WasmManagerChange::Telemetry(tel)];
@@ -1324,19 +1346,24 @@ impl WasmDynamicManager {
             WasmSandboxConfig,
             Rc<dyn WasmFetcher>,
             u64,
-            WasmDynamicTelemetry,
+            Option<WasmDynamicTelemetry>,
         ) = {
             let Self { inner, .. } = self;
             let mut guard: RefMut<'_, WasmDynamicManagerState> = inner
                 .try_borrow_mut()
                 .map_err(|_| WasmDynamicError::ExecutionTrap("manager re-entrancy".to_string()))?;
-            let _: &mut WasmLoadState = guard
-                .load_states
-                .entry(scope_key.clone())
-                .or_insert(WasmLoadState::Idle);
+            if !guard.load_states.contains_key(scope_key.as_str()) {
+                let _: Option<WasmLoadState> = guard
+                    .load_states
+                    .insert(scope_key.clone(), WasmLoadState::Idle);
+            }
             guard.next_request_id = guard.next_request_id.saturating_add(1);
             let id: u64 = guard.next_request_id;
-            let _: Option<u64> = guard.active_request_ids.insert(scope_key.clone(), id);
+            if let Some(slot) = guard.active_request_ids.get_mut(scope_key.as_str()) {
+                *slot = id;
+            } else {
+                let _: Option<u64> = guard.active_request_ids.insert(scope_key.clone(), id);
+            }
             let cur_v: u64 = match &scope {
                 WasmDynamicScope::Partial { slot_id } => guard
                     .partial_stacks
@@ -1357,15 +1384,16 @@ impl WasmDynamicManager {
                     .unwrap_or(0),
             };
             guard.telemetry.downloads_started = guard.telemetry.downloads_started.saturating_add(1);
-            (
-                id,
-                guard.config,
-                guard.fetcher.clone(),
-                cur_v,
-                guard.telemetry,
-            )
+            let notify_tel: Option<WasmDynamicTelemetry> = if guard.change_listeners.is_empty() {
+                None
+            } else {
+                Some(guard.telemetry)
+            };
+            (id, guard.config, guard.fetcher.clone(), cur_v, notify_tel)
         };
-        self.notify_changes(&[WasmManagerChange::Telemetry(next_tel)]);
+        if let Some(tel) = next_tel {
+            self.notify_changes(&[WasmManagerChange::Telemetry(tel)]);
+        }
         if !request.get_allow_downgrade() && active_ver > 0 && request.get_version() <= active_ver {
             let err: WasmDynamicError = WasmDynamicError::VersionRegression {
                 current: active_ver,
@@ -1444,17 +1472,17 @@ impl WasmDynamicManager {
                 computed_checksum,
             )
         });
-        let parsed: Rc<WasmParsedModule> = match cached_module {
-            Some(hit) => hit,
+        let (parsed, abi_preverified): (Rc<WasmParsedModule>, bool) = match cached_module {
+            Some(hit) => (hit, true),
             None => match parse_wasm_binary(raw_bytes, &config) {
-                Ok(matrix_elems) => Rc::new(matrix_elems),
+                Ok(matrix_elems) => (Rc::new(matrix_elems), false),
                 Err(err) => {
                     self.record_failure(&scope, &err);
                     return Err(err);
                 }
             },
         };
-        if parsed.get_exports().contains_key(WASM_EXPORT_ABI) {
+        if !abi_preverified && parsed.get_exports().contains_key(WASM_EXPORT_ABI) {
             let abi_res: Result<WasmExecutionOutput, WasmDynamicError> =
                 execute_wasm_export(parsed.as_ref(), WASM_EXPORT_ABI, &[], &config);
             match abi_res {
@@ -1516,23 +1544,35 @@ impl WasmDynamicManager {
         source_label: &str,
     ) -> Result<u64, WasmDynamicError> {
         let scope_key: String = scope.key();
-        let (config, next_tel): (WasmSandboxConfig, WasmDynamicTelemetry) = {
+        let (config, next_tel): (WasmSandboxConfig, Option<WasmDynamicTelemetry>) = {
             let Self { inner, .. } = self;
             let mut guard: RefMut<'_, WasmDynamicManagerState> =
                 inner.try_borrow_mut().map_err(|_| {
                     WasmDynamicError::ExecutionTrap(WASM_ERR_MANAGER_BORROW.to_string())
                 })?;
-            let _: &mut WasmLoadState = guard
-                .load_states
-                .entry(scope_key.clone())
-                .or_insert(WasmLoadState::Idle);
+            if !guard.load_states.contains_key(scope_key.as_str()) {
+                let _: Option<WasmLoadState> = guard
+                    .load_states
+                    .insert(scope_key.clone(), WasmLoadState::Idle);
+            }
             guard.next_request_id = guard.next_request_id.saturating_add(1);
             let id: u64 = guard.next_request_id;
-            let _: Option<u64> = guard.active_request_ids.insert(scope_key.clone(), id);
+            if let Some(slot) = guard.active_request_ids.get_mut(scope_key.as_str()) {
+                *slot = id;
+            } else {
+                let _: Option<u64> = guard.active_request_ids.insert(scope_key.clone(), id);
+            }
             guard.telemetry.downloads_started = guard.telemetry.downloads_started.saturating_add(1);
-            (guard.config, guard.telemetry)
+            let notify_tel: Option<WasmDynamicTelemetry> = if guard.change_listeners.is_empty() {
+                None
+            } else {
+                Some(guard.telemetry)
+            };
+            (guard.config, notify_tel)
         };
-        self.notify_changes(&[WasmManagerChange::Telemetry(next_tel)]);
+        if let Some(tel) = next_tel {
+            self.notify_changes(&[WasmManagerChange::Telemetry(tel)]);
+        }
         if self.has_change_listeners() {
             self.set_scope_state(&scope_key, WasmLoadState::Verifying);
         }
@@ -1564,17 +1604,17 @@ impl WasmDynamicManager {
             request.get_url().as_str(),
             computed_checksum,
         );
-        let parsed: Rc<WasmParsedModule> = match cached_module {
-            Some(hit) => hit,
+        let (parsed, abi_preverified): (Rc<WasmParsedModule>, bool) = match cached_module {
+            Some(hit) => (hit, true),
             None => match parse_wasm_binary(&wasm_bytes, &config) {
-                Ok(module) => Rc::new(module),
+                Ok(module) => (Rc::new(module), false),
                 Err(err) => {
                     self.record_failure(&scope, &err);
                     return Err(err);
                 }
             },
         };
-        if parsed.get_exports().contains_key(WASM_EXPORT_ABI) {
+        if !abi_preverified && parsed.get_exports().contains_key(WASM_EXPORT_ABI) {
             let abi_res: Result<WasmExecutionOutput, WasmDynamicError> =
                 execute_wasm_export(parsed.as_ref(), WASM_EXPORT_ABI, &[], &config);
             match abi_res {
@@ -1764,7 +1804,11 @@ impl WasmDynamicManager {
                 }
             }
             guard.telemetry.events_handled = guard.telemetry.events_handled.saturating_add(1);
-            Some(guard.telemetry)
+            if guard.change_listeners.is_empty() {
+                None
+            } else {
+                Some(guard.telemetry)
+            }
         } else {
             None
         };
@@ -2140,8 +2184,13 @@ impl WasmDynamicManager {
         }
         guard
             .parsed_cache
-            .get(&(url.to_string(), checksum))
-            .map(Rc::clone)
+            .get(url)
+            .and_then(|bucket: &Vec<(u64, Rc<WasmParsedModule>)>| {
+                bucket
+                    .iter()
+                    .find(|(cs, _): &&(u64, Rc<WasmParsedModule>)| *cs == checksum)
+                    .map(|(_, module): &(u64, Rc<WasmParsedModule>)| Rc::clone(module))
+            })
     }
 
     /// Executes the download with exponential retry on transient failures and zero-clone verified offline cache fallback.
@@ -2355,10 +2404,11 @@ impl WasmDynamicManager {
             from_cache,
             fuel_used,
         };
-        let mut changes: Vec<WasmManagerChange> = Vec::with_capacity(4);
+        let mut changes: Vec<WasmManagerChange> = Vec::new();
         {
             let Self { inner, .. } = self;
             if let Ok(mut guard) = inner.try_borrow_mut() {
+                let has_listeners: bool = !guard.change_listeners.is_empty();
                 let cache_key: &str = request.resolved_cache_key();
                 let same_cached: bool =
                     guard
@@ -2382,52 +2432,91 @@ impl WasmDynamicManager {
                         Rc::clone(&parsed),
                         fetched_etag,
                     );
-                    let _: Option<WasmCachedEntry> =
-                        guard.cache.insert(cache_key.to_string(), cache_entry);
-                    let _: Option<Rc<WasmParsedModule>> = guard
-                        .parsed_cache
-                        .insert((request.get_url().clone(), checksum), parsed);
+                    if let Some(slot) = guard.cache.get_mut(cache_key) {
+                        *slot = cache_entry;
+                    } else {
+                        let _: Option<WasmCachedEntry> =
+                            guard.cache.insert(cache_key.to_string(), cache_entry);
+                    }
+                    let url_str: &str = request.get_url().as_str();
+                    if let Some(bucket) = guard.parsed_cache.get_mut(url_str) {
+                        if let Some((_, existing_mod)) = bucket
+                            .iter_mut()
+                            .find(|(cs, _): &&mut (u64, Rc<WasmParsedModule>)| *cs == checksum)
+                        {
+                            *existing_mod = parsed;
+                        } else {
+                            bucket.push((checksum, parsed));
+                        }
+                    } else {
+                        let _: Option<Vec<(u64, Rc<WasmParsedModule>)>> = guard
+                            .parsed_cache
+                            .insert(request.get_url().clone(), vec![(checksum, parsed)]);
+                    }
                 }
                 match request.get_scope() {
                     WasmDynamicScope::Partial { slot_id } => {
-                        guard
-                            .partial_stacks
-                            .entry(slot_id.clone())
-                            .or_default()
-                            .push(snap);
+                        if let Some(stack) = guard.partial_stacks.get_mut(slot_id.as_str()) {
+                            stack.push(snap);
+                        } else {
+                            let _: Option<Vec<WasmMountedSnapshot>> =
+                                guard.partial_stacks.insert(slot_id.clone(), vec![snap]);
+                        }
                     }
                     WasmDynamicScope::Page { route } => {
-                        guard
-                            .page_stacks
-                            .entry(route.clone())
-                            .or_default()
-                            .push(snap);
+                        if let Some(stack) = guard.page_stacks.get_mut(route.as_str()) {
+                            stack.push(snap);
+                        } else {
+                            let _: Option<Vec<WasmMountedSnapshot>> =
+                                guard.page_stacks.insert(route.clone(), vec![snap]);
+                        }
                     }
                     WasmDynamicScope::Global => {
                         guard.global_stack.push(snap);
                         if guard.global_version != ver {
                             guard.global_version = ver;
-                            changes.push(WasmManagerChange::GlobalVersion(ver));
+                            if has_listeners {
+                                changes.push(WasmManagerChange::GlobalVersion(ver));
+                            }
                         }
                     }
                 }
                 if guard.last_logs != logs {
-                    guard.last_logs = logs.clone();
-                    changes.push(WasmManagerChange::LastLogs(logs));
+                    if has_listeners {
+                        guard.last_logs = logs.clone();
+                        changes.push(WasmManagerChange::LastLogs(logs));
+                    } else {
+                        guard.last_logs = logs;
+                    }
                 }
                 guard.telemetry.downloads_succeeded =
                     guard.telemetry.downloads_succeeded.saturating_add(1);
-                changes.push(WasmManagerChange::Telemetry(guard.telemetry));
-                let _: Option<WasmLoadState> = guard
-                    .load_states
-                    .insert(scope_key.to_string(), mounted_state.clone());
-                changes.push(WasmManagerChange::ScopeState {
-                    scope_key: scope_key.to_string(),
-                    state: mounted_state,
-                });
+                if has_listeners {
+                    changes.push(WasmManagerChange::Telemetry(guard.telemetry));
+                    let stored_state: WasmLoadState = mounted_state.clone();
+                    if let Some(slot) = guard.load_states.get_mut(scope_key) {
+                        *slot = stored_state;
+                    } else {
+                        let _: Option<WasmLoadState> = guard
+                            .load_states
+                            .insert(scope_key.to_string(), stored_state);
+                    }
+                    changes.push(WasmManagerChange::ScopeState {
+                        scope_key: scope_key.to_string(),
+                        state: mounted_state,
+                    });
+                } else if let Some(slot) = guard.load_states.get_mut(scope_key) {
+                    *slot = mounted_state;
+                } else {
+                    let _: Option<WasmLoadState> = guard
+                        .load_states
+                        .insert(scope_key.to_string(), mounted_state);
+                }
             }
         }
-        self.notify_changes(&changes);
+        if !changes.is_empty() {
+            self.notify_changes(&changes);
+        }
         Ok(ver)
     }
 
@@ -2440,10 +2529,11 @@ impl WasmDynamicManager {
     /// - `&WasmDynamicError` - Typed error.
     fn record_failure(&self, scope: &WasmDynamicScope, err: &WasmDynamicError) {
         let scope_key: String = scope.key();
-        let mut changes: Vec<WasmManagerChange> = Vec::with_capacity(2);
+        let mut changes: Vec<WasmManagerChange> = Vec::new();
         {
             let Self { inner, .. } = self;
             if let Ok(mut guard) = inner.try_borrow_mut() {
+                let has_listeners: bool = !guard.change_listeners.is_empty();
                 match err {
                     WasmDynamicError::OutOfFuel { .. } => {
                         guard.telemetry.fuel_exhaustions_caught =
@@ -2495,17 +2585,25 @@ impl WasmDynamicManager {
                 } else {
                     WasmLoadState::Failed(err.clone())
                 };
-                let _: Option<WasmLoadState> = guard
-                    .load_states
-                    .insert(scope_key.clone(), next_state.clone());
-                changes.push(WasmManagerChange::Telemetry(guard.telemetry));
-                changes.push(WasmManagerChange::ScopeState {
-                    scope_key,
-                    state: next_state,
-                });
+                if has_listeners {
+                    let _: Option<WasmLoadState> = guard
+                        .load_states
+                        .insert(scope_key.clone(), next_state.clone());
+                    changes.push(WasmManagerChange::Telemetry(guard.telemetry));
+                    changes.push(WasmManagerChange::ScopeState {
+                        scope_key,
+                        state: next_state,
+                    });
+                } else if let Some(slot) = guard.load_states.get_mut(scope_key.as_str()) {
+                    *slot = next_state;
+                } else {
+                    let _: Option<WasmLoadState> = guard.load_states.insert(scope_key, next_state);
+                }
             }
         }
-        self.notify_changes(&changes);
+        if !changes.is_empty() {
+            self.notify_changes(&changes);
+        }
     }
 }
 

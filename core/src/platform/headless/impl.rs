@@ -24,6 +24,7 @@ impl Default for HeadlessPlatform {
             active_present_mode: PresentMode::VSync,
             storage: PlatformStorageHandle::in_memory(),
             last_a11y_tree: None,
+            a11y_sync_enabled: false,
             a11y_announcements: Vec::new(),
             a11y_preferences: A11yPreferences::default(),
             pending_a11y_actions: Vec::new(),
@@ -61,6 +62,7 @@ impl HeadlessPlatform {
     /// - `NodeId` - Target scene node identifier.
     /// - `A11yAction` - Semantic accessibility action to enqueue.
     pub fn inject_a11y_action(&mut self, target: NodeId, action: A11yAction) {
+        self.set_a11y_sync_enabled(true);
         self.get_mut_pending_a11y_actions()
             .push(A11yActionRequest::new(target, action));
     }
@@ -77,7 +79,7 @@ impl HeadlessPlatform {
     #[must_use]
     pub fn last_a11y_tree_snapshot(&self) -> Option<&A11yTree> {
         let Self { last_a11y_tree, .. } = self;
-        last_a11y_tree.as_ref()
+        last_a11y_tree.as_deref()
     }
 
     /// Drains all recorded live accessibility announcements for test assertions.
@@ -585,6 +587,19 @@ impl PlatformBackend for HeadlessPlatform {
         }
     }
 
+    /// Returns whether headless accessibility tree synchronization has been enabled or a simulated screen reader is active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Headless platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when per-frame accessibility snapshots should be recorded.
+    fn a11y_consumer_active(&self) -> bool {
+        self.get_a11y_sync_enabled() || self.get_a11y_preferences().get_screen_reader_active()
+    }
+
     /// Records the latest compiled accessibility snapshot on this headless test backend.
     ///
     /// # Arguments
@@ -595,7 +610,7 @@ impl PlatformBackend for HeadlessPlatform {
     /// - `&A11yTreeDiff` - Incremental diff payload.
     fn sync_accessibility(&mut self, _id: WindowId, tree: &A11yTree, _diff: &A11yTreeDiff) {
         let Self { last_a11y_tree, .. } = self;
-        *last_a11y_tree = Some(tree.clone());
+        *last_a11y_tree = Some(Arc::new(tree.clone()));
     }
 
     /// Appends a live accessibility announcement to the headless announcement log.

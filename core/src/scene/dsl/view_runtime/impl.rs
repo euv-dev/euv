@@ -22,6 +22,24 @@ impl NodeInitPatch {
 
 /// Static associated API wrappers on `NodeInitPatch`.
 impl NodeInitPatch {
+    /// Runs `operation` under a single outer `SceneTree` write borrow when mounting in an ambient `Context`.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - View subtree mount closure.
+    ///
+    /// # Returns
+    ///
+    /// - `ReturnValue` - Value produced by `operation`.
+    #[must_use]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    pub fn with_active_mount_batch<CallbackFn, ReturnValue>(operation: CallbackFn) -> ReturnValue
+    where
+        CallbackFn: FnOnce() -> ReturnValue,
+    {
+        with_active_mount_batch(operation)
+    }
+
     /// Mounts a `view` container node with `Style::default()` in one monomorphic call.
     ///
     /// # Returns
@@ -218,6 +236,22 @@ impl NodeInitPatch {
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub fn mount_text_str(content: &str, style: Style) -> NodeId {
         mount_text_str(content, style)
+    }
+
+    /// Mounts a static `text` node with `style` consuming an already-owned `String` without cloning.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Owned UTF-8 text content.
+    /// - `Style` - Text style.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Created text node handle.
+    #[must_use]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    pub fn mount_text_owned(content: String, style: Style) -> NodeId {
+        mount_text_owned(content, style)
     }
 
     /// Mounts an `input` leaf node from `state` and `style` in one monomorphic call.

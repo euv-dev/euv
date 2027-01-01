@@ -13,6 +13,10 @@ pub type ReleaseHttpHandler = Arc<
 #[cfg(target_arch = "wasm32")]
 pub(crate) type WebUpdateEventQueue = Rc<RefCell<Vec<ReleaseUpdateEvent>>>;
 
+/// Finalization callback invoked once browser update download verification completes.
+#[cfg(target_arch = "wasm32")]
+pub(crate) type WebUpdateFinalEmit = Box<dyn FnOnce(Vec<u8>, bool, &WebUpdateEventQueue)>;
+
 /// Active warm LKG rollback metadata `(version, sha256, source, version_history)`.
 pub(crate) type WarmLkgRollbackInfo = (String, String, String, Vec<GuestVersionHistoryEntry>);
 

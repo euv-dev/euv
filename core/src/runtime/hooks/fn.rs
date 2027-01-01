@@ -115,6 +115,19 @@ where
     (owner_tag, cleanup, value)
 }
 
+/// Disposes an attached reactive owner scope identified by `tag` via the active runtime bridge.
+///
+/// # Arguments
+///
+/// - `u64` - Raw owner scope tag captured from a disposed scene node.
+#[inline(always)]
+pub(crate) fn core_dispose_owner_tag(tag: u64) {
+    let hooks: CoreRuntimeHooks = core_active_runtime_hooks();
+    if let Some(hook) = hooks.get_dispose_owner_tag() {
+        hook(tag);
+    }
+}
+
 /// Freezes all currently unfrozen owner tags in `tags` via the attached runtime bridge.
 ///
 /// # Arguments

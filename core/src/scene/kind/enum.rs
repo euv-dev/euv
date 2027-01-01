@@ -18,12 +18,12 @@ pub enum NodeKind {
     View,
     /// Text run node carrying UTF-8 content.
     Text(String),
-    /// Decoded bitmap image node.
-    Image(ImageBuffer),
+    /// Decoded bitmap image node carrying shared zero-copy RGBA8 pixel storage out-of-line to keep `SceneNode` compact.
+    Image(Box<ImageBuffer>),
     /// Custom vector/2D canvas surface invoking a draw callback with its caching policy.
     Canvas(CanvasCaching),
-    /// Editable text input node with caret and IME support.
-    Input(InputNodeState),
+    /// Editable text input node with caret and IME support stored out-of-line to keep `SceneNode` compact.
+    Input(Box<InputNodeState>),
     /// Clipped scrollable container node.
     ScrollView,
     /// Overlay layer rendered above normal document flow.

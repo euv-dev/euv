@@ -276,15 +276,22 @@ impl OceanSurface3D {
     pub fn sample_world_xz(&self, world_x: f32, world_z: f32) -> OceanSurfaceSample {
         let safe_wx: f32 = ocean_sanitize_f32(world_x, 0.0);
         let safe_wz: f32 = ocean_sanitize_f32(world_z, 0.0);
+        let config: OceanConfig = self.get_config();
+        let prepared: Vec<PreparedGerstnerWave> = prepare_gerstner_waves(
+            self.get_waves(),
+            config.get_gravity_mps2(),
+            self.get_sim_time_secs(),
+        );
         let mut guess_x: f32 = safe_wx;
         let mut guess_z: f32 = safe_wz;
-        let mut sample: OceanSurfaceSample = self.sample_parametric(guess_x, guess_z);
+        let mut sample: OceanSurfaceSample =
+            evaluate_gerstner_prepared(prepared.as_slice(), config, guess_x, guess_z);
         for _iter in 0..OCEAN_INVERSE_ITERS {
             let err_x: f32 = sample.get_displaced_position().get_x() - safe_wx;
             let err_z: f32 = sample.get_displaced_position().get_z() - safe_wz;
             guess_x -= err_x;
             guess_z -= err_z;
-            sample = self.sample_parametric(guess_x, guess_z);
+            sample = evaluate_gerstner_prepared(prepared.as_slice(), config, guess_x, guess_z);
         }
         sample
     }
@@ -421,6 +428,21 @@ impl OceanSurface3D {
         let falloff: f32 = ocean_sanitize_f32(desc.get_lod_radial_falloff(), 0.0).clamp(0.0, 2.5);
         let center: Vec2 = desc.get_center_xz();
         let seabed_y: f32 = ocean_sanitize_f32(desc.get_seabed_y(), -14.0);
+        let config: OceanConfig = self.get_config();
+        let prepared: Vec<PreparedGerstnerWave> = prepare_gerstner_waves(
+            self.get_waves(),
+            config.get_gravity_mps2(),
+            self.get_sim_time_secs(),
+        );
+        let mut x_coords: Vec<f32> = Vec::with_capacity(verts_x);
+        let mut u_fracs: Vec<f32> = Vec::with_capacity(verts_x);
+        for ix in 0..verts_x {
+            let u_frac: f32 = ix as f32 / sub_x as f32;
+            let nx_lin: f32 = u_frac * 2.0 - 1.0;
+            let nx_lod: f32 = nx_lin.signum() * nx_lin.abs().powf(1.0 + falloff);
+            u_fracs.push(u_frac);
+            x_coords.push(center.get_x() + nx_lod * half_x);
+        }
         let mut vertices: Vec<Vertex3D> = Vec::with_capacity(verts_x * verts_z);
         for iz in 0..verts_z {
             let v_frac: f32 = iz as f32 / sub_z as f32;
@@ -428,11 +450,10 @@ impl OceanSurface3D {
             let nz_lod: f32 = nz_lin.signum() * nz_lin.abs().powf(1.0 + falloff);
             let coord_z: f32 = center.get_y() + nz_lod * half_z;
             for ix in 0..verts_x {
-                let u_frac: f32 = ix as f32 / sub_x as f32;
-                let nx_lin: f32 = u_frac * 2.0 - 1.0;
-                let nx_lod: f32 = nx_lin.signum() * nx_lin.abs().powf(1.0 + falloff);
-                let coord_x: f32 = center.get_x() + nx_lod * half_x;
-                let sample: OceanSurfaceSample = self.sample_parametric(coord_x, coord_z);
+                let u_frac: f32 = u_fracs[ix];
+                let coord_x: f32 = x_coords[ix];
+                let sample: OceanSurfaceSample =
+                    evaluate_gerstner_prepared(prepared.as_slice(), config, coord_x, coord_z);
                 let tan: Vec3 = sample.get_tangent_x().normalize();
                 let depth: f32 = (sample.get_displaced_position().get_y() - seabed_y).max(0.0);
                 let optical: OceanOpticalSample = self.evaluate_optics(

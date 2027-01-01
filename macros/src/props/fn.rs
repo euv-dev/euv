@@ -49,7 +49,7 @@ pub(crate) fn expand_props_derive(input: DeriveInput) -> proc_macro2::TokenStrea
             let setter_tokens: proc_macro2::TokenStream = if is_string_type(field_type) {
                 quote_spanned! {field_name.span()=>
                     #[must_use]
-                    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+                    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
                     pub fn #field_name<StringValue>(mut self, value: StringValue) -> Self
                     where
                         StringValue: ::core::convert::Into<::std::string::String>,
@@ -61,7 +61,7 @@ pub(crate) fn expand_props_derive(input: DeriveInput) -> proc_macro2::TokenStrea
             } else if is_option_style_type(field_type) {
                 quote_spanned! {field_name.span()=>
                     #[must_use]
-                    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+                    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
                     pub fn #field_name<StyleValue>(mut self, value: StyleValue) -> Self
                     where
                         StyleValue: ::core::convert::Into<#field_type>,
@@ -73,7 +73,7 @@ pub(crate) fn expand_props_derive(input: DeriveInput) -> proc_macro2::TokenStrea
             } else {
                 quote_spanned! {field_name.span()=>
                     #[must_use]
-                    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+                    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
                     pub fn #field_name(mut self, value: #field_type) -> Self {
                         self.#field_name = value;
                         self
@@ -97,7 +97,7 @@ pub(crate) fn expand_props_derive(input: DeriveInput) -> proc_macro2::TokenStrea
     /// Implements `impl #impl_generics ::euv::ComponentProps for #struct_ident #ty_generics #where_clause`.
             impl #impl_generics ::euv::ComponentProps for #struct_ident #ty_generics #where_clause {
     /// Implements the `init_props` operation on [`Self`].
-                #[cfg_attr(not(target_arch = "wasm32"), inline)]
+                #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
                 fn init_props() -> Self {
                     Self {
                         #(#init_fields),*

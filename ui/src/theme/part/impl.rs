@@ -1,5 +1,83 @@
 use super::*;
 
+/// Bitmask helpers mapping each `EuvUiPart` slot to its presence bit inside `EuvPartStyles::mask`.
+impl EuvUiPart {
+    /// Returns the single-bit mask identifying this sub-part slot inside `EuvPartStyles::mask`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Semantic sub-part slot.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Single-bit presence mask (`1u64 << bit`).
+    #[inline(always)]
+    #[must_use]
+    pub(crate) const fn bit_mask(self) -> u64 {
+        let bit: u32 = match self {
+            Self::Root => 0,
+            Self::Container => 1,
+            Self::Header => 2,
+            Self::Title => 3,
+            Self::Subtitle => 4,
+            Self::Description => 5,
+            Self::Body => 6,
+            Self::Content => 7,
+            Self::Footer => 8,
+            Self::Label => 9,
+            Self::Text => 10,
+            Self::Icon => 11,
+            Self::Leading => 12,
+            Self::Trailing => 13,
+            Self::Prefix => 14,
+            Self::Suffix => 15,
+            Self::Trigger => 16,
+            Self::Input => 17,
+            Self::Placeholder => 18,
+            Self::Track => 19,
+            Self::Thumb => 20,
+            Self::Fill => 21,
+            Self::Indicator => 22,
+            Self::Handle => 23,
+            Self::Overlay => 24,
+            Self::Backdrop => 25,
+            Self::Panel => 26,
+            Self::Dialog => 27,
+            Self::Menu => 28,
+            Self::Popover => 29,
+            Self::List => 30,
+            Self::Group => 31,
+            Self::Row => 32,
+            Self::Cell => 33,
+            Self::Column => 34,
+            Self::Item => 35,
+            Self::ActiveItem => 36,
+            Self::ItemHover => 37,
+            Self::Badge => 38,
+            Self::Tag => 39,
+            Self::Avatar => 40,
+            Self::CloseButton => 41,
+            Self::Action => 42,
+            Self::Actions => 43,
+            Self::Toolbar => 44,
+            Self::Sidebar => 45,
+            Self::Separator => 46,
+            Self::Divider => 47,
+            Self::LineNumber => 48,
+            Self::Code => 49,
+            Self::Quote => 50,
+            Self::Link => 51,
+            Self::Tooltip => 52,
+            Self::Empty => 53,
+            Self::Error => 54,
+            Self::Helper => 55,
+            Self::FocusRing => 56,
+            Self::Custom(_) => 63,
+        };
+        1_u64 << bit
+    }
+}
+
 /// Fluent sub-part style collection and reactive visual override helpers for `EuvPartStyles`.
 impl EuvPartStyles {
     /// Creates an empty `EuvPartStyles` map with zero heap allocation.
@@ -7,10 +85,12 @@ impl EuvPartStyles {
     /// # Returns
     ///
     /// - `Self` - Empty sub-part style map.
+    #[inline(always)]
     #[must_use]
     pub const fn new() -> Self {
         Self {
             entries: Vec::new(),
+            mask: 0,
         }
     }
 
@@ -43,6 +123,9 @@ impl EuvPartStyles {
     ///
     /// - `&mut Self` - Mutable sub-part style map reference for chaining.
     pub fn set(&mut self, part: EuvUiPart, style: Style) -> &mut Self {
+        let bit: u64 = part.bit_mask();
+        let next_mask: u64 = self.get_mask() | bit;
+        let _: &mut Self = self.set_mask(next_mask);
         let entries: &mut Vec<(EuvUiPart, Style)> = self.get_mut_entries();
         if let Some((_, existing)) = entries
             .iter_mut()
@@ -65,8 +148,12 @@ impl EuvPartStyles {
     /// # Returns
     ///
     /// - `Option<Style>` - Configured override style for `part`, or `None`.
+    #[inline(always)]
     #[must_use]
     pub fn get(&self, part: EuvUiPart) -> Option<Style> {
+        if (self.get_mask() & part.bit_mask()) == 0 {
+            return None;
+        }
         self.get_entries()
             .iter()
             .find(|(slot, _): &&(EuvUiPart, Style)| *slot == part)
@@ -82,9 +169,10 @@ impl EuvPartStyles {
     /// # Returns
     ///
     /// - `bool` - `true` when zero entries exist.
+    #[inline(always)]
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.get_entries().is_empty()
+        self.get_mask() == 0
     }
 
     /// Applies any configured override for `part` on top of `base`.
@@ -98,8 +186,12 @@ impl EuvPartStyles {
     /// # Returns
     ///
     /// - `Style` - Merged style with `part` overrides applied when present.
+    #[inline(always)]
     #[must_use]
     pub fn apply(&self, part: EuvUiPart, base: Style) -> Style {
+        if (self.get_mask() & part.bit_mask()) == 0 {
+            return base;
+        }
         base.with_overrides(self.get(part))
     }
 
@@ -114,10 +206,14 @@ impl EuvPartStyles {
     /// # Returns
     ///
     /// - `Style` - Combined root style.
+    #[inline(always)]
     #[must_use]
     pub fn apply_root(&self, base: Style, root_override: Option<Style>) -> Style {
-        self.apply(EuvUiPart::Root, base)
-            .with_overrides(root_override)
+        let with_part: Style = self.apply(EuvUiPart::Root, base);
+        if root_override.is_none() {
+            return with_part;
+        }
+        with_part.with_overrides(root_override)
     }
 
     /// Merges all entries from `other` on top of `self` and returns the combined map.

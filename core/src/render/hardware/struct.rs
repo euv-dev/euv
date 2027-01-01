@@ -330,6 +330,11 @@ pub struct HardwareRenderer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) line_glyphs_scratch: Vec<(LineGlyphSlot, f32, i16, u16)>,
+    /// Reusable BiDi/complex visual cluster scratch buffer eliminating per-`TextRun` heap allocations.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) visual_clusters_scratch: Vec<(usize, usize, usize, usize, bool, f32)>,
     /// Reusable RGBA conversion scratch buffer eliminating per-frame heap allocations during color-glyph atlas uploads.
     #[get(skip)]
     #[get_mut(skip)]

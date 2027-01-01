@@ -35,6 +35,21 @@ pub struct DoubleBufferedSnapshot<TextValue> {
     /// Whether `prev_state` represents a valid prior simulation step distinct from `curr_state`.
     #[get(type(copy))]
     pub(crate) has_prev: bool,
+    /// Simulation tick currently materialized inside `interp_scratch`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cached_tick: u64,
+    /// IEEE-754 bit pattern of the effective interpolation alpha materialized inside `interp_scratch`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cached_alpha_bits: u32,
+    /// Whether `interp_scratch` holds an up-to-date snapshot for `(cached_tick, cached_alpha_bits)`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cached_valid: bool,
 }
 
 /// Immutable 2D entity pose captured for render-time interpolation with teleport and spawn guards.

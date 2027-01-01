@@ -132,14 +132,13 @@ impl Scope {
         id
     }
 
-    /// Disposes this scope, all child scopes, owned reactive nodes, and executes all registered cleanups.
+    /// Disposes scope `id`, all child scopes, owned reactive nodes, and executes all registered cleanups.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Scope handle to dispose.
+    /// - `ScopeId` - Scope arena identifier to dispose.
     #[inline]
-    pub fn dispose(&self) {
-        let id: ScopeId = self.id();
+    pub fn dispose_id(id: ScopeId) {
         let cleanups: Vec<Box<dyn FnOnce()>> = with_runtime(
             |runtime_ref: &mut ReactiveRuntime| runtime_ref.dispose_scope_collect(id),
             Vec::new(),
@@ -149,6 +148,16 @@ impl Scope {
                 report_host_cleanup_fault(err_msg);
             }
         }
+    }
+
+    /// Disposes this scope, all child scopes, owned reactive nodes, and executes all registered cleanups.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scope handle to dispose.
+    #[inline]
+    pub fn dispose(&self) {
+        Self::dispose_id(self.id());
     }
 
     /// Freezes all effects owned by this scope and its descendant scopes while tracking cross-page signal dirtiness.

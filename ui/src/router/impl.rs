@@ -1146,6 +1146,7 @@ impl EuvRouterOutlet {
             activations: if as_preview { 0 } else { 1 },
             page_id,
             has_lifecycle,
+            last_host_size: Size::default(),
         }
     }
 }
@@ -1250,6 +1251,9 @@ impl EuvRouterOutlet {
             Rc::new(RefCell::new(None));
         let released_drag_cell: Rc<RefCell<Option<EuvDragPreviewState>>> =
             Rc::new(RefCell::new(None));
+        let has_stray_siblings: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let has_stray_drag: Rc<Cell<bool>> = Rc::clone(&has_stray_siblings);
+        let has_stray_route: Rc<Cell<bool>> = Rc::clone(&has_stray_siblings);
         let cache_cleanup: Rc<RefCell<HashMap<String, EuvCachedPage>>> = Rc::clone(&cache);
         let cache_pad: Rc<RefCell<HashMap<String, EuvCachedPage>>> = Rc::clone(&cache);
         let cache_drag: Rc<RefCell<HashMap<String, EuvCachedPage>>> = Rc::clone(&cache);
@@ -1699,6 +1703,7 @@ impl EuvRouterOutlet {
                             width: width_val,
                         });
                     }
+                    has_stray_drag.set(true);
                 } else if let Some(released) = drag_preview_cell.try_borrow_mut().ok().and_then(
                     |mut green_val_next: RefMut<'_, Option<EuvDragPreviewState>>| {
                         green_val_next.take()
@@ -2019,7 +2024,10 @@ impl EuvRouterOutlet {
                         None
                     };
                     let theme_changed: bool = prev_tok_opt != cur_tokens;
-                    mount_env.ctx.emit_subtree_disappear(prev_entry.wrapper);
+                    let has_sys_hooks: bool = SystemEventSubscription::has_any_hooks();
+                    if prev_entry.has_lifecycle || has_sys_hooks {
+                        mount_env.ctx.emit_subtree_disappear(prev_entry.wrapper);
+                    }
                     if prev_entry.retention == PageRetention::Freeze {
                         prev_entry.scope.freeze();
                     }
@@ -2027,6 +2035,7 @@ impl EuvRouterOutlet {
                         prev_obs,
                         page_obs,
                         prev_scroll,
+                        host_size,
                     } = scene.with_write(
                         |tree: &mut SceneTree| {
                             let has_trans: bool = tree.has_active_transitions();
@@ -2170,10 +2179,7 @@ impl EuvRouterOutlet {
                                             .set_opacity(1.0)
                                             .set_transform(Transform2D::default());
                                     }
-                                    tree.mark_dirty(
-                                        prev_entry.wrapper,
-                                        (DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT) | DIRTY_PAINT,
-                                    );
+                                    tree.mark_dirty(prev_entry.wrapper, DIRTY_LAYOUT | DIRTY_PAINT);
                                     obs
                                 } else {
                                     if has_trans {
@@ -2253,37 +2259,57 @@ impl EuvRouterOutlet {
                                     .set_transform(Transform2D::default());
                             }
                             let _: bool = theme_changed;
-                            let siblings: Vec<NodeId> = tree.children_vec(host);
-                            for sib_id in siblings.into_iter() {
-                                if sib_id != hit.wrapper && sib_id != prev_entry.wrapper {
-                                    tree.cancel_subtree_transitions(sib_id);
-                                    if let Some(sib_node) = tree.get_node_mut(sib_id) {
-                                        let st: &mut Style = sib_node.get_mut_style();
-                                        if st.get_layout().get_display() != Display::None {
-                                            st.get_mut_layout()
-                                                .set_display(Display::None)
-                                                .set_position(Position::Relative)
-                                                .set_top(None)
-                                                .set_right(None)
-                                                .set_bottom(None)
-                                                .set_left(None)
-                                                .set_z_index(0);
-                                            st.get_mut_paint()
-                                                .set_pointer_events(PointerEvents::None)
-                                                .set_opacity(1.0)
-                                                .set_transform(Transform2D::default());
-                                            tree.mark_dirty(
-                                                sib_id,
-                                                (DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT) | DIRTY_PAINT,
-                                            );
+                            if has_stray_route.get()
+                                || active_drag_opt.is_some()
+                                || use_mobile_slide
+                            {
+                                let mut cur_sib: Option<NodeId> = tree.first_child(host);
+                                while let Some(sib_id) = cur_sib {
+                                    let next_sib: Option<NodeId> = tree.next_sibling(sib_id);
+                                    if sib_id != hit.wrapper && sib_id != prev_entry.wrapper {
+                                        if has_trans {
+                                            tree.cancel_subtree_transitions(sib_id);
+                                        }
+                                        if let Some(sib_node) = tree.get_node_mut(sib_id) {
+                                            let st: &mut Style = sib_node.get_mut_style();
+                                            if st.get_layout().get_display() != Display::None {
+                                                st.get_mut_layout()
+                                                    .set_display(Display::None)
+                                                    .set_position(Position::Relative)
+                                                    .set_top(None)
+                                                    .set_right(None)
+                                                    .set_bottom(None)
+                                                    .set_left(None)
+                                                    .set_z_index(0);
+                                                st.get_mut_paint()
+                                                    .set_pointer_events(PointerEvents::None)
+                                                    .set_opacity(1.0)
+                                                    .set_transform(Transform2D::default());
+                                                tree.mark_dirty(sib_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                                            }
                                         }
                                     }
+                                    cur_sib = next_sib;
                                 }
+                                has_stray_route.set(use_mobile_slide);
                             }
-                            tree.mark_dirty(
-                                hit.wrapper,
-                                (DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT) | DIRTY_PAINT,
-                            );
+                            let cur_host_size: Size = tree
+                                .get_node(host)
+                                .map(|host_node: &SceneNode| {
+                                    let b: Rect = host_node.get_layout_box().get_bounds();
+                                    Size::new(b.get_width(), b.get_height())
+                                })
+                                .unwrap_or_default();
+                            let hit_same_size: bool = !theme_changed
+                                && hit.last_host_size == cur_host_size
+                                && cur_host_size.get_width() > 0.0
+                                && cur_host_size.get_height() > 0.0;
+                            let hit_dirty: u16 = if hit_same_size {
+                                DIRTY_LAYOUT | DIRTY_PAINT
+                            } else {
+                                (DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT) | DIRTY_PAINT
+                            };
+                            tree.mark_dirty(hit.wrapper, hit_dirty);
                             if let Ok(mut reg) = router.get_retained_layers().try_borrow_mut() {
                                 let _: Option<RetainedScrollLayer> =
                                     reg.restore_page_state(tree, &active_path);
@@ -2347,6 +2373,7 @@ impl EuvRouterOutlet {
                                 prev_obs: leaving_obs,
                                 page_obs: entering_obs,
                                 prev_scroll: prev_off,
+                                host_size: cur_host_size,
                             }
                         },
                         EuvFusedSwapState::default(),
@@ -2388,6 +2415,9 @@ impl EuvRouterOutlet {
                             entry.applied_tokens = new_t;
                             entry.has_applied_tokens = true;
                         }
+                        if host_size.get_width() > 0.0 && host_size.get_height() > 0.0 {
+                            entry.last_host_size = host_size;
+                        }
                         entry.phase = LifecyclePhase::Active;
                         entry.activations = entry.activations.saturating_add(1);
                     }
@@ -2401,7 +2431,9 @@ impl EuvRouterOutlet {
                     if !page_obs.is_empty() {
                         PageLifecycleEntry::dispatch_activate(&page_obs);
                     }
-                    mount_env.ctx.emit_subtree_appear(hit.wrapper);
+                    if hit.has_lifecycle || has_sys_hooks {
+                        mount_env.ctx.emit_subtree_appear(hit.wrapper);
+                    }
                     if let Ok(mut active_slot) = active_key_cell.try_borrow_mut() {
                         *active_slot = Some(active_path);
                     }

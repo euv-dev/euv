@@ -19,6 +19,21 @@ pub(crate) fn concentric_radius(outer: f32, inset: f32) -> f32 {
     }
 }
 
+/// Builds the 256-entry compile-time sRGB-to-linear lookup table for O(1) WCAG luminance evaluation.
+///
+/// # Returns
+///
+/// - `[f32; 256]` - Exact linear-light intensities indexed by 8-bit sRGB channel value.
+pub(crate) const fn build_srgb_to_linear_lut() -> [f32; 256] {
+    let mut table: [f32; 256] = [0.0; 256];
+    let mut idx: usize = 0;
+    while idx < 256 {
+        table[idx] = srgb_channel_to_linear(idx as u8);
+        idx += 1;
+    }
+    table
+}
+
 /// Converts one 8-bit sRGB channel into linear-light intensity (WCAG 2.1) using pure `const fn` arithmetic.
 ///
 /// # Arguments
@@ -92,7 +107,7 @@ pub(crate) const fn contrast_ratio_hex(lhs: u32, rhs: u32) -> f32 {
     }
 }
 
-/// Computes the WCAG 2.1 relative luminance of an opaque color (alpha ignored).
+/// Computes the WCAG 2.1 relative luminance of an opaque color (alpha ignored) via the compile-time 256-entry sRGB LUT.
 ///
 /// # Arguments
 ///
@@ -101,9 +116,13 @@ pub(crate) const fn contrast_ratio_hex(lhs: u32, rhs: u32) -> f32 {
 /// # Returns
 ///
 /// - `f32` - Relative luminance in `[0.0, 1.0]`.
+#[inline(always)]
 #[must_use]
 pub(crate) fn relative_luminance(color: Color) -> f32 {
-    color.relative_luminance()
+    let bytes: [u8; 4] = color.to_rgba_bytes();
+    0.2126 * SRGB_TO_LINEAR_LUT[bytes[0] as usize]
+        + 0.7152 * SRGB_TO_LINEAR_LUT[bytes[1] as usize]
+        + 0.0722 * SRGB_TO_LINEAR_LUT[bytes[2] as usize]
 }
 
 /// Composites a (possibly translucent) foreground color over an opaque background (source-over).
@@ -116,8 +135,12 @@ pub(crate) fn relative_luminance(color: Color) -> f32 {
 /// # Returns
 ///
 /// - `Color` - Opaque composited color.
+#[inline(always)]
 #[must_use]
 pub(crate) fn blend_over(fg: Color, bg: Color) -> Color {
+    if fg.get_alpha() == 255 {
+        return fg;
+    }
     fg.blend_over(bg.with_alpha(255))
 }
 
@@ -158,10 +181,26 @@ pub(crate) const fn mix_rgb_const(lhs: Color, rhs: Color, rhs_weight: u8) -> Col
 /// # Returns
 ///
 /// - `f32` - Contrast ratio in `[1.0, 21.0]`.
+#[inline(always)]
 #[must_use]
 pub(crate) fn contrast_ratio(fg: Color, bg: Color) -> f32 {
-    let opaque_bg: Color = bg.with_alpha(255);
-    fg.blend_over(opaque_bg).wcag_contrast_ratio(opaque_bg)
+    let opaque_bg: Color = if bg.get_alpha() == 255 {
+        bg
+    } else {
+        bg.with_alpha(255)
+    };
+    let eff_fg: Color = if fg.get_alpha() == 255 {
+        fg
+    } else {
+        fg.blend_over(opaque_bg)
+    };
+    let l1: f32 = relative_luminance(eff_fg);
+    let l2: f32 = relative_luminance(opaque_bg);
+    if l1 >= l2 {
+        (l1 + 0.05) / (l2 + 0.05)
+    } else {
+        (l2 + 0.05) / (l1 + 0.05)
+    }
 }
 
 /// Returns the live shared Reduced Motion signal slot, lazily creating it when absent or disposed.

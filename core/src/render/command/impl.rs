@@ -15,10 +15,13 @@ impl Default for DisplayListFrameArena {
             z_sort_scratch: Vec::new(),
             visible_children_scratch: Vec::new(),
             portal_ancestors_scratch: Vec::new(),
-            base_layer_version: 0,
-            prev_base_digest: 0,
-            cur_base_digest: FNV1A_OFFSET_BASIS,
-            running_fast_hash: FNV1A_OFFSET_BASIS,
+            base_layer_version: Cell::new(0),
+            prev_base_digest: Cell::new(0),
+            cur_base_digest: Cell::new(FNV1A_OFFSET_BASIS),
+            seed_hash: FNV1A_OFFSET_BASIS,
+            running_fast_hash: Cell::new(FNV1A_OFFSET_BASIS),
+            fast_hash_valid: Cell::new(true),
+            base_digest_valid: Cell::new(false),
             base_layer_finalized: false,
         }
     }
@@ -40,7 +43,10 @@ impl Clone for DisplayListFrameArena {
             base_layer_version,
             prev_base_digest,
             cur_base_digest,
+            seed_hash,
             running_fast_hash,
+            fast_hash_valid,
+            base_digest_valid,
             base_layer_finalized,
             ..
         } = self;
@@ -51,10 +57,13 @@ impl Clone for DisplayListFrameArena {
             z_sort_scratch: Vec::new(),
             visible_children_scratch: Vec::new(),
             portal_ancestors_scratch: Vec::new(),
-            base_layer_version: *base_layer_version,
-            prev_base_digest: *prev_base_digest,
-            cur_base_digest: *cur_base_digest,
-            running_fast_hash: *running_fast_hash,
+            base_layer_version: Cell::new(base_layer_version.get()),
+            prev_base_digest: Cell::new(prev_base_digest.get()),
+            cur_base_digest: Cell::new(cur_base_digest.get()),
+            seed_hash: *seed_hash,
+            running_fast_hash: Cell::new(running_fast_hash.get()),
+            fast_hash_valid: Cell::new(fast_hash_valid.get()),
+            base_digest_valid: Cell::new(base_digest_valid.get()),
             base_layer_finalized: *base_layer_finalized,
         }
     }
@@ -168,10 +177,41 @@ impl DisplayList {
         Self::mix_hash(&mut seed, viewport.get_width().to_bits() as u64);
         Self::mix_hash(&mut seed, viewport.get_height().to_bits() as u64);
         Self::mix_hash(&mut seed, safe_scale.to_bits() as u64);
-        arena.prev_base_digest = arena.cur_base_digest;
-        arena.cur_base_digest = seed;
-        arena.running_fast_hash = seed;
+        if arena.base_digest_valid.get() {
+            arena.prev_base_digest.set(arena.cur_base_digest.get());
+        }
+        arena.cur_base_digest.set(seed);
+        arena.seed_hash = seed;
+        arena.running_fast_hash.set(seed);
+        arena.fast_hash_valid.set(true);
+        arena.base_digest_valid.set(false);
         arena.base_layer_finalized = false;
+    }
+
+    /// Transfers decoded wire `DrawCommand` entries into this already-reset `DisplayList` with zero element copies and exports recycled text buffers into `string_pool_sink`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable already-reset display list.
+    /// - `&mut Vec<DrawCommand>` - Decoded wire command buffer swapped in-place with `self.commands`.
+    /// - `&mut Vec<String>` - Reusable wire decoder string pool receiving recycled text buffers.
+    pub(crate) fn accept_wire_commands(
+        &mut self,
+        incoming: &mut Vec<DrawCommand>,
+        string_pool_sink: &mut Vec<String>,
+    ) {
+        let Self {
+            commands, arena, ..
+        } = self;
+        for buf in arena.string_pool.drain(..) {
+            if string_pool_sink.len() < DISPLAY_LIST_STRING_POOL_CAP {
+                string_pool_sink.push(buf);
+            }
+        }
+        swap(commands, incoming);
+        if !commands.is_empty() {
+            arena.fast_hash_valid.set(false);
+        }
     }
 
     /// Attaches an optional hardware GPU offscreen scene pass (`OceanFluid` or `World3d`) to this frame's display list.
@@ -242,105 +282,194 @@ impl DisplayList {
         fresh
     }
 
-    /// Appends a single `DrawCommand` to the list and updates O(1) streaming digests incrementally.
+    /// Appends a single `DrawCommand` to the list and marks lazy command digests stale in O(1).
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable display list.
     /// - `DrawCommand` - Command to push.
+    #[inline(always)]
     pub fn push(&mut self, command: DrawCommand) {
         let Self {
             commands, arena, ..
         } = self;
-        Self::fold_command_full(&mut arena.running_fast_hash, &command);
         commands.push(command);
+        arena.fast_hash_valid.set(false);
     }
 
-    /// Appends a slice of `DrawCommand` items while updating streaming fast/base digests incrementally.
+    /// Appends a slice of `DrawCommand` items while marking lazy digests stale once.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable display list.
     /// - `&[DrawCommand]` - Slice of commands to clone and append.
     pub fn extend_commands(&mut self, commands_slice: &[DrawCommand]) {
-        for command_item in commands_slice.iter() {
-            self.push(command_item.clone());
-        }
+        let Self {
+            commands, arena, ..
+        } = self;
+        commands.extend_from_slice(commands_slice);
+        arena.fast_hash_valid.set(false);
     }
 
-    /// Returns the incrementally folded 64-bit fast digest over all emitted draw commands.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Display list reference.
-    ///
-    /// # Returns
-    ///
-    /// - `u64` - Streaming fast command digest.
-    #[must_use]
-    pub fn fast_digest(&self) -> u64 {
-        let Self { arena, .. } = self;
-        arena.running_fast_hash
-    }
-
-    /// Captures the current streaming digest pair before a speculative clip push so empty-clip rollback stays exact.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Display list reference.
-    ///
-    /// # Returns
-    ///
-    /// - `(u64, u64)` - Tuple `(running_fast_hash, cur_base_digest)`.
-    #[inline]
-    #[must_use]
-    pub(crate) fn snapshot_digest_state(&self) -> (u64, u64) {
-        let Self { arena, .. } = self;
-        let base_digest: u64 = if arena.base_layer_finalized {
-            arena.cur_base_digest
-        } else {
-            arena.running_fast_hash
-        };
-        (arena.running_fast_hash, base_digest)
-    }
-
-    /// Pops an empty speculative clip command and restores streaming digests to `saved`.
+    /// Appends a slice of `DrawCommand` items shifted by `(dx, dy)` in logical pixels while marking lazy digests stale once.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable display list.
-    /// - `(u64, u64)` - Saved `(running_fast_hash, cur_base_digest)` prior to the clip push.
-    #[inline]
-    pub(crate) fn pop_empty_clip(&mut self, saved: (u64, u64)) {
+    /// - `&[DrawCommand]` - Slice of commands to clone, translate, and append.
+    /// - `f32` - Horizontal translation offset in logical pixels.
+    /// - `f32` - Vertical translation offset in logical pixels.
+    pub fn extend_commands_translated(&mut self, commands_slice: &[DrawCommand], dx: f32, dy: f32) {
+        if dx == 0.0 && dy == 0.0 {
+            self.extend_commands(commands_slice);
+            return;
+        }
+        let Self {
+            commands, arena, ..
+        } = self;
+        commands.reserve(commands_slice.len());
+        for cmd in commands_slice.iter() {
+            let mut shifted: DrawCommand = cmd.clone();
+            match &mut shifted {
+                DrawCommand::Clear(_) | DrawCommand::PopClip => {}
+                DrawCommand::FillRoundedRect { rect, .. }
+                | DrawCommand::LinearGradientRect { rect, .. }
+                | DrawCommand::RadialGradientRect { rect, .. }
+                | DrawCommand::ConicGradientRect { rect, .. }
+                | DrawCommand::BoxShadow { rect, .. }
+                | DrawCommand::BackdropBlur { rect, .. }
+                | DrawCommand::TextRun { rect, .. }
+                | DrawCommand::Image { rect, .. }
+                | DrawCommand::SharedImage { rect, .. }
+                | DrawCommand::SpriteRegion { rect, .. }
+                | DrawCommand::ExternalSurface { rect, .. }
+                | DrawCommand::PushRoundedClip { rect, .. } => {
+                    *rect = Rect::new(
+                        rect.get_x() + dx,
+                        rect.get_y() + dy,
+                        rect.get_width(),
+                        rect.get_height(),
+                    );
+                }
+                DrawCommand::TextCaret {
+                    text_rect,
+                    content_rect,
+                    ..
+                } => {
+                    *text_rect = Rect::new(
+                        text_rect.get_x() + dx,
+                        text_rect.get_y() + dy,
+                        text_rect.get_width(),
+                        text_rect.get_height(),
+                    );
+                    *content_rect = Rect::new(
+                        content_rect.get_x() + dx,
+                        content_rect.get_y() + dy,
+                        content_rect.get_width(),
+                        content_rect.get_height(),
+                    );
+                }
+                DrawCommand::Line { from, to, .. } | DrawCommand::DashedLine { from, to, .. } => {
+                    *from = Point::new(from.get_x() + dx, from.get_y() + dy);
+                    *to = Point::new(to.get_x() + dx, to.get_y() + dy);
+                }
+                DrawCommand::Circle { center, .. } => {
+                    *center = Point::new(center.get_x() + dx, center.get_y() + dy);
+                }
+                DrawCommand::Triangle { p0, p1, p2, .. } => {
+                    *p0 = Point::new(p0.get_x() + dx, p0.get_y() + dy);
+                    *p1 = Point::new(p1.get_x() + dx, p1.get_y() + dy);
+                    *p2 = Point::new(p2.get_x() + dx, p2.get_y() + dy);
+                }
+                DrawCommand::PushClip(rect) => {
+                    *rect = Rect::new(
+                        rect.get_x() + dx,
+                        rect.get_y() + dy,
+                        rect.get_width(),
+                        rect.get_height(),
+                    );
+                }
+            }
+            commands.push(shifted);
+        }
+        arena.fast_hash_valid.set(false);
+    }
+
+    /// Returns the lazily computed and cached 64-bit fast digest over all emitted draw commands.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Display list reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic fast command digest.
+    #[must_use]
+    pub fn fast_digest(&self) -> u64 {
+        let Self {
+            commands, arena, ..
+        } = self;
+        if arena.fast_hash_valid.get() {
+            return arena.running_fast_hash.get();
+        }
+        let mut hash: u64 = arena.seed_hash;
+        for cmd in commands.iter() {
+            Self::fold_command_full(&mut hash, cmd);
+        }
+        arena.running_fast_hash.set(hash);
+        arena.fast_hash_valid.set(true);
+        hash
+    }
+
+    /// Captures lightweight digest metadata prior to a speculative clip push.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Display list reference.
+    ///
+    /// # Returns
+    ///
+    /// - `(u64, u64)` - Metadata pair preserved for rollback symmetry.
+    #[inline(always)]
+    #[must_use]
+    pub(crate) fn snapshot_digest_state(&self) -> (u64, u64) {
+        let Self { arena, .. } = self;
+        (arena.seed_hash, 0)
+    }
+
+    /// Pops an empty speculative clip command and invalidates lazy digests in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable display list.
+    /// - `(u64, u64)` - Saved digest metadata.
+    #[inline(always)]
+    pub(crate) fn pop_empty_clip(&mut self, _saved: (u64, u64)) {
         let Self {
             commands, arena, ..
         } = self;
         let _: Option<DrawCommand> = commands.pop();
-        arena.running_fast_hash = saved.0;
-        if arena.base_layer_finalized {
-            arena.cur_base_digest = saved.1;
-        }
+        arena.fast_hash_valid.set(false);
+        arena.base_digest_valid.set(false);
     }
 
-    /// Truncates speculative commands back to `target_len` and restores streaming digests to `saved` after an isolated canvas paint fault.
+    /// Truncates speculative commands back to `target_len` and invalidates lazy digests after an isolated canvas paint fault.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable display list.
     /// - `usize` - Command length snapshot captured immediately before the canvas callback ran.
-    /// - `(u64, u64)` - Saved `(running_fast_hash, cur_base_digest)` captured at `target_len`.
-    #[inline]
-    pub(crate) fn rollback_to(&mut self, target_len: usize, saved: (u64, u64)) {
+    /// - `(u64, u64)` - Saved digest metadata captured at `target_len`.
+    #[inline(always)]
+    pub(crate) fn rollback_to(&mut self, target_len: usize, _saved: (u64, u64)) {
         let Self {
             commands, arena, ..
         } = self;
         if commands.len() > target_len {
             commands.truncate(target_len);
         }
-        arena.running_fast_hash = saved.0;
-        if arena.base_layer_finalized {
-            arena.cur_base_digest = saved.1;
-        }
+        arena.fast_hash_valid.set(false);
+        arena.base_digest_valid.set(false);
     }
 
     /// Attenuates color and alpha channels across `commands[start..end]` by `opacity` and mixes `opacity` into streaming digests.
@@ -415,8 +544,8 @@ impl DisplayList {
                 | DrawCommand::PopClip => {}
             }
         }
-        let op_bits: u64 = clamped.to_bits() as u64;
-        Self::mix_hash(&mut arena.running_fast_hash, op_bits);
+        arena.fast_hash_valid.set(false);
+        arena.base_digest_valid.set(false);
     }
 
     /// Sanitizes clip stack pushes/pops emitted inside `commands[start..]` so a custom `NodeKind::Canvas` callback can neither underflow out of its own clip barrier nor leak unclosed clips to subsequent siblings.
@@ -425,8 +554,8 @@ impl DisplayList {
     ///
     /// - `&Self` - Mutable display list.
     /// - `usize` - Inclusive start command index immediately after the canvas clip push.
-    /// - `(u64, u64)` - Saved `(running_fast_hash, cur_base_digest)` snapshot taken at `start`.
-    pub(crate) fn sanitize_clip_balance(&mut self, start: usize, saved_digest: (u64, u64)) {
+    /// - `(u64, u64)` - Saved digest metadata snapshot taken at `start`.
+    pub(crate) fn sanitize_clip_balance(&mut self, start: usize, _saved_digest: (u64, u64)) {
         let len_now: usize = self.get_commands().len();
         if start >= len_now {
             return;
@@ -478,13 +607,8 @@ impl DisplayList {
                 }
             }
             commands.truncate(write_idx);
-            arena.running_fast_hash = saved_digest.0;
-            if arena.base_layer_finalized {
-                arena.cur_base_digest = saved_digest.1;
-            }
-            for cmd in commands[start..].iter() {
-                Self::fold_command_full(&mut arena.running_fast_hash, cmd);
-            }
+            arena.fast_hash_valid.set(false);
+            arena.base_digest_valid.set(false);
             depth = local_depth;
         }
         while depth > 0 {
@@ -493,13 +617,13 @@ impl DisplayList {
         }
     }
 
-    /// Locks the base-layer split index and bumps the monotonic `base_layer_version` only if base commands changed.
+    /// Locks the base-layer split index for lazy on-demand base-layer digest evaluation when portals are present.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable display list.
     /// - `usize` - Command index separating base-scene commands from top-layer portals.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn finalize_base_layer(&mut self, split_index: usize) {
         let Self {
             portal_split_index,
@@ -507,15 +631,50 @@ impl DisplayList {
             ..
         } = self;
         *portal_split_index = split_index;
-        arena.cur_base_digest = arena.running_fast_hash;
-        Self::mix_hash(&mut arena.cur_base_digest, split_index as u64);
-        if arena.base_layer_version == 0 || arena.cur_base_digest != arena.prev_base_digest {
-            arena.base_layer_version = arena.base_layer_version.wrapping_add(1).max(1);
-        }
         arena.base_layer_finalized = true;
+        arena.base_digest_valid.set(false);
     }
 
-    /// Returns the O(1) monotonic base-layer version counter (`0` before the first finalized paint).
+    /// Lazily computes and caches the base-layer digest and monotonic version for `[0..portal_split_index]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Display list reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Monotonic base-layer version incremented only when base commands change.
+    #[inline]
+    fn ensure_base_layer_version(&self) -> u64 {
+        let Self {
+            commands,
+            portal_split_index,
+            arena,
+            ..
+        } = self;
+        if arena.base_digest_valid.get() {
+            return arena.base_layer_version.get();
+        }
+        let split: usize = (*portal_split_index).min(commands.len());
+        let mut digest: u64 = arena.seed_hash;
+        for cmd in commands[..split].iter() {
+            Self::fold_command_full(&mut digest, cmd);
+        }
+        Self::mix_hash(&mut digest, split as u64);
+        arena.cur_base_digest.set(digest);
+        let cur_ver: u64 = arena.base_layer_version.get();
+        let next_ver: u64 = if cur_ver == 0 || digest != arena.prev_base_digest.get() {
+            let bumped: u64 = cur_ver.wrapping_add(1).max(1);
+            arena.base_layer_version.set(bumped);
+            bumped
+        } else {
+            cur_ver
+        };
+        arena.base_digest_valid.set(true);
+        next_ver
+    }
+
+    /// Returns the monotonic base-layer version counter (`0` before the first finalized paint).
     ///
     /// # Arguments
     ///
@@ -528,7 +687,10 @@ impl DisplayList {
     #[must_use]
     pub fn base_layer_version(&self) -> u64 {
         let Self { arena, .. } = self;
-        arena.base_layer_version
+        if !arena.base_layer_finalized {
+            return arena.base_layer_version.get();
+        }
+        self.ensure_base_layer_version()
     }
 
     /// Returns total emitted command count.
@@ -1083,15 +1245,12 @@ impl DisplayList {
     #[inline]
     #[must_use]
     pub fn fast_hash(&self) -> u64 {
-        let Self {
-            commands, arena, ..
-        } = self;
-        let mut hash: u64 = arena.running_fast_hash;
-        Self::mix_hash(&mut hash, commands.len() as u64);
+        let mut hash: u64 = self.fast_digest();
+        Self::mix_hash(&mut hash, self.get_commands().len() as u64);
         hash
     }
 
-    /// Returns an O(1) monotonic base-layer cache token for lossless portal backdrop reuse without re-hashing command bytes.
+    /// Returns a lazy monotonic base-layer cache token for lossless portal backdrop reuse without hashing non-portal frames.
     ///
     /// # Arguments
     ///
@@ -1099,18 +1258,17 @@ impl DisplayList {
     ///
     /// # Returns
     ///
-    /// - `u64` - Non-zero O(1) base-layer version or streaming digest.
+    /// - `u64` - Non-zero base-layer version or digest.
     #[inline]
     #[must_use]
     pub fn base_layer_hash(&self) -> u64 {
-        let Self {
-            commands, arena, ..
-        } = self;
+        let Self { arena, .. } = self;
         if arena.base_layer_finalized {
-            return arena.base_layer_version.max(1);
+            let _: u64 = self.ensure_base_layer_version();
+            let digest: u64 = arena.cur_base_digest.get();
+            return if digest == 0 { 1 } else { digest };
         }
-        let mut hash: u64 = arena.running_fast_hash;
-        Self::mix_hash(&mut hash, commands.len() as u64);
+        let hash: u64 = self.fast_hash();
         if hash == 0 { 1 } else { hash }
     }
 }
@@ -1213,11 +1371,11 @@ impl PaintFragmentCache {
         if scroll_indices.len() != PAINT_SCROLL_INDEX_SLOTS {
             scroll_indices.resize(PAINT_SCROLL_INDEX_SLOTS, ScrollChildIndex::default());
         }
-        if cmd_slab.capacity() < PAINT_FRAGMENT_CMD_SLAB_CAP {
-            cmd_slab.reserve_exact(PAINT_FRAGMENT_CMD_SLAB_CAP - cmd_slab.len());
+        if cmd_slab.capacity() < 512 {
+            cmd_slab.reserve(512 - cmd_slab.len());
         }
-        if text_slab.capacity() < PAINT_FRAGMENT_TEXT_SLAB_CAP {
-            text_slab.reserve_exact(PAINT_FRAGMENT_TEXT_SLAB_CAP - text_slab.len());
+        if text_slab.capacity() < 8_192 {
+            text_slab.reserve(8_192 - text_slab.len());
         }
     }
 
@@ -1432,11 +1590,13 @@ impl PaintFragmentCache {
     /// - `&Self` - Mutable fragment cache reference.
     /// - `usize` - Direct-mapped slot index in `0..PAINT_FRAGMENT_CACHE_SLOTS`.
     /// - `(NodeId, u32, u32, Point, u64, u64)` - Metadata `(node_id, phys_scale_milli, opacity_bits, offset_phys, geom_hash, style_text_hash)`.
+    /// - `(usize, u64, Rect, Point, bool)` - O(1) fast-hit key `(tree_ptr, subtree_paint_epoch, raw_bounds, node_scroll, clipped_at_capture)`.
     /// - `&[DrawCommand]` - Commands emitted for this subtree.
     fn capture_fragment(
         &mut self,
         slot_idx: usize,
         meta: (NodeId, u32, u32, Point, u64, u64),
+        fast_key: (usize, u64, Rect, Point, bool),
         cmd_slice: &[DrawCommand],
     ) {
         let (node_id, phys_scale_milli, opacity_bits, offset_phys, geom_hash, style_text_hash): (
@@ -1447,6 +1607,13 @@ impl PaintFragmentCache {
             u64,
             u64,
         ) = meta;
+        let (tree_ptr, subtree_paint_epoch, raw_bounds, node_scroll, clipped_at_capture): (
+            usize,
+            u64,
+            Rect,
+            Point,
+            bool,
+        ) = fast_key;
         let Self {
             slots,
             cmd_slab,
@@ -1495,6 +1662,11 @@ impl PaintFragmentCache {
                 phys_scale_milli,
                 opacity_bits,
                 offset_phys,
+                tree_ptr,
+                subtree_paint_epoch,
+                raw_bounds,
+                node_scroll,
+                clipped_at_capture,
                 geom_hash,
                 style_text_hash,
                 cmd_start: existing.cmd_start,
@@ -1539,6 +1711,11 @@ impl PaintFragmentCache {
             phys_scale_milli,
             opacity_bits,
             offset_phys,
+            tree_ptr,
+            subtree_paint_epoch,
+            raw_bounds,
+            node_scroll,
+            clipped_at_capture,
             geom_hash,
             style_text_hash,
             cmd_start: cmd_start as u32,
@@ -3763,17 +3940,73 @@ impl PaintPass {
                 && self_vis_rect.bottom() <= cull_rect.bottom();
             if vis_x_in && vis_y_in {
                 let has_text_sel: bool = !tree.text_selection_spans_ref().is_empty();
-                let unclipped_cull: Option<(Point, Rect, f32, f32)> =
-                    if layout.get_overflow() == Overflow::Hidden {
-                        None
-                    } else {
-                        let raw_node_scroll: Point = node.layout_box.get_scroll_offset();
-                        let child_off: Point = Point::new(
-                            total_off_x - (raw_node_scroll.get_x() * scale).round(),
-                            total_off_y - (raw_node_scroll.get_y() * scale).round(),
-                        );
-                        Some((child_off, cull_rect, scale, inv_scale))
-                    };
+                let slot_idx: usize =
+                    (node_id.get_index() as usize) & (PAINT_FRAGMENT_CACHE_SLOTS - 1);
+                let opacity_bits: u32 = parent_opacity.to_bits();
+                let dyadic_12: bool = scale == 1.0 || scale == 2.0;
+                let dyadic_scale: bool = dyadic_12 || scale == 4.0;
+                let tree_ptr: usize = RawAddr::from_ptr(from_ref(tree)).as_usize();
+                let cur_subtree_epoch: u64 = tree.subtree_paint_epoch(node_id);
+                let raw_node_scroll: Point = node.layout_box.get_scroll_offset();
+                let is_clipped_container: bool = layout.get_overflow() == Overflow::Hidden;
+                let unclipped_cull_safe: bool = if is_clipped_container {
+                    true
+                } else {
+                    tree.subtree_bounds_for(node_id).is_some_and(|sub_b: Rect| {
+                        let sx0: f32 = ((sub_b.get_x() * scale).round() + total_off_x) * inv_scale;
+                        let sy0: f32 = ((sub_b.get_y() * scale).round() + total_off_y) * inv_scale;
+                        let sx1: f32 = ((sub_b.right() * scale).round() + total_off_x) * inv_scale;
+                        let sy1: f32 = ((sub_b.bottom() * scale).round() + total_off_y) * inv_scale;
+                        sx0 >= cull_rect.get_x()
+                            && sy0 >= cull_rect.get_y()
+                            && sx1 <= cull_rect.right()
+                            && sy1 <= cull_rect.bottom()
+                    })
+                };
+                if active_hover_target.is_none()
+                    && !has_text_sel
+                    && unclipped_cull_safe
+                    && let Some(cache) = scratch.fragments.as_deref_mut()
+                    && let Some(&cached) = cache.slots.get(slot_idx)
+                    && cached.occupied
+                    && cached.node_id == node_id
+                    && cached.tree_ptr == tree_ptr
+                    && cached.phys_scale_milli == phys_scale_milli
+                    && cached.opacity_bits == opacity_bits
+                    && cached.subtree_paint_epoch == cur_subtree_epoch
+                    && cached.raw_bounds == raw_bounds
+                    && cached.node_scroll == raw_node_scroll
+                    && cached.clipped_at_capture == is_clipped_container
+                {
+                    let dx_phys: f32 = offset_phys.get_x() - cached.offset_phys.get_x();
+                    let dy_phys: f32 = offset_phys.get_y() - cached.offset_phys.get_y();
+                    let c_start: usize = cached.cmd_start as usize;
+                    let c_end: usize = c_start.saturating_add(cached.cmd_len as usize);
+                    if let Some(cmds) = cache.cmd_slab.get(c_start..c_end) {
+                        display_list.get_mut_commands().reserve(cmds.len());
+                        let text_slab: &[u8] = cache.text_slab.as_slice();
+                        for cmd in cmds.iter() {
+                            Self::push_translated_command(
+                                cmd,
+                                text_slab,
+                                (dx_phys, dy_phys),
+                                (scale, inv_scale, dyadic_scale),
+                                display_list,
+                            );
+                        }
+                        cache.fragment_hits = cache.fragment_hits.wrapping_add(1);
+                        return;
+                    }
+                }
+                let unclipped_cull: Option<(Point, Rect, f32, f32)> = if is_clipped_container {
+                    None
+                } else {
+                    let child_off: Point = Point::new(
+                        total_off_x - (raw_node_scroll.get_x() * scale).round(),
+                        total_off_y - (raw_node_scroll.get_y() * scale).round(),
+                    );
+                    Some((child_off, cull_rect, scale, inv_scale))
+                };
                 if let Some((geom_hash, style_text_hash)) = Self::fingerprint_subtree(
                     tree,
                     node_id,
@@ -3781,11 +4014,6 @@ impl PaintPass {
                     unclipped_cull,
                     (active_hover_target, has_text_sel),
                 ) {
-                    let slot_idx: usize =
-                        (node_id.get_index() as usize) & (PAINT_FRAGMENT_CACHE_SLOTS - 1);
-                    let opacity_bits: u32 = parent_opacity.to_bits();
-                    let dyadic_12: bool = scale == 1.0 || scale == 2.0;
-                    let dyadic_scale: bool = dyadic_12 || scale == 4.0;
                     if let Some(cache) = scratch.fragments.as_deref_mut()
                         && let Some(&cached) = cache.slots.get(slot_idx)
                         && cached.occupied
@@ -3810,6 +4038,13 @@ impl PaintPass {
                                     (scale, inv_scale, dyadic_scale),
                                     display_list,
                                 );
+                            }
+                            if let Some(slot_mut) = cache.slots.get_mut(slot_idx) {
+                                slot_mut.tree_ptr = tree_ptr;
+                                slot_mut.subtree_paint_epoch = cur_subtree_epoch;
+                                slot_mut.raw_bounds = raw_bounds;
+                                slot_mut.node_scroll = raw_node_scroll;
+                                slot_mut.clipped_at_capture = is_clipped_container;
                             }
                             cache.fragment_hits = cache.fragment_hits.wrapping_add(1);
                             return;
@@ -3920,12 +4155,10 @@ impl PaintPass {
                         || style.paint.get_border().get_width() > 0.0
                         || style.layout.get_height() != Length::Auto
                         || style.layout.get_min_height() != Length::Auto;
-                    let text_run_rect: Rect = if has_box_chrome
-                        && shifted_content.get_height() > 1.0
-                    {
-                        let cached_h: f32 = node.layout_box.get_content_size().get_height();
-                        let measured_h: f32 =
-                            if cached_h > 0.0 && cached_h + 0.5 < shifted_content.get_height() {
+                    let text_run_rect: Rect =
+                        if has_box_chrome && shifted_content.get_height() > 1.0 {
+                            let cached_h: f32 = node.layout_box.get_content_size().get_height();
+                            let measured_h: f32 = if cached_h > 0.0 {
                                 cached_h
                             } else {
                                 DeterministicTextMeasurer
@@ -3936,23 +4169,23 @@ impl PaintPass {
                                     )
                                     .get_height()
                             };
-                        if measured_h > 0.0 && shifted_content.get_height() > measured_h + 0.5 {
-                            let v_off_phys: f32 =
-                                (((shifted_content.get_height() - measured_h) * 0.5).max(0.0)
-                                    * scale)
-                                    .round();
-                            Rect::new(
-                                shifted_content.get_x(),
-                                (cy0 + total_off_y + v_off_phys) * inv_scale,
-                                shifted_content.get_width(),
-                                measured_h,
-                            )
+                            if measured_h > 0.0 && shifted_content.get_height() > measured_h + 0.5 {
+                                let v_off_phys: f32 =
+                                    (((shifted_content.get_height() - measured_h) * 0.5).max(0.0)
+                                        * scale)
+                                        .round();
+                                Rect::new(
+                                    shifted_content.get_x(),
+                                    (cy0 + total_off_y + v_off_phys) * inv_scale,
+                                    shifted_content.get_width(),
+                                    measured_h,
+                                )
+                            } else {
+                                shifted_content
+                            }
                         } else {
                             shifted_content
-                        }
-                    } else {
-                        shifted_content
-                    };
+                        };
                     if let Some(sel_range) = tree.text_selection_range_for(node_id) {
                         let sel_color: Color = tree
                             .effective_selection_color(node_id)
@@ -4373,7 +4606,7 @@ impl PaintPass {
                 NodeKind::Image(buffer) => {
                     display_list.push(DrawCommand::Image {
                         rect: bounds,
-                        buffer: buffer.clone(),
+                        buffer: (**buffer).clone(),
                         radius: paint.get_radius(),
                         opacity: 1.0,
                     });
@@ -4831,6 +5064,10 @@ impl PaintPass {
             && let Some(cache) = scratch.fragments.as_deref_mut()
         {
             let cmd_slice: &[DrawCommand] = &display_list.get_commands()[cmd_start..];
+            let tree_ptr: usize = RawAddr::from_ptr(from_ref(tree)).as_usize();
+            let cur_subtree_epoch: u64 = tree.subtree_paint_epoch(node_id);
+            let raw_node_scroll: Point = node.layout_box.get_scroll_offset();
+            let is_clipped_container: bool = layout.get_overflow() == Overflow::Hidden;
             cache.capture_fragment(
                 slot_idx,
                 (
@@ -4840,6 +5077,13 @@ impl PaintPass {
                     offset_phys,
                     geom_hash,
                     style_text_hash,
+                ),
+                (
+                    tree_ptr,
+                    cur_subtree_epoch,
+                    raw_bounds,
+                    raw_node_scroll,
+                    is_clipped_container,
                 ),
                 cmd_slice,
             );

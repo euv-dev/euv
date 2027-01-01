@@ -124,7 +124,7 @@ pub(crate) fn mac_enforce_solid_2d(dims: MacDims2D, solid: &[u8], u: &mut [f32],
 /// - `(usize, usize, f32, f32)` - Target array `(sx, sy, offset_x, offset_y)` in grid-cell coordinates.
 /// - `(&[f32], &[f32])` - Advecting velocity `(u, v)` slices.
 /// - `&[f32]` - Source scalar field slice.
-/// - `(&mut [f32], &mut [f32])` - Pre-allocated `(dst, aux)` scratch slices.
+/// - `(&mut [f32], &mut [f32], &mut [f32], &mut [f32])` - Pre-allocated `(dst, aux, clamp_lo, clamp_hi)` scratch slices.
 pub(crate) fn mac_advect_field_2d(
     dims: MacDims2D,
     scheme: AdvectionScheme,
@@ -132,12 +132,13 @@ pub(crate) fn mac_advect_field_2d(
     layout: (usize, usize, f32, f32),
     vel: (&[f32], &[f32]),
     src: &[f32],
-    scratch_pair: (&mut [f32], &mut [f32]),
+    scratch: (&mut [f32], &mut [f32], &mut [f32], &mut [f32]),
 ) {
     let (sx, sy, off_x, off_y): (usize, usize, f32, f32) = layout;
     let (u, v): (&[f32], &[f32]) = vel;
-    let (dst, aux): (&mut [f32], &mut [f32]) = scratch_pair;
+    let (dst, aux, clamp_lo, clamp_hi): (&mut [f32], &mut [f32], &mut [f32], &mut [f32]) = scratch;
     let inv_dx: f32 = 1.0 / dims.get_dx();
+    let is_maccormack: bool = scheme == AdvectionScheme::MacCormack;
     for j in 0..sy {
         let gy: f32 = j as f32 + off_y;
         let row: usize = j * sx;
@@ -149,12 +150,18 @@ pub(crate) fn mac_advect_field_2d(
             let v_mid: Vec2 = mac_sample_vel_2d(dims, u, v, mid_x, mid_y);
             let back_x: f32 = gx - dt * v_mid.get_x() * inv_dx;
             let back_y: f32 = gy - dt * v_mid.get_y() * inv_dx;
-            let (val, _, _): (f32, f32, f32) =
+            let (val, lo, hi): (f32, f32, f32) =
                 mac_sample_2d_with_bounds(src, sx, sy, back_x - off_x, back_y - off_y);
-            dst[row + i] = mac_sanitize_f32(val, 0.0);
+            let idx: usize = row + i;
+            dst[idx] = mac_sanitize_f32(val, 0.0);
+            if is_maccormack {
+                clamp_lo[idx] = lo;
+                clamp_hi[idx] = hi;
+            }
         }
     }
-    if scheme == AdvectionScheme::MacCormack {
+    if is_maccormack {
+        let total_cells: usize = sx * sy;
         for j in 0..sy {
             let gy: f32 = j as f32 + off_y;
             let row: usize = j * sx;
@@ -165,27 +172,17 @@ pub(crate) fn mac_advect_field_2d(
                 let fwd_y: f32 = gy + dt * v0.get_y() * inv_dx;
                 let (back_hat, _, _): (f32, f32, f32) =
                     mac_sample_2d_with_bounds(dst, sx, sy, fwd_x - off_x, fwd_y - off_y);
-                aux[row + i] = mac_sanitize_f32(back_hat, 0.0);
-            }
-        }
-        for j in 0..sy {
-            let gy: f32 = j as f32 + off_y;
-            let row: usize = j * sx;
-            for i in 0..sx {
-                let gx: f32 = i as f32 + off_x;
-                let v0: Vec2 = mac_sample_vel_2d(dims, u, v, gx, gy);
-                let mid_x: f32 = gx - 0.5 * dt * v0.get_x() * inv_dx;
-                let mid_y: f32 = gy - 0.5 * dt * v0.get_y() * inv_dx;
-                let v_mid: Vec2 = mac_sample_vel_2d(dims, u, v, mid_x, mid_y);
-                let back_x: f32 = gx - dt * v_mid.get_x() * inv_dx;
-                let back_y: f32 = gy - dt * v_mid.get_y() * inv_dx;
-                let (_, lo, hi): (f32, f32, f32) =
-                    mac_sample_2d_with_bounds(src, sx, sy, back_x - off_x, back_y - off_y);
                 let idx: usize = row + i;
-                let corr: f32 = dst[idx] + 0.5 * (src[idx] - aux[idx]);
-                dst[idx] = safe_clamp_f32(mac_sanitize_f32(corr, dst[idx]), lo, hi);
+                let clean_hat: f32 = mac_sanitize_f32(back_hat, 0.0);
+                let corr: f32 = dst[idx] + 0.5 * (src[idx] - clean_hat);
+                aux[idx] = safe_clamp_f32(
+                    mac_sanitize_f32(corr, dst[idx]),
+                    clamp_lo[idx],
+                    clamp_hi[idx],
+                );
             }
         }
+        dst[..total_cells].copy_from_slice(&aux[..total_cells]);
     }
 }
 

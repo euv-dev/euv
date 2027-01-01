@@ -218,25 +218,46 @@ impl HiZPyramid {
         let dx_step_w1: f32 = dw1_dx * cell_f;
         let dx_step_w2: f32 = dw2_dx * cell_f;
         let dx_step_iw: f32 = d_inv_w_dx * cell_f;
+        let dy_step_w0: f32 = dw0_dy * cell_f;
+        let dy_step_w1: f32 = dw1_dy * cell_f;
+        let dy_step_w2: f32 = dw2_dy * cell_f;
+        let dy_step_iw: f32 = d_inv_w_dy * cell_f;
         let bias_w0: f32 = dw0_dx.min(0.0) * cell_f + dw0_dy.min(0.0) * cell_f;
         let bias_w1: f32 = dw1_dx.min(0.0) * cell_f + dw1_dy.min(0.0) * cell_f;
         let bias_w2: f32 = dw2_dx.min(0.0) * cell_f + dw2_dy.min(0.0) * cell_f;
         let bias_iw: f32 = d_inv_w_dx.min(0.0) * cell_f + d_inv_w_dy.min(0.0) * cell_f;
         let px_start: f32 = (cell_x0 * cell_px) as f32;
+        let py_start: f32 = (cell_y0 * cell_px) as f32;
         let max_step_i: i32 = (cell_x1 - cell_x0) as i32;
         let max_step_f: f32 = max_step_i as f32;
         let edge_steps: [f32; 3] = [dx_step_w0, dx_step_w1, dx_step_w2];
-        for cell_y in cell_y0..=cell_y1 {
-            let py0: f32 = (cell_y * cell_px) as f32;
-            let row_off: usize = cell_y * base_w;
-            let w0_row: f32 = ((screen_x[1] - px_start) * (screen_y[2] - py0)
-                - (screen_y[1] - py0) * (screen_x[2] - px_start))
-                * inv_area;
-            let w1_row: f32 = ((screen_x[2] - px_start) * (screen_y[0] - py0)
-                - (screen_y[2] - py0) * (screen_x[0] - px_start))
-                * inv_area;
-            let w2_row: f32 = 1.0 - w0_row - w1_row;
-            let inv_w_row: f32 = w0_row * inv_w[0] + w1_row * inv_w[1] + w2_row * inv_w[2];
+        let inv_edge_steps: [f32; 3] = [
+            if dx_step_w0.abs() > 1.0e-12 {
+                -1.0 / dx_step_w0
+            } else {
+                0.0
+            },
+            if dx_step_w1.abs() > 1.0e-12 {
+                -1.0 / dx_step_w1
+            } else {
+                0.0
+            },
+            if dx_step_w2.abs() > 1.0e-12 {
+                -1.0 / dx_step_w2
+            } else {
+                0.0
+            },
+        ];
+        let mut w0_row: f32 = ((screen_x[1] - px_start) * (screen_y[2] - py_start)
+            - (screen_y[1] - py_start) * (screen_x[2] - px_start))
+            * inv_area;
+        let mut w1_row: f32 = ((screen_x[2] - px_start) * (screen_y[0] - py_start)
+            - (screen_y[2] - py_start) * (screen_x[0] - px_start))
+            * inv_area;
+        let mut w2_row: f32 = 1.0 - w0_row - w1_row;
+        let mut inv_w_row: f32 = w0_row * inv_w[0] + w1_row * inv_w[1] + w2_row * inv_w[2];
+        let mut row_off: usize = cell_y0 * base_w;
+        for _cell_y in cell_y0..=cell_y1 {
             let edge_vals: [f32; 3] = [w0_row + bias_w0, w1_row + bias_w1, w2_row + bias_w2];
             let mut lo_f: f32 = 0.0;
             let mut hi_f: f32 = max_step_f;
@@ -244,36 +265,40 @@ impl HiZPyramid {
                 let val: f32 = edge_vals[idx];
                 let step_v: f32 = edge_steps[idx];
                 if step_v > 1.0e-12 {
-                    lo_f = lo_f.max((-val / step_v).floor() - 1.0);
+                    lo_f = lo_f.max((val * inv_edge_steps[idx]).floor() - 1.0);
                 } else if step_v < -1.0e-12 {
-                    hi_f = hi_f.min((-val / step_v).ceil() + 1.0);
+                    hi_f = hi_f.min((val * inv_edge_steps[idx]).ceil() + 1.0);
                 } else if val < 0.0 {
                     hi_f = -1.0;
                 }
             }
-            if lo_f > hi_f {
-                continue;
-            }
-            let start_step: usize = (lo_f.max(0.0) as usize).min(max_step_i as usize);
-            let end_step: usize = (hi_f.min(max_step_f) as usize).min(max_step_i as usize);
-            let step_f: f32 = start_step as f32;
-            let mut w0_tl: f32 = w0_row + dx_step_w0 * step_f;
-            let mut w1_tl: f32 = w1_row + dx_step_w1 * step_f;
-            let mut w2_tl: f32 = w2_row + dx_step_w2 * step_f;
-            let mut inv_w_tl: f32 = inv_w_row + dx_step_iw * step_f;
-            for step_idx in start_step..=end_step {
-                if w0_tl + bias_w0 >= 0.0 && w1_tl + bias_w1 >= 0.0 && w2_tl + bias_w2 >= 0.0 {
-                    let inv_w_cell_min: f32 = (inv_w_tl + bias_iw).max(tri_min_inv_w);
-                    let cell_slot: &mut f32 = &mut level0[row_off + cell_x0 + step_idx];
-                    if inv_w_cell_min > *cell_slot {
-                        *cell_slot = inv_w_cell_min;
+            if lo_f <= hi_f {
+                let start_step: usize = (lo_f.max(0.0) as usize).min(max_step_i as usize);
+                let end_step: usize = (hi_f.min(max_step_f) as usize).min(max_step_i as usize);
+                let step_f: f32 = start_step as f32;
+                let mut w0_tl: f32 = w0_row + dx_step_w0 * step_f;
+                let mut w1_tl: f32 = w1_row + dx_step_w1 * step_f;
+                let mut w2_tl: f32 = w2_row + dx_step_w2 * step_f;
+                let mut inv_w_tl: f32 = inv_w_row + dx_step_iw * step_f;
+                for step_idx in start_step..=end_step {
+                    if w0_tl + bias_w0 >= 0.0 && w1_tl + bias_w1 >= 0.0 && w2_tl + bias_w2 >= 0.0 {
+                        let inv_w_cell_min: f32 = (inv_w_tl + bias_iw).max(tri_min_inv_w);
+                        let cell_slot: &mut f32 = &mut level0[row_off + cell_x0 + step_idx];
+                        if inv_w_cell_min > *cell_slot {
+                            *cell_slot = inv_w_cell_min;
+                        }
                     }
+                    w0_tl += dx_step_w0;
+                    w1_tl += dx_step_w1;
+                    w2_tl += dx_step_w2;
+                    inv_w_tl += dx_step_iw;
                 }
-                w0_tl += dx_step_w0;
-                w1_tl += dx_step_w1;
-                w2_tl += dx_step_w2;
-                inv_w_tl += dx_step_iw;
             }
+            w0_row += dy_step_w0;
+            w1_row += dy_step_w1;
+            w2_row += dy_step_w2;
+            inv_w_row += dy_step_iw;
+            row_off += base_w;
         }
     }
 
@@ -440,27 +465,108 @@ impl HiZPyramid {
         let safe_near: f32 = near_plane.max(0.15);
         let half_w: f32 = viewport_w * 0.5;
         let half_h: f32 = viewport_h * 0.5;
-        let mut min_sx: f32 = f32::INFINITY;
-        let mut max_sx: f32 = f32::NEG_INFINITY;
-        let mut min_sy: f32 = f32::INFINITY;
-        let mut max_sy: f32 = f32::NEG_INFINITY;
-        let mut nearest_inv_w: f32 = 0.0;
-        for clip in [c000, c100, c010, c110, c001, c101, c011, c111] {
-            if !clip[3].is_finite() || clip[3] <= safe_near {
-                return None;
+        #[cfg(target_arch = "aarch64")]
+        {
+            let w0_arr: [f32; 4] = [c000[3], c100[3], c010[3], c110[3]];
+            let w1_arr: [f32; 4] = [c001[3], c101[3], c011[3], c111[3]];
+            let x0_arr: [f32; 4] = [c000[0], c100[0], c010[0], c110[0]];
+            let x1_arr: [f32; 4] = [c001[0], c101[0], c011[0], c111[0]];
+            let y0_arr: [f32; 4] = [c000[1], c100[1], c010[1], c110[1]];
+            let y1_arr: [f32; 4] = [c001[1], c101[1], c011[1], c111[1]];
+            // SAFETY: NEON is mandatory on `aarch64` and all inputs are valid 16-byte stack arrays.
+            unsafe {
+                let w0_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(w0_arr.as_ptr());
+                let w1_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(w1_arr.as_ptr());
+                let near_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(safe_near);
+                let inf_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(f32::INFINITY);
+                let ok0: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vandq_u32(
+                    core::arch::aarch64::vcgtq_f32(w0_v, near_v),
+                    core::arch::aarch64::vcltq_f32(w0_v, inf_v),
+                );
+                let ok1: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vandq_u32(
+                    core::arch::aarch64::vcgtq_f32(w1_v, near_v),
+                    core::arch::aarch64::vcltq_f32(w1_v, inf_v),
+                );
+                let all_ok: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vandq_u32(ok0, ok1);
+                if core::arch::aarch64::vminvq_u32(all_ok) == 0 {
+                    return None;
+                }
+                let iw0: core::arch::aarch64::float32x4_t = Renderer3D::neon_rcp_4x(w0_v);
+                let iw1: core::arch::aarch64::float32x4_t = Renderer3D::neon_rcp_4x(w1_v);
+                let hw_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(half_w);
+                let hh_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(half_h);
+                let x0_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(x0_arr.as_ptr());
+                let x1_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(x1_arr.as_ptr());
+                let y0_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(y0_arr.as_ptr());
+                let y1_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vld1q_f32(y1_arr.as_ptr());
+                let sx0: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    hw_v,
+                    core::arch::aarch64::vmulq_f32(x0_v, iw0),
+                    hw_v,
+                );
+                let sx1: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                    hw_v,
+                    core::arch::aarch64::vmulq_f32(x1_v, iw1),
+                    hw_v,
+                );
+                let sy0: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                    hh_v,
+                    core::arch::aarch64::vmulq_f32(y0_v, iw0),
+                    hh_v,
+                );
+                let sy1: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                    hh_v,
+                    core::arch::aarch64::vmulq_f32(y1_v, iw1),
+                    hh_v,
+                );
+                let min_sx: f32 =
+                    core::arch::aarch64::vminvq_f32(core::arch::aarch64::vminq_f32(sx0, sx1));
+                let max_sx: f32 =
+                    core::arch::aarch64::vmaxvq_f32(core::arch::aarch64::vmaxq_f32(sx0, sx1));
+                let min_sy: f32 =
+                    core::arch::aarch64::vminvq_f32(core::arch::aarch64::vminq_f32(sy0, sy1));
+                let max_sy: f32 =
+                    core::arch::aarch64::vmaxvq_f32(core::arch::aarch64::vmaxq_f32(sy0, sy1));
+                let nearest_inv_w: f32 =
+                    core::arch::aarch64::vmaxvq_f32(core::arch::aarch64::vmaxq_f32(iw0, iw1));
+                Some((min_sx, max_sx, min_sy, max_sy, nearest_inv_w))
             }
-            let inv_w: f32 = 1.0 / clip[3];
-            if inv_w > nearest_inv_w {
-                nearest_inv_w = inv_w;
-            }
-            let sx: f32 = (clip[0] * inv_w) * half_w + half_w;
-            let sy: f32 = half_h - clip[1] * inv_w * half_h;
-            min_sx = min_sx.min(sx);
-            max_sx = max_sx.max(sx);
-            min_sy = min_sy.min(sy);
-            max_sy = max_sy.max(sy);
         }
-        Some((min_sx, max_sx, min_sy, max_sy, nearest_inv_w))
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let mut min_sx: f32 = f32::INFINITY;
+            let mut max_sx: f32 = f32::NEG_INFINITY;
+            let mut min_sy: f32 = f32::INFINITY;
+            let mut max_sy: f32 = f32::NEG_INFINITY;
+            let mut nearest_inv_w: f32 = 0.0;
+            for clip in [c000, c100, c010, c110, c001, c101, c011, c111] {
+                if !clip[3].is_finite() || clip[3] <= safe_near {
+                    return None;
+                }
+                let inv_w: f32 = 1.0 / clip[3];
+                if inv_w > nearest_inv_w {
+                    nearest_inv_w = inv_w;
+                }
+                let sx: f32 = (clip[0] * inv_w) * half_w + half_w;
+                let sy: f32 = half_h - clip[1] * inv_w * half_h;
+                min_sx = min_sx.min(sx);
+                max_sx = max_sx.max(sx);
+                min_sy = min_sy.min(sy);
+                max_sy = max_sy.max(sy);
+            }
+            Some((min_sx, max_sx, min_sy, max_sy, nearest_inv_w))
+        }
     }
 
     /// Evaluates conservative Hi-Z occlusion from pre-projected screen bounds `(min_sx, max_sx, min_sy, max_sy, nearest_inv_w)`.

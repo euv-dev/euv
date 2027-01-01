@@ -387,7 +387,7 @@ fn scroll_offset_preserved_across_freeze_resume_and_inplace_restyle() {
                 );
                 tree.append_child(sb, content_b);
                 tree.append_child(pb, sb);
-                tree.replace_children(root, vec![pa, pb]);
+                tree.replace_children(root, &[pa, pb]);
                 (pa, sa, pb, sb)
             },
             (
@@ -549,7 +549,7 @@ fn nested_bidirectional_scroll_container_scrolls_both_axes_and_chains_leftover_t
             tree.append_child(outer, top_pad);
             tree.append_child(outer, inner);
             tree.append_child(outer, bottom_pad);
-            tree.replace_children(root, vec![outer]);
+            tree.replace_children(root, &[outer]);
             (outer, inner)
         },
         (NodeId::default(), NodeId::default()),
@@ -2147,7 +2147,7 @@ fn length_fit_content_hugs_in_column_and_centers_vertically_in_row() {
             tree.append_child(row, pill_in_row);
             tree.append_child(col, pill_in_col);
             tree.append_child(col, row);
-            tree.replace_children(root, vec![col]);
+            tree.replace_children(root, &[col]);
             (pill_in_col, row, pill_in_row)
         },
         (NodeId::default(), NodeId::default(), NodeId::default()),
@@ -2238,7 +2238,7 @@ fn single_line_clip_input_preserves_glyph_spacing_and_pans_long_value() {
             if let Some(node) = tree.get_node_mut(nid) {
                 let _: &mut InteractionState = node.get_mut_interaction().set_focused(true);
             }
-            tree.replace_children(root, vec![nid]);
+            tree.replace_children(root, &[nid]);
             nid
         },
         NodeId::default(),
@@ -2319,7 +2319,7 @@ fn flex_grow_align_self_stretch_centers_nested_row_and_syncs_window_events() {
                 tree.create_text("Centered".to_string(), Style::default().font_size(12.0));
             tree.append_child(left_group, text_node);
             tree.append_child(row_node, left_group);
-            tree.replace_children(root, vec![row_node]);
+            tree.replace_children(root, &[row_node]);
             (row_node, text_node)
         },
         (NodeId::default(), NodeId::default()),

@@ -471,6 +471,49 @@ impl Blas3D {
         )
     }
 
+    /// Fast FMA-based slab intersection returning entry distance `t_near` (or `f32::INFINITY` on miss) using precomputed `neg_oi = -origin * inv_dir`.
+    ///
+    /// # Arguments
+    ///
+    /// - `AxisAlignedBox3D` - Candidate local-space bounding box.
+    /// - `Vec3` - Reciprocal ray direction `inv_dir`.
+    /// - `Vec3` - Precomputed `-origin * inv_dir`.
+    /// - `f32` - Minimum valid hit distance.
+    /// - `f32` - Maximum valid hit distance.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Entry `t_near` when the slab intersects `[t_min, t_max]`, otherwise `f32::INFINITY`.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[must_use]
+    fn intersect_bounds_near_fma(
+        bounds: AxisAlignedBox3D,
+        inv_dir: Vec3,
+        neg_oi: Vec3,
+        t_min: f32,
+        t_max: f32,
+    ) -> f32 {
+        let bmin: Vec3 = bounds.get_min();
+        let bmax: Vec3 = bounds.get_max();
+        let tx1: f32 = bmin.get_x().mul_add(inv_dir.get_x(), neg_oi.get_x());
+        let tx2: f32 = bmax.get_x().mul_add(inv_dir.get_x(), neg_oi.get_x());
+        let mut tmin: f32 = t_min.max(tx1.min(tx2));
+        let mut tmax: f32 = t_max.min(tx1.max(tx2));
+        let ty1: f32 = bmin.get_y().mul_add(inv_dir.get_y(), neg_oi.get_y());
+        let ty2: f32 = bmax.get_y().mul_add(inv_dir.get_y(), neg_oi.get_y());
+        tmin = tmin.max(ty1.min(ty2));
+        tmax = tmax.min(ty1.max(ty2));
+        let tz1: f32 = bmin.get_z().mul_add(inv_dir.get_z(), neg_oi.get_z());
+        let tz2: f32 = bmax.get_z().mul_add(inv_dir.get_z(), neg_oi.get_z());
+        tmin = tmin.max(tz1.min(tz2));
+        tmax = tmax.min(tz1.max(tz2));
+        if tmax >= tmin && tmax >= 0.0 {
+            tmin
+        } else {
+            f32::INFINITY
+        }
+    }
+
     /// Traces a possibly unnormalized local-space ray against the BLAS preserving parametric `t` across non-uniform instance transforms.
     ///
     /// # Arguments
@@ -499,13 +542,18 @@ impl Blas3D {
         if nodes.is_empty() {
             return None;
         }
-        let root_near: f32 = nodes[0]
-            .get_bounds()
-            .intersect_ray_near(origin, inv_dir, t_min, t_max);
+        let neg_oi: Vec3 = Vec3::new(
+            -origin.get_x() * inv_dir.get_x(),
+            -origin.get_y() * inv_dir.get_y(),
+            -origin.get_z() * inv_dir.get_z(),
+        );
+        let root_near: f32 =
+            Self::intersect_bounds_near_fma(nodes[0].get_bounds(), inv_dir, neg_oi, t_min, t_max);
         if !root_near.is_finite() {
             return None;
         }
-        let mut stack: [u32; RT_BVH_STACK_CAPACITY] = [0; RT_BVH_STACK_CAPACITY];
+        let mut stack: [(u32, f32); RT_BVH_STACK_CAPACITY] =
+            [(0, root_near); RT_BVH_STACK_CAPACITY];
         let mut stack_len: usize = 1;
         let mut best_t: f32 = t_max;
         let mut best_tri_idx: u32 = u32::MAX;
@@ -513,7 +561,11 @@ impl Blas3D {
         let mut best_v: f32 = 0.0;
         while stack_len > 0 {
             stack_len -= 1;
-            let node: BlasNode3D = nodes[stack[stack_len] as usize];
+            let (node_id, node_near): (u32, f32) = stack[stack_len];
+            if node_near > best_t {
+                continue;
+            }
+            let node: BlasNode3D = nodes[node_id as usize];
             let tri_count: u32 = node.get_tri_count();
             if tri_count > 0 {
                 let first: usize = node.get_first_tri() as usize;
@@ -531,30 +583,39 @@ impl Blas3D {
             } else {
                 let left_idx: u32 = node.get_left();
                 let right_idx: u32 = node.get_right();
-                let t_left: f32 = nodes[left_idx as usize]
-                    .get_bounds()
-                    .intersect_ray_near(origin, inv_dir, t_min, best_t);
-                let t_right: f32 = nodes[right_idx as usize]
-                    .get_bounds()
-                    .intersect_ray_near(origin, inv_dir, t_min, best_t);
-                let hit_left: bool = t_left.is_finite() && t_left <= best_t;
-                let hit_right: bool = t_right.is_finite() && t_right <= best_t;
+                let t_left: f32 = Self::intersect_bounds_near_fma(
+                    nodes[left_idx as usize].get_bounds(),
+                    inv_dir,
+                    neg_oi,
+                    t_min,
+                    best_t,
+                );
+                let t_right: f32 = Self::intersect_bounds_near_fma(
+                    nodes[right_idx as usize].get_bounds(),
+                    inv_dir,
+                    neg_oi,
+                    t_min,
+                    best_t,
+                );
+                let hit_left: bool = t_left <= best_t;
+                let hit_right: bool = t_right <= best_t;
                 if hit_left && hit_right {
-                    let (near_idx, far_idx): (u32, u32) = if t_left <= t_right {
-                        (left_idx, right_idx)
-                    } else {
-                        (right_idx, left_idx)
-                    };
+                    let ((near_idx, near_t), (far_idx, far_t)): ((u32, f32), (u32, f32)) =
+                        if t_left <= t_right {
+                            ((left_idx, t_left), (right_idx, t_right))
+                        } else {
+                            ((right_idx, t_right), (left_idx, t_left))
+                        };
                     if stack_len + 2 <= RT_BVH_STACK_CAPACITY {
-                        stack[stack_len] = far_idx;
-                        stack[stack_len + 1] = near_idx;
+                        stack[stack_len] = (far_idx, far_t);
+                        stack[stack_len + 1] = (near_idx, near_t);
                         stack_len += 2;
                     }
                 } else if hit_left && stack_len < RT_BVH_STACK_CAPACITY {
-                    stack[stack_len] = left_idx;
+                    stack[stack_len] = (left_idx, t_left);
                     stack_len += 1;
                 } else if hit_right && stack_len < RT_BVH_STACK_CAPACITY {
-                    stack[stack_len] = right_idx;
+                    stack[stack_len] = (right_idx, t_right);
                     stack_len += 1;
                 }
             }
@@ -628,9 +689,12 @@ impl Blas3D {
         if nodes.is_empty() {
             return false;
         }
-        if !nodes[0]
-            .get_bounds()
-            .intersect_ray_near(origin, inv_dir, t_min, t_max)
+        let neg_oi: Vec3 = Vec3::new(
+            -origin.get_x() * inv_dir.get_x(),
+            -origin.get_y() * inv_dir.get_y(),
+            -origin.get_z() * inv_dir.get_z(),
+        );
+        if !Self::intersect_bounds_near_fma(nodes[0].get_bounds(), inv_dir, neg_oi, t_min, t_max)
             .is_finite()
         {
             return false;
@@ -654,21 +718,37 @@ impl Blas3D {
             } else {
                 let left_idx: u32 = node.get_left();
                 let right_idx: u32 = node.get_right();
-                if nodes[left_idx as usize]
-                    .get_bounds()
-                    .intersect_ray_near(origin, inv_dir, t_min, t_max)
-                    .is_finite()
-                    && stack_len < RT_BVH_STACK_CAPACITY
-                {
+                let t_left: f32 = Self::intersect_bounds_near_fma(
+                    nodes[left_idx as usize].get_bounds(),
+                    inv_dir,
+                    neg_oi,
+                    t_min,
+                    t_max,
+                );
+                let t_right: f32 = Self::intersect_bounds_near_fma(
+                    nodes[right_idx as usize].get_bounds(),
+                    inv_dir,
+                    neg_oi,
+                    t_min,
+                    t_max,
+                );
+                let hit_left: bool = t_left <= t_max;
+                let hit_right: bool = t_right <= t_max;
+                if hit_left && hit_right {
+                    let (near_idx, far_idx): (u32, u32) = if t_left <= t_right {
+                        (left_idx, right_idx)
+                    } else {
+                        (right_idx, left_idx)
+                    };
+                    if stack_len + 2 <= RT_BVH_STACK_CAPACITY {
+                        stack[stack_len] = far_idx;
+                        stack[stack_len + 1] = near_idx;
+                        stack_len += 2;
+                    }
+                } else if hit_left && stack_len < RT_BVH_STACK_CAPACITY {
                     stack[stack_len] = left_idx;
                     stack_len += 1;
-                }
-                if nodes[right_idx as usize]
-                    .get_bounds()
-                    .intersect_ray_near(origin, inv_dir, t_min, t_max)
-                    .is_finite()
-                    && stack_len < RT_BVH_STACK_CAPACITY
-                {
+                } else if hit_right && stack_len < RT_BVH_STACK_CAPACITY {
                     stack[stack_len] = right_idx;
                     stack_len += 1;
                 }

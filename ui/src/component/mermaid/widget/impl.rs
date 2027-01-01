@@ -106,30 +106,33 @@ impl EuvMermaid {
             let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
             let cur_scale: f32 = ViewportMetrics::clamp_scale(draw_commands.get_scale_factor());
             let scale_bits: u32 = cur_scale.to_bits();
+            let cur_size: Size = Size::new(bounds.get_width(), bounds.get_height());
             if let Ok(guard) = inline_cache.try_borrow()
                 && let Some(cached) = guard.as_ref()
-                && cached.bounds == bounds
+                && cached.size == cur_size
                 && cached.tokens == live_tok
                 && cached.scale_bits == scale_bits
             {
-                draw_commands
-                    .get_mut_commands()
-                    .extend_from_slice(cached.commands.as_slice());
+                draw_commands.extend_commands_translated(
+                    cached.commands.as_slice(),
+                    bounds.get_x(),
+                    bounds.get_y(),
+                );
                 return;
             }
             let mut scratch: DisplayList = DisplayList::default();
-            scratch.reset(
-                Size::new(bounds.get_width(), bounds.get_height()),
-                cur_scale,
-            );
-            draw_mermaid_diagram(&diag_inline, bounds, &mut scratch, live_tok);
+            scratch.reset(cur_size, cur_scale);
+            let local_rect: Rect = Rect::new(0.0, 0.0, bounds.get_width(), bounds.get_height());
+            draw_mermaid_diagram(&diag_inline, local_rect, &mut scratch, live_tok);
             let cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
-            draw_commands
-                .get_mut_commands()
-                .extend_from_slice(cmds.as_slice());
+            draw_commands.extend_commands_translated(
+                cmds.as_slice(),
+                bounds.get_x(),
+                bounds.get_y(),
+            );
             if let Ok(mut guard) = inline_cache.try_borrow_mut() {
                 *guard = Some(MermaidInlinePaintEntry {
-                    bounds,
+                    size: cur_size,
                     tokens: live_tok,
                     scale_bits,
                     commands: cmds,
@@ -163,33 +166,34 @@ impl EuvMermaid {
                 let scale_bits: u32 = cur_scale.to_bits();
                 if let Ok(guard) = modal_cache.try_borrow()
                     && let Some(cached) = guard.as_ref()
-                    && cached.bounds == bounds
                     && cached.tokens == cur_tok
                     && cached.zoom_bits == zoom_bits
                     && cached.scale_bits == scale_bits
                 {
-                    display_list_primary
-                        .get_mut_commands()
-                        .extend_from_slice(cached.commands.as_slice());
+                    display_list_primary.extend_commands_translated(
+                        cached.commands.as_slice(),
+                        bounds.get_x(),
+                        bounds.get_y(),
+                    );
                     return;
                 }
                 let mut scratch: DisplayList = DisplayList::default();
                 scratch.reset(Size::new(modal_base_w, modal_base_h), cur_scale);
-                let base_rect: Rect =
-                    Rect::new(bounds.get_x(), bounds.get_y(), modal_base_w, modal_base_h);
+                let base_rect: Rect = Rect::new(0.0, 0.0, modal_base_w, modal_base_h);
                 draw_mermaid_diagram(&diag_modal, base_rect, &mut scratch, cur_tok);
                 scale_mermaid_display_list(
                     scratch.get_mut_commands(),
-                    Point::new(bounds.get_x(), bounds.get_y()),
+                    Point::new(0.0, 0.0),
                     cur_zoom,
                 );
                 let cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
-                display_list_primary
-                    .get_mut_commands()
-                    .extend_from_slice(cmds.as_slice());
+                display_list_primary.extend_commands_translated(
+                    cmds.as_slice(),
+                    bounds.get_x(),
+                    bounds.get_y(),
+                );
                 if let Ok(mut guard) = modal_cache.try_borrow_mut() {
                     *guard = Some(MermaidModalPaintEntry {
-                        bounds,
                         tokens: cur_tok,
                         zoom_bits,
                         scale_bits,
@@ -881,7 +885,7 @@ impl EuvMermaid {
                                     return false;
                                 }
                                 tree.cancel_subtree_transitions(fs_portal);
-                                tree.replace_children(fs_portal, vec![modal_panel]);
+                                tree.replace_children(fs_portal, &[modal_panel]);
                                 if let Some(item_count_next) = tree.get_node_mut(fs_portal) {
                                     let element_style: &mut Style = item_count_next.get_mut_style();
                                     element_style

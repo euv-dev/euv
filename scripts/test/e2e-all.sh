@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../env/common.sh
 source "${SCRIPT_DIR}/../env/common.sh"
 load_local_env
+export RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}"
 
 cd "${REPO_ROOT}"
 log_info "1/7 Checking formatting & clippy..."

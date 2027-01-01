@@ -91,7 +91,7 @@ impl ReactiveTextContent for String {
     ///
     /// - `NodeId` - Mounted text node handle.
     fn mount_text_current(self, style: Style) -> NodeId {
-        NodeInitPatch::mount_text_str(&self, style)
+        NodeInitPatch::mount_text_owned(self, style)
     }
 }
 
@@ -187,7 +187,10 @@ impl ReactiveTextContent for Cow<'_, str> {
     ///
     /// - `NodeId` - Mounted text node handle.
     fn mount_text_current(self, style: Style) -> NodeId {
-        NodeInitPatch::mount_text_str(self.as_ref(), style)
+        match self {
+            Cow::Owned(owned) => NodeInitPatch::mount_text_owned(owned, style),
+            Cow::Borrowed(borrowed) => NodeInitPatch::mount_text_str(borrowed, style),
+        }
     }
 }
 

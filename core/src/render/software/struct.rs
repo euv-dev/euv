@@ -298,7 +298,7 @@ pub(crate) struct BandJob {
 
 /// Reusable CSR band-binning and task-slice scratch buffers guarded by `BandWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct BandDispatchScratch {
     /// Reusable horizontal band task slices for the active frame.
     pub(crate) tasks: Vec<BandTaskSlice>,
@@ -681,6 +681,12 @@ pub struct SoftwareRenderer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) prepare_pass_count: u64,
+    /// Renderer-owned CSR band-binning and task-slice scratch avoiding `BandWorkerPool` `RwLock` contention.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) band_dispatch_scratch: BandDispatchScratch,
 }
 
 /// Compact 16-byte hot per-column cache entry reused across every vertical shadow strip scanline.

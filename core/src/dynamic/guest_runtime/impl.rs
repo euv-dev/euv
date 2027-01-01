@@ -1210,23 +1210,10 @@ impl StagedGuestModule {
     ) -> Result<Self, GuestRuntimeError> {
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
-            let _: (
-                Vec<u8>,
-                String,
-                Option<&str>,
-                Option<&str>,
-                Option<&[u8]>,
-                &HashSet<String>,
-                &GuestRuntimeConfig,
-            ) = (
-                wasm_bytes,
-                version,
-                expected_sha256,
-                signature,
-                verify_key,
-                quarantined,
-                config,
-            );
+            let _: (Vec<u8>, String) = (wasm_bytes, version);
+            let _: (Option<&str>, Option<&str>, Option<&[u8]>) =
+                (expected_sha256, signature, verify_key);
+            let _: (&HashSet<String>, &GuestRuntimeConfig) = (quarantined, config);
             Err(GuestRuntimeError::UnsupportedPlatform)
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
@@ -4271,12 +4258,12 @@ impl GuestHotSwapManager {
             let Some(active_rt) = active.as_ref() else {
                 return;
             };
-            let active_sha256: String = active_rt.sha256.clone();
             *healthy_frames = healthy_frames.saturating_add(1);
             if !*health_confirmed && *healthy_frames >= GUEST_HEALTH_CONFIRM_FRAMES {
                 *health_confirmed = true;
                 if let Some(store) = persistence {
-                    let _: Result<(), GuestRuntimeError> = store.confirm_healthy(&active_sha256);
+                    let _: Result<(), GuestRuntimeError> =
+                        store.confirm_healthy(active_rt.sha256.as_str());
                 }
             }
             true
@@ -4364,11 +4351,22 @@ impl GuestHotSwapManager {
             ..
         } = self;
         if let Some(active_rt) = active {
-            *state = GuestHotSwapState::Active {
-                version: active_rt.version.clone(),
-                sha256: active_rt.sha256.clone(),
-                healthy_frames: *healthy_frames,
-            };
+            if let GuestHotSwapState::Active {
+                version,
+                sha256,
+                healthy_frames: state_frames,
+            } = state
+                && *version == active_rt.version
+                && *sha256 == active_rt.sha256
+            {
+                *state_frames = *healthy_frames;
+            } else {
+                *state = GuestHotSwapState::Active {
+                    version: active_rt.version.clone(),
+                    sha256: active_rt.sha256.clone(),
+                    healthy_frames: *healthy_frames,
+                };
+            }
         } else {
             *state = GuestHotSwapState::Idle;
         }
