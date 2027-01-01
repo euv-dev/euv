@@ -3331,3 +3331,52 @@ fn streaming_chinese_formatted_paragraph_never_panics_on_utf8_char_boundaries() 
     assert!(rendered.contains("Markdown"));
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn streaming_markdown_patches_open_heading_and_code_fence_and_thinking_in_place() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg
+        .set_window(WindowConfig::default().set_size(800, 600).clone())
+        .set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("headless app");
+    let content_sig: Signal<String> = Signal::new("# Stream".to_string());
+    let streaming_sig: Signal<bool> = Signal::new(true);
+    let root_id: NodeId =
+        app.mount(move || EuvStreamingMarkdown::new(content_sig, streaming_sig, tokens).mount());
+    let _: FrameStats = app.step_frame().expect("heading step 1");
+    let _: bool = content_sig.set("# Stream Heading".to_string());
+    let _: FrameStats = app.step_frame().expect("heading step 2");
+    let _: bool = content_sig.set("# Stream Heading Complete".to_string());
+    let _: FrameStats = app.step_frame().expect("heading step 3");
+    let _: bool = content_sig.set("# Stream Heading Complete\n\n```rust\nlet a = 1;".to_string());
+    let _: FrameStats = app.step_frame().expect("open fence step 1");
+    let _: bool =
+        content_sig.set("# Stream Heading Complete\n\n```rust\nlet a = 1;\nlet b = 2;".to_string());
+    let _: FrameStats = app.step_frame().expect("open fence step 2");
+    let _: bool = content_sig.set(
+        "# Stream Heading Complete\n\n```rust\nlet a = 1;\nlet b = 2;\n```\n\n<think>Step one"
+            .to_string(),
+    );
+    let _: FrameStats = app.step_frame().expect("open think step 1");
+    let _: bool = content_sig.set(
+        "# Stream Heading Complete\n\n```rust\nlet a = 1;\nlet b = 2;\n```\n\n<think>Step one and two"
+            .to_string(),
+    );
+    let _: FrameStats = app.step_frame().expect("open think step 2");
+    let _: bool = streaming_sig.set(false);
+    let _: FrameStats = app.step_frame().expect("stream complete");
+    let rendered: String = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            collect_all_scene_texts(tree, root_id, &mut out);
+            out.join("")
+        },
+        String::new(),
+    );
+    assert!(rendered.contains("Stream Heading Complete"));
+    assert!(rendered.contains("let"));
+    assert!(rendered.contains("Step one and two"));
+    ReactiveRuntime::reset();
+}

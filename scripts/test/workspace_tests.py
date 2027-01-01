@@ -47,11 +47,12 @@ SHARED_GLOBAL_STATE_FILTERS = (
     "guest_display_list_ticks_caret_blink_maximize",
     "live_fetch_",
     "cli_update_push_watch",
-    "hyperlane_sse_live",
+    "hyperlane_",
     "proxy_hot_update",
     "cli_servers_increment",
+    "cli_dev_server_",
     "hot_ota_",
-    "blender_live_sync_server",
+    "blender_live_sync_",
 )
 STRICT_TEST_FILTERS = (
     STRICT_TEST_FILTER,

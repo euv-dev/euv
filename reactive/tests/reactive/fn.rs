@@ -1244,3 +1244,82 @@ fn stale_handles_never_alias_new_slots_across_runtime_reset() {
     assert_ne!(old_scope.id(), fresh_scope.id());
     assert_ne!(recycled_scope.id(), fresh_scope.id());
 }
+
+#[test]
+fn scope_intrusive_unlink_handles_individual_signal_memo_effect_and_child_disposal() {
+    struct ScopeItems {
+        signals: [Signal<u32>; 3],
+        memos: [Memo<u32>; 3],
+        effects: [Effect; 3],
+        children: [Scope; 3],
+    }
+    ReactiveRuntime::reset();
+    let hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let hits_a: Rc<Cell<u32>> = Rc::clone(&hits);
+    let hits_b: Rc<Cell<u32>> = Rc::clone(&hits);
+    let hits_c: Rc<Cell<u32>> = Rc::clone(&hits);
+    let (parent_scope, items): (Scope, ScopeItems) = Scope::run(|_: Scope| {
+        let s0: Signal<u32> = Signal::new(1);
+        let s1: Signal<u32> = Signal::new(2);
+        let s2: Signal<u32> = Signal::new(3);
+        let m0: Memo<u32> = Memo::new(move || s0.get() * 10);
+        let m1: Memo<u32> = Memo::new(move || s1.get() * 10);
+        let m2: Memo<u32> = Memo::new(move || s2.get() * 10);
+        let e0: Effect = Effect::new(move || {
+            let _: u32 = m0.get();
+            hits_a.set(hits_a.get() + 1);
+        });
+        let e1: Effect = Effect::new(move || {
+            let _: u32 = m1.get();
+            hits_b.set(hits_b.get() + 1);
+        });
+        let e2: Effect = Effect::new(move || {
+            let _: u32 = m2.get();
+            hits_c.set(hits_c.get() + 1);
+        });
+        let (c0, _): (Scope, ()) = Scope::run(|_: Scope| {
+            let _: Signal<u32> = Signal::new(10);
+        });
+        let (c1, _): (Scope, ()) = Scope::run(|_: Scope| {
+            let _: Signal<u32> = Signal::new(20);
+        });
+        let (c2, _): (Scope, ()) = Scope::run(|_: Scope| {
+            let _: Signal<u32> = Signal::new(30);
+        });
+        ScopeItems {
+            signals: [s0, s1, s2],
+            memos: [m0, m1, m2],
+            effects: [e0, e1, e2],
+            children: [c0, c1, c2],
+        }
+    });
+    let ScopeItems {
+        signals: [s0, s1, s2],
+        memos: [m0, m1, m2],
+        effects: [e0, e1, e2],
+        children: [c0, c1, c2],
+    } = items;
+    assert_eq!(hits.get(), 3);
+    s1.dispose();
+    s2.dispose();
+    m1.dispose();
+    m2.dispose();
+    e1.dispose();
+    e2.dispose();
+    c1.dispose();
+    c2.dispose();
+    assert_eq!(s1.try_get(), None);
+    assert_eq!(s2.try_get(), None);
+    assert_eq!(s0.try_get(), Some(1));
+    assert_eq!(m0.get(), 10);
+    let _: bool = s0.set(5);
+    assert_eq!(m0.get(), 50);
+    assert_eq!(hits.get(), 4);
+    e0.dispose();
+    m0.dispose();
+    s0.dispose();
+    c0.dispose();
+    parent_scope.dispose();
+    assert_eq!(s0.try_get(), None);
+    ReactiveRuntime::reset();
+}
