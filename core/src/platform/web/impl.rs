@@ -1608,6 +1608,19 @@ impl PlatformBackend for WebPlatform {
         Ok(())
     }
 
+    /// Returns `true` so the browser DOM ARIA mirror (`#euv-a11y-root`) stays synchronized with live scene updates.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Web platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Always `true` on Web targets.
+    fn a11y_consumer_active(&self) -> bool {
+        true
+    }
+
     /// Synchronizes the compiled accessibility tree to the visually hidden browser DOM ARIA mirror.
     ///
     /// # Arguments

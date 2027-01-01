@@ -909,10 +909,9 @@ fn a11y_tree_sync_in_place_matches_full_diff_across_mutations_and_structure_chan
     }
     let btn_txt: NodeId = tree.create_node(NodeKind::Text("Save".to_string()), Style::default());
     tree.append_child(btn, btn_txt);
-    let inp: NodeId =
-        tree.create_node(NodeKind::Input(InputNodeState::default()), Style::default());
+    let inp: NodeId = tree.create_node(NodeKind::Input(Box::default()), Style::default());
     tree.append_child(root, inp);
-    let img: NodeId = tree.create_node(NodeKind::Image(ImageBuffer::default()), Style::default());
+    let img: NodeId = tree.create_node(NodeKind::Image(Box::default()), Style::default());
     tree.append_child(root, img);
     let canvas: NodeId =
         tree.create_node(NodeKind::Canvas(CanvasCaching::default()), Style::default());
@@ -2022,7 +2021,7 @@ fn round10_guest_abi_v2_ime_haptic_disabled_cursor_and_ancestor_text_selection()
         let mut inp_state: InputNodeState = InputNodeState::default();
         let _: &mut InputNodeState = inp_state.set_disabled(true);
         let dis_inp: NodeId = ctx.get_scene().with_write(
-            |tree: &mut SceneTree| tree.create_node(NodeKind::Input(inp_state), inp_st),
+            |tree: &mut SceneTree| tree.create_node(NodeKind::Input(Box::new(inp_state)), inp_st),
             NodeId::default(),
         );
         dis_input_id = dis_inp;

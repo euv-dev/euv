@@ -378,6 +378,25 @@ where
         self.try_with_ref(reader).unwrap_or_default()
     }
 
+    /// Applies `reader` directly to a shared borrowed `&T` inside the arena without cloning or tracking dependencies.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Signal handle to borrow untracked.
+    /// - `ReaderFn` - Read-only closure receiving `&T`.
+    ///
+    /// # Returns
+    ///
+    /// - `ReturnValue` - Value returned by `reader`, or `ReturnValue::default()` if disposed or mutably borrowed.
+    #[inline]
+    pub fn with_ref_untracked<ReaderFn, ReturnValue>(&self, reader: ReaderFn) -> ReturnValue
+    where
+        ReaderFn: FnOnce(&ValueType) -> ReturnValue,
+        ReturnValue: Default,
+    {
+        self.try_with_ref_untracked(reader).unwrap_or_default()
+    }
+
     /// Applies `reader` to a cloned snapshot outside any `RefCell` borrow so re-entrant mutating callbacks remain safe.
     ///
     /// # Arguments

@@ -213,15 +213,13 @@ impl EuvInput {
         let disabled: bool = self.get_disabled();
         let borderless: bool = self.get_borderless();
         let input_size: EuvInputSize = self.get_size();
-        let leading_nodes: Vec<NodeId> = collect_trailing_action_nodes(
-            self.get_leading(),
-            self.get_leading_actions().as_slice(),
-        );
+        let leading_opt: Option<NodeId> = self.get_leading();
+        let leading_nodes: Vec<NodeId> =
+            collect_trailing_action_nodes(leading_opt, self.get_leading_actions().as_slice());
         let has_leading: bool = !leading_nodes.is_empty();
-        let trailing_nodes: Vec<NodeId> = collect_trailing_action_nodes(
-            self.get_trailing(),
-            self.get_trailing_actions().as_slice(),
-        );
+        let trailing_opt: Option<NodeId> = self.get_trailing();
+        let trailing_nodes: Vec<NodeId> =
+            collect_trailing_action_nodes(trailing_opt, self.get_trailing_actions().as_slice());
         let has_trailing: bool = !trailing_nodes.is_empty();
         let a11y_label: String = placeholder_owned.clone();
         let surface_role: SurfaceRole = if disabled {
@@ -335,70 +333,78 @@ impl EuvInput {
             let a11y_fallback: Rc<str> = Rc::from(a11y_label.as_str());
             let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 Effect::new(move || {
-                    let next_val: String = sig.get();
                     let live_tok: ThemeTokens = use_live_tokens(base_tokens);
                     let theme_changed: bool = prev_key.replace(live_tok.key()) != live_tok.key();
-                    let fallback_label: Rc<str> = a11y_fallback.clone();
-                    handle.mutate(move |tree: &mut SceneTree| {
-                        let mut changed: bool = false;
-                        let mut text_changed: bool = false;
-                        if let Some(item_count) = tree.get_node_mut(node) {
-                            if let NodeKind::Input(input_state) = item_count.get_mut_kind()
-                                && input_state.get_value() != &next_val
-                            {
-                                input_state.set_value(next_val.clone());
-                                changed = true;
-                                text_changed = true;
-                            }
-                            if theme_changed {
-                                let live_p: ThemePalette = live_tok.get_palette();
-                                let live_g: ThemeGeometry = live_tok.get_geometry();
-                                let surf: SurfaceColors = live_p.surface(surface_role);
-                                let computed_style: &mut Style = item_count.get_mut_style();
-                                computed_style.get_mut_text().set_color(surf.get_fg());
-                                if !borderless {
-                                    computed_style
-                                        .get_mut_paint()
-                                        .set_background(Some(surf.get_bg()))
-                                        .set_radius(CornerRadius::all(
-                                            live_g.get_radius_md().max(0.0),
-                                        ))
-                                        .set_border(Border::new(
-                                            live_g.get_border_width(),
-                                            surf.get_border(),
-                                        ))
-                                        .set_focus_ring(Some(Border::new(
-                                            live_g.get_ring_width(),
-                                            live_p.get_ring(),
-                                        )));
-                                } else {
-                                    computed_style.get_mut_paint().set_focus_ring(None);
+                    sig.with_ref(|next_val: &String| {
+                        let fallback_label: &str = a11y_fallback.as_ref();
+                        handle.with_write(
+                            |tree: &mut SceneTree| {
+                                let mut changed: bool = false;
+                                let mut text_changed: bool = false;
+                                if let Some(item_count) = tree.get_node_mut(node) {
+                                    if let NodeKind::Input(input_state) = item_count.get_mut_kind()
+                                        && input_state.get_value() != next_val
+                                    {
+                                        input_state.get_mut_value().clone_from(next_val);
+                                        changed = true;
+                                        text_changed = true;
+                                    }
+                                    if theme_changed {
+                                        let live_p: ThemePalette = live_tok.get_palette();
+                                        let live_g: ThemeGeometry = live_tok.get_geometry();
+                                        let surf: SurfaceColors = live_p.surface(surface_role);
+                                        let computed_style: &mut Style = item_count.get_mut_style();
+                                        computed_style.get_mut_text().set_color(surf.get_fg());
+                                        if !borderless {
+                                            computed_style
+                                                .get_mut_paint()
+                                                .set_background(Some(surf.get_bg()))
+                                                .set_radius(CornerRadius::all(
+                                                    live_g.get_radius_md().max(0.0),
+                                                ))
+                                                .set_border(Border::new(
+                                                    live_g.get_border_width(),
+                                                    surf.get_border(),
+                                                ))
+                                                .set_focus_ring(Some(Border::new(
+                                                    live_g.get_ring_width(),
+                                                    live_p.get_ring(),
+                                                )));
+                                        } else {
+                                            computed_style.get_mut_paint().set_focus_ring(None);
+                                        }
+                                        EuvPartStyles::reapply_visual_overrides(
+                                            computed_style,
+                                            effective_simple_ov,
+                                        );
+                                        changed = true;
+                                    }
+                                    if text_changed {
+                                        if let Some(a11y) = item_count.get_mut_a11y().as_mut() {
+                                            a11y.get_mut_value().clone_from(next_val);
+                                            a11y.set_disabled(disabled);
+                                        } else {
+                                            let mut next_a11y: A11yProps = A11yProps::new(
+                                                A11yRole::TextInput,
+                                                fallback_label.to_string(),
+                                            );
+                                            next_a11y.set_value(next_val.clone());
+                                            next_a11y.set_disabled(disabled);
+                                            item_count.set_a11y(Some(next_a11y));
+                                        }
+                                    }
                                 }
-                                EuvPartStyles::reapply_visual_overrides(
-                                    computed_style,
-                                    effective_simple_ov,
-                                );
-                                changed = true;
-                            }
-                            if let Some(a11y) = item_count.get_mut_a11y().as_mut() {
-                                a11y.set_value(next_val.clone());
-                                a11y.set_disabled(disabled);
-                            } else {
-                                let mut next_a11y: A11yProps =
-                                    A11yProps::new(A11yRole::TextInput, fallback_label.to_string());
-                                next_a11y.set_value(next_val.clone());
-                                next_a11y.set_disabled(disabled);
-                                item_count.set_a11y(Some(next_a11y));
-                            }
-                        }
-                        if changed {
-                            let dirty_mask: u16 = if text_changed {
-                                (DIRTY_LAYOUT | DIRTY_TEXT) | DIRTY_PAINT
-                            } else {
-                                DIRTY_PAINT
-                            };
-                            tree.mark_dirty(node, dirty_mask);
-                        }
+                                if changed {
+                                    let dirty_mask: u16 = if text_changed {
+                                        DIRTY_TEXT | DIRTY_PAINT
+                                    } else {
+                                        DIRTY_PAINT
+                                    };
+                                    tree.mark_dirty(node, dirty_mask);
+                                }
+                            },
+                            (),
+                        );
                     });
                 })
             });
@@ -540,7 +546,7 @@ impl EuvInput {
                 row {
                     style: toggle_style
                     role: A11yRole::Button
-                    a11y_label: i18n_pw.get_show_password().clone()
+                    a11y_label: i18n_pw.get_show_password().to_string()
                     a11y_disabled: disabled
                     focusable: false
                     on_click: on_toggle_click
@@ -620,145 +626,169 @@ impl EuvInput {
             });
         }
         let handle: SceneHandle = ctx.get_scene().clone();
-        let mut slot_nodes_for_theme: Vec<NodeId> =
+        let mut slot_nodes_vec: Vec<NodeId> =
             Vec::with_capacity(leading_nodes.len() + trailing_nodes.len());
-        slot_nodes_for_theme.extend_from_slice(leading_nodes.as_slice());
-        slot_nodes_for_theme.extend_from_slice(trailing_nodes.as_slice());
+        slot_nodes_vec.extend_from_slice(leading_nodes.as_slice());
+        slot_nodes_vec.extend_from_slice(trailing_nodes.as_slice());
+        let slot_nodes_for_theme: Rc<[NodeId]> = Rc::from(slot_nodes_vec);
         let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
         let prev_focused: Cell<bool> = Cell::new(false);
+        let prev_revealed: Cell<bool> = Cell::new(false);
         let a11y_fallback: Rc<str> = Rc::from(a11y_label.as_str());
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
-                let next_val: String = sig.get();
                 let is_revealed: bool = if password { revealed_sig.get() } else { true };
                 let is_focused: bool = !borderless && !disabled && focused_sig.get();
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
                 let theme_changed: bool = prev_key.replace(live_tok.key()) != live_tok.key();
                 let focus_changed: bool = prev_focused.replace(is_focused) != is_focused;
-                let fallback_label: Rc<str> = a11y_fallback.clone();
-                let next_a11y_val: String = if password {
-                    String::new()
-                } else {
-                    next_val.clone()
-                };
-                let slot_ids: Vec<NodeId> = slot_nodes_for_theme.clone();
-                handle.mutate(move |tree: &mut SceneTree| {
-                    let mut input_changed: bool = false;
-                    let mut input_text_changed: bool = false;
-                    let mut root_changed: bool = false;
-                    let live_p: ThemePalette = live_tok.get_palette();
-                    let live_g: ThemeGeometry = live_tok.get_geometry();
-                    let surf: SurfaceColors = live_p.surface(surface_role);
-                    if let Some(in_node) = tree.get_node_mut(input_node) {
-                        if let NodeKind::Input(input_state) = in_node.get_mut_kind() {
-                            if input_state.get_value() != &next_val {
-                                input_state.set_value(next_val.clone());
-                                input_changed = true;
-                                input_text_changed = true;
-                            }
-                            if password {
-                                let want_masked: bool = !is_revealed;
-                                if input_state.get_password() != want_masked {
-                                    input_state.set_password(want_masked);
+                let reveal_changed: bool = prev_revealed.replace(is_revealed) != is_revealed;
+                sig.with_ref(|next_val: &String| {
+                    let fallback_label: &str = a11y_fallback.as_ref();
+                    let slot_ids: &[NodeId] = slot_nodes_for_theme.as_ref();
+                    handle.with_write(
+                        |tree: &mut SceneTree| {
+                            let mut input_changed: bool = false;
+                            let mut input_text_changed: bool = false;
+                            let mut root_changed: bool = false;
+                            let live_p: ThemePalette = live_tok.get_palette();
+                            let live_g: ThemeGeometry = live_tok.get_geometry();
+                            let surf: SurfaceColors = live_p.surface(surface_role);
+                            if let Some(in_node) = tree.get_node_mut(input_node) {
+                                if let NodeKind::Input(input_state) = in_node.get_mut_kind() {
+                                    if input_state.get_value() != next_val {
+                                        input_state.get_mut_value().clone_from(next_val);
+                                        input_changed = true;
+                                        input_text_changed = true;
+                                    }
+                                    if password {
+                                        let want_masked: bool = !is_revealed;
+                                        if input_state.get_password() != want_masked {
+                                            input_state.set_password(want_masked);
+                                            input_changed = true;
+                                            input_text_changed = true;
+                                        }
+                                    }
+                                }
+                                if theme_changed {
+                                    in_node
+                                        .get_mut_style()
+                                        .get_mut_text()
+                                        .set_color(surf.get_fg());
+                                    EuvPartStyles::reapply_text_overrides(
+                                        in_node.get_mut_style().get_mut_text(),
+                                        root_ov,
+                                    );
+                                    EuvPartStyles::reapply_visual_overrides(
+                                        in_node.get_mut_style(),
+                                        input_part_ov,
+                                    );
                                     input_changed = true;
-                                    input_text_changed = true;
+                                }
+                                if input_text_changed {
+                                    let a11y_str: &str =
+                                        if password { "" } else { next_val.as_str() };
+                                    if let Some(a11y) = in_node.get_mut_a11y().as_mut() {
+                                        let val_buf: &mut String = a11y.get_mut_value();
+                                        val_buf.clear();
+                                        val_buf.push_str(a11y_str);
+                                        a11y.set_disabled(disabled);
+                                    } else {
+                                        let mut next_a11y: A11yProps = A11yProps::new(
+                                            A11yRole::TextInput,
+                                            fallback_label.to_string(),
+                                        );
+                                        next_a11y.set_value(a11y_str.to_string());
+                                        next_a11y.set_disabled(disabled);
+                                        in_node.set_a11y(Some(next_a11y));
+                                    }
                                 }
                             }
-                        }
-                        if theme_changed {
-                            in_node
-                                .get_mut_style()
-                                .get_mut_text()
-                                .set_color(surf.get_fg());
-                            EuvPartStyles::reapply_text_overrides(
-                                in_node.get_mut_style().get_mut_text(),
-                                root_ov,
-                            );
-                            EuvPartStyles::reapply_visual_overrides(
-                                in_node.get_mut_style(),
-                                input_part_ov,
-                            );
-                            input_changed = true;
-                        }
-                        if let Some(a11y) = in_node.get_mut_a11y().as_mut() {
-                            a11y.set_value(next_a11y_val.clone());
-                            a11y.set_disabled(disabled);
-                        } else {
-                            let mut next_a11y: A11yProps =
-                                A11yProps::new(A11yRole::TextInput, fallback_label.to_string());
-                            next_a11y.set_value(next_a11y_val.clone());
-                            next_a11y.set_disabled(disabled);
-                            in_node.set_a11y(Some(next_a11y));
-                        }
-                    }
-                    let live_outer_r: f32 =
-                        custom_outer_r.unwrap_or_else(|| live_g.get_radius_md().max(0.0));
-                    if let Some(wrap_node) = tree.get_node_mut(root_node) {
-                        if (theme_changed || focus_changed) && !borderless {
-                            let border_col: Color = if is_focused {
-                                live_p.get_ring()
-                            } else {
-                                surf.get_border()
-                            };
-                            wrap_node
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(surf.get_bg()))
-                                .set_radius(CornerRadius::all(live_outer_r))
-                                .set_border(Border::new(live_g.get_border_width(), border_col));
-                            EuvPartStyles::reapply_paint_overrides(
-                                wrap_node.get_mut_style().get_mut_paint(),
-                                root_ov,
-                            );
-                            root_changed = true;
-                        } else if theme_changed {
-                            root_changed = true;
-                        }
-                        if let Some(a11y) = wrap_node.get_mut_a11y().as_mut() {
-                            a11y.set_value(next_a11y_val);
-                            a11y.set_disabled(disabled);
-                        }
-                    }
-                    if theme_changed && !slot_ids.is_empty() {
-                        update_trailing_action_radii(tree, slot_ids.as_slice(), live_outer_r);
-                    }
-                    if let Some((toggle_btn, toggle_icon)) = password_controls {
-                        if let Some(btn_node) = tree.get_node_mut(toggle_btn) {
-                            if !disabled {
-                                let hov_bg: Color = live_p
-                                    .interaction_colors(
-                                        InteractionRole::GhostSurface,
-                                        false,
-                                        true,
-                                        false,
-                                    )
-                                    .get_bg();
-                                let mut hov_paint: PaintStyle = btn_node.get_style().get_paint();
-                                let _: &mut PaintStyle = hov_paint.set_background(Some(hov_bg));
-                                let _: &mut SceneNode = btn_node.set_hover_style(Some(hov_paint));
+                            let live_outer_r: f32 =
+                                custom_outer_r.unwrap_or_else(|| live_g.get_radius_md().max(0.0));
+                            if let Some(wrap_node) = tree.get_node_mut(root_node) {
+                                if (theme_changed || focus_changed) && !borderless {
+                                    let border_col: Color = if is_focused {
+                                        live_p.get_ring()
+                                    } else {
+                                        surf.get_border()
+                                    };
+                                    wrap_node
+                                        .get_mut_style()
+                                        .get_mut_paint()
+                                        .set_background(Some(surf.get_bg()))
+                                        .set_radius(CornerRadius::all(live_outer_r))
+                                        .set_border(Border::new(
+                                            live_g.get_border_width(),
+                                            border_col,
+                                        ));
+                                    EuvPartStyles::reapply_paint_overrides(
+                                        wrap_node.get_mut_style().get_mut_paint(),
+                                        root_ov,
+                                    );
+                                    root_changed = true;
+                                } else if theme_changed {
+                                    root_changed = true;
+                                }
+                                if input_text_changed
+                                    && let Some(a11y) = wrap_node.get_mut_a11y().as_mut()
+                                {
+                                    let val_buf: &mut String = a11y.get_mut_value();
+                                    val_buf.clear();
+                                    if !password {
+                                        val_buf.push_str(next_val.as_str());
+                                    }
+                                    a11y.set_disabled(disabled);
+                                }
                             }
-                            if let Some(a11y) = btn_node.get_mut_a11y().as_mut() {
-                                let cur_i18n: UiI18nStrings = UiI18nStrings::current();
-                                a11y.set_label(if is_revealed {
-                                    cur_i18n.get_hide_password().clone()
+                            if theme_changed && !slot_ids.is_empty() {
+                                update_trailing_action_radii(tree, slot_ids, live_outer_r);
+                            }
+                            if (theme_changed || reveal_changed)
+                                && let Some((toggle_btn, toggle_icon)) = password_controls
+                            {
+                                if let Some(btn_node) = tree.get_node_mut(toggle_btn) {
+                                    if !disabled && theme_changed {
+                                        let hov_bg: Color = live_p
+                                            .interaction_colors(
+                                                InteractionRole::GhostSurface,
+                                                false,
+                                                true,
+                                                false,
+                                            )
+                                            .get_bg();
+                                        let mut hov_paint: PaintStyle =
+                                            btn_node.get_style().get_paint();
+                                        let _: &mut PaintStyle =
+                                            hov_paint.set_background(Some(hov_bg));
+                                        let _: &mut SceneNode =
+                                            btn_node.set_hover_style(Some(hov_paint));
+                                    }
+                                    if let Some(a11y) = btn_node.get_mut_a11y().as_mut() {
+                                        let cur_i18n: UiI18nStrings = UiI18nStrings::current();
+                                        a11y.set_label(if is_revealed {
+                                            cur_i18n.get_hide_password().to_string()
+                                        } else {
+                                            cur_i18n.get_show_password().to_string()
+                                        });
+                                    }
+                                }
+                                tree.mark_dirty(toggle_icon, DIRTY_PAINT);
+                            }
+                            if input_changed {
+                                let dirty_mask: u16 = if input_text_changed {
+                                    DIRTY_TEXT | DIRTY_PAINT
                                 } else {
-                                    cur_i18n.get_show_password().clone()
-                                });
+                                    DIRTY_PAINT
+                                };
+                                tree.mark_dirty(input_node, dirty_mask);
                             }
-                        }
-                        tree.mark_dirty(toggle_icon, DIRTY_PAINT);
-                    }
-                    if input_changed {
-                        let dirty_mask: u16 = if input_text_changed {
-                            (DIRTY_LAYOUT | DIRTY_TEXT) | DIRTY_PAINT
-                        } else {
-                            DIRTY_PAINT
-                        };
-                        tree.mark_dirty(input_node, dirty_mask);
-                    }
-                    if root_changed {
-                        tree.mark_dirty(root_node, DIRTY_PAINT);
-                    }
+                            if root_changed {
+                                tree.mark_dirty(root_node, DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
                 });
             })
         });
@@ -1016,16 +1046,18 @@ impl EuvSwitch {
             move |tree: &mut SceneTree, is_on: bool, prev_on: bool, tok: ThemeTokens| {
                 let (track_bg, thumb_bg): (Color, Color) =
                     Self::state_colors(tok.get_palette(), is_on);
+                let state_changed: bool = is_on != prev_on;
                 if let Some(track_node) = tree.get_node_mut(track) {
                     let computed_style: &mut Style = track_node.get_mut_style();
-                    let _: &mut LayoutStyle =
-                        computed_style
+                    if state_changed {
+                        let _: &mut LayoutStyle = computed_style
                             .get_mut_layout()
                             .set_justify_content(if is_on {
                                 JustifyContent::End
                             } else {
                                 JustifyContent::Start
                             });
+                    }
                     let _: &mut PaintStyle = computed_style
                         .get_mut_paint()
                         .set_background(Some(track_bg));
@@ -1033,24 +1065,18 @@ impl EuvSwitch {
                         computed_style.get_mut_paint(),
                         track_ov,
                     );
-                    let dirty: u16 = if prev_on == is_on {
-                        DIRTY_PAINT
+                    let dirty_track: u16 = if state_changed {
+                        DIRTY_LAYOUT | DIRTY_PAINT
                     } else {
-                        let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        layout_dirty | DIRTY_PAINT
+                        DIRTY_PAINT
                     };
-                    tree.mark_dirty(track, dirty);
+                    tree.mark_dirty(track, dirty_track);
                 }
                 if let Some(thumb_node) = tree.get_node_mut(thumb) {
-                    let _: &mut PaintStyle = thumb_node
-                        .get_mut_style()
-                        .get_mut_paint()
-                        .set_background(Some(thumb_bg))
-                        .set_shadow(None);
-                    EuvPartStyles::reapply_paint_overrides(
-                        thumb_node.get_mut_style().get_mut_paint(),
-                        thumb_ov,
-                    );
+                    let thumb_paint: &mut PaintStyle = thumb_node.get_mut_style().get_mut_paint();
+                    let _: &mut PaintStyle =
+                        thumb_paint.set_background(Some(thumb_bg)).set_shadow(None);
+                    EuvPartStyles::reapply_paint_overrides(thumb_paint, thumb_ov);
                     tree.mark_dirty(thumb, DIRTY_PAINT);
                 }
             },
@@ -1442,6 +1468,14 @@ impl EuvSegmented {
                         tree.mark_dirty(root, DIRTY_PAINT);
                     }
                     for (idx, &(tab, label_id)) in pairs_ref.iter().enumerate() {
+                        if !theme_changed
+                            && idx != old_sel
+                            && idx != next_sel
+                            && old_hov != Some(idx)
+                            && next_hov != Some(idx)
+                        {
+                            continue;
+                        }
                         let is_active: bool = idx == next_sel;
                         let is_hovered: bool = next_hov == Some(idx);
                         let seg_surface: SurfaceColors = live_p.interaction_colors(

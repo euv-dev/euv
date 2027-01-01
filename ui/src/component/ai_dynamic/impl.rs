@@ -1357,27 +1357,28 @@ impl EuvAiDynamicUi {
                     base_tokens,
                     (hide_header, show_hud, policy),
                     move |_: ThemeTokens| {
-                        let raw: String = json_sig.get();
-                        if raw.trim().is_empty() {
-                            let _: bool = compiler.update_source("");
-                            return None;
-                        }
-                        let _: bool = compiler.update_source(&raw);
-                        if compiler.get_phase() == AiDynamicStreamPhase::Complete
-                            && let Some(spec) = compiler.latest_spec().cloned()
-                        {
-                            return Some(Ok((spec, false)));
-                        }
-                        if is_stream_mode
-                            && compiler.get_phase() == AiDynamicStreamPhase::Streaming
-                            && let Some(spec) = compiler.latest_spec().cloned()
-                        {
-                            return Some(Ok((spec, true)));
-                        }
-                        match parse_ai_dynamic_spec(&raw) {
-                            Ok(spec) => Some(Ok((spec, false))),
-                            Err(err) => Some(Err(err.to_string())),
-                        }
+                        json_sig.with_ref(|raw: &String| {
+                            if raw.trim().is_empty() {
+                                let _: bool = compiler.update_source("");
+                                return None;
+                            }
+                            let _: bool = compiler.update_source(raw.as_str());
+                            if compiler.get_phase() == AiDynamicStreamPhase::Complete
+                                && let Some(spec) = compiler.latest_spec().cloned()
+                            {
+                                return Some(Ok((spec, false)));
+                            }
+                            if is_stream_mode
+                                && compiler.get_phase() == AiDynamicStreamPhase::Streaming
+                                && let Some(spec) = compiler.latest_spec().cloned()
+                            {
+                                return Some(Ok((spec, true)));
+                            }
+                            match parse_ai_dynamic_spec(raw.as_str()) {
+                                Ok(spec) => Some(Ok((spec, false))),
+                                Err(err) => Some(Err(err.to_string())),
+                            }
+                        })
                     },
                 );
                 if body_ov.is_some() {

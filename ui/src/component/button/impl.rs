@@ -609,12 +609,15 @@ impl EuvButton {
             }
             _ => BUTTON_LOADING_SPINNER_SIZE,
         };
-        let spinner_node: NodeId = EuvSpinner::new(spinner_size, base_tokens).mount();
-        let (btn_node, txt_node, loading_node, loading_text_node): (
+        let init_spinner_opt: Option<NodeId> = if loading {
+            Some(EuvSpinner::new(spinner_size, base_tokens).mount())
+        } else {
+            None
+        };
+        let (btn_node, txt_node, init_loading_nodes): (
             NodeId,
             NodeId,
-            NodeId,
-            NodeId,
+            Option<(NodeId, NodeId, NodeId)>,
         ) = ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let btn_node: NodeId = tree.create_view(style);
@@ -641,21 +644,23 @@ impl EuvButton {
                 }
                 let txt_node: NodeId = tree.create_text(label.clone(), label_style);
                 tree.append_child(btn_node, txt_node);
-                let loading_node: NodeId = tree.create_view(loading_style);
-                let loading_text: NodeId =
-                    tree.create_text(BUTTON_LOADING_LABEL.to_string(), text_style);
-                tree.append_child(loading_node, spinner_node);
-                tree.append_child(loading_node, loading_text);
-                tree.append_child(btn_node, loading_node);
-                (btn_node, txt_node, loading_node, loading_text)
+                let loading_triple: Option<(NodeId, NodeId, NodeId)> =
+                    init_spinner_opt.map(|spinner_node: NodeId| {
+                        let loading_node: NodeId = tree.create_view(loading_style);
+                        let loading_text: NodeId =
+                            tree.create_text(BUTTON_LOADING_LABEL.to_string(), text_style);
+                        tree.append_child(loading_node, spinner_node);
+                        tree.append_child(loading_node, loading_text);
+                        tree.append_child(btn_node, loading_node);
+                        (loading_node, loading_text, spinner_node)
+                    });
+                (btn_node, txt_node, loading_triple)
             },
-            (
-                NodeId::default(),
-                NodeId::default(),
-                NodeId::default(),
-                NodeId::default(),
-            ),
+            (NodeId::default(), NodeId::default(), None),
         );
+        let loading_nodes_cell: Cell<Option<(NodeId, NodeId, NodeId)>> =
+            Cell::new(init_loading_nodes);
+        let ctx_lazy_loading: Context = ctx.clone();
         let hovered_sig: Signal<bool> = Signal::new(false);
         let pressed_sig: Signal<bool> = Signal::new(false);
         ctx.on_hover(btn_node, move |ui_event: &Event| {
@@ -740,6 +745,27 @@ impl EuvButton {
                 {
                     return;
                 }
+                if loading_now && loading_nodes_cell.get().is_none() {
+                    let spinner_id: NodeId = Context::with(ctx_lazy_loading.clone(), || {
+                        EuvSpinner::new(spinner_size, base_tokens).mount()
+                    });
+                    let created: (NodeId, NodeId, NodeId) = handle.with_write(
+                        |tree: &mut SceneTree| {
+                            let l_node: NodeId = tree.create_view(loading_style);
+                            let l_txt: NodeId =
+                                tree.create_text(BUTTON_LOADING_LABEL.to_string(), text_style);
+                            tree.append_child(l_node, spinner_id);
+                            tree.append_child(l_node, l_txt);
+                            tree.append_child(btn_node, l_node);
+                            mark_theme_owned(tree, &[l_node, l_txt, spinner_id]);
+                            (l_node, l_txt, spinner_id)
+                        },
+                        (NodeId::default(), NodeId::default(), NodeId::default()),
+                    );
+                    loading_nodes_cell.set(Some(created));
+                }
+                let active_loading_nodes: Option<(NodeId, NodeId, NodeId)> =
+                    loading_nodes_cell.get();
                 handle.with_write(
                     |tree: &mut SceneTree| {
                         let mut fg_color: Color = text_color;
@@ -821,28 +847,30 @@ impl EuvButton {
                                 .set_opacity(if loading_now { 0.0 } else { 1.0 });
                             tree.mark_dirty(txt_node, DIRTY_PAINT);
                         }
-                        if let Some(loading) = tree.get_node_mut(loading_node) {
-                            let display: Display = if loading_now {
-                                Display::Flex
-                            } else {
-                                Display::None
-                            };
-                            let _: &mut LayoutStyle = loading
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_display(display);
-                            tree.mark_dirty(loading_node, DIRTY_LAYOUT | DIRTY_PAINT);
-                        }
-                        if let Some(loading_text) = tree.get_node_mut(loading_text_node) {
-                            let _: &mut TextStyle = loading_text
-                                .get_mut_style()
-                                .get_mut_text()
-                                .set_color(fg_color);
-                            EuvPartStyles::reapply_text_overrides(
-                                loading_text.get_mut_style().get_mut_text(),
-                                label_ov_opt,
-                            );
-                            tree.mark_dirty(loading_text_node, DIRTY_PAINT);
+                        if let Some((loading_node, loading_text_node, _)) = active_loading_nodes {
+                            if let Some(loading) = tree.get_node_mut(loading_node) {
+                                let display: Display = if loading_now {
+                                    Display::Flex
+                                } else {
+                                    Display::None
+                                };
+                                let _: &mut LayoutStyle = loading
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(display);
+                                tree.mark_dirty(loading_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                            }
+                            if let Some(loading_text) = tree.get_node_mut(loading_text_node) {
+                                let _: &mut TextStyle = loading_text
+                                    .get_mut_style()
+                                    .get_mut_text()
+                                    .set_color(fg_color);
+                                EuvPartStyles::reapply_text_overrides(
+                                    loading_text.get_mut_style().get_mut_text(),
+                                    label_ov_opt,
+                                );
+                                tree.mark_dirty(loading_text_node, DIRTY_PAINT);
+                            }
                         }
                     },
                     (),
@@ -851,16 +879,20 @@ impl EuvButton {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                mark_theme_owned(
-                    tree,
-                    &[
-                        btn_node,
-                        txt_node,
-                        loading_node,
-                        loading_text_node,
-                        spinner_node,
-                    ],
-                );
+                if let Some((loading_node, loading_text_node, spinner_node)) = init_loading_nodes {
+                    mark_theme_owned(
+                        tree,
+                        &[
+                            btn_node,
+                            txt_node,
+                            loading_node,
+                            loading_text_node,
+                            spinner_node,
+                        ],
+                    );
+                } else {
+                    mark_theme_owned(tree, &[btn_node, txt_node]);
+                }
                 tree.attach_scope(btn_node, scope);
             },
             (),

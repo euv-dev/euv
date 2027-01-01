@@ -270,10 +270,11 @@ pub(crate) fn start_update_server(config: UpdateServerConfig) -> io::Result<Upda
         .with_heartbeat_ms(config.get_heartbeat_ms())
         .with_retry_ms(config.get_retry_ms())
         .with_replay_capacity(config.get_replay_capacity());
+    let default_scope: Option<UpdateScopeArg> = config.get_default_scope();
     let state: Arc<UpdateServerState> = Arc::new(
         UpdateServerState::new(store, sse_config)
             .with_proxy_base(config.get_proxy_base().clone())
-            .with_default_scope(config.get_default_scope()),
+            .with_default_scope(default_scope),
     );
     let runtime_ref: runtime::Runtime = runtime::Builder::new_multi_thread()
         .worker_threads(2)

@@ -1853,7 +1853,7 @@ fn wheel_and_touch_drag_scroll_smoothly_during_per_frame_text_and_child_refresh(
                     },
                     (),
                 );
-                scene_h.replace_children_safe(list_box, rows);
+                scene_h.replace_children_safe(list_box, &rows);
             })
         });
         ctx.get_scene().with_write(
@@ -2283,4 +2283,58 @@ fn system_event_terminate_flushes_storage_and_drop_disposes_root_scope() {
     );
     drop(app);
     assert!(cleanup_ran.get());
+}
+
+#[test]
+fn bind_text_into_updates_node_in_place_and_defers_when_scene_borrowed() {
+    ReactiveRuntime::reset();
+    ReactiveBridge::ensure_installed();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(240, 120).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("headless app");
+    let count_sig: Signal<u32> = Signal::new(1);
+    let node_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let node_slot_c: Rc<Cell<NodeId>> = Rc::clone(&node_slot);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = Context::current();
+        let txt: NodeId = ctx.text("init".to_string(), Style::default());
+        let _: Effect = ctx
+            .get_scene()
+            .bind_text_into(txt, move |buf: &mut String| {
+                let val: u32 = count_sig.get();
+                buf.push_str("count=");
+                buf.push_str(&val.to_string());
+            });
+        node_slot_c.set(txt);
+        txt
+    });
+    let txt_id: NodeId = node_slot.get();
+    fn read_txt(scene: &SceneHandle, target_id: NodeId) -> String {
+        scene.with_read(
+            |tree: &SceneTree| {
+                tree.get_node(target_id)
+                    .and_then(|n: &SceneNode| match n.get_kind() {
+                        NodeKind::Text(s) => Some(s.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default()
+            },
+            String::new(),
+        )
+    }
+    assert_eq!(read_txt(app.get_scene(), txt_id), "count=1");
+    let _: bool = count_sig.set(7);
+    assert_eq!(read_txt(app.get_scene(), txt_id), "count=7");
+    let scene_clone: SceneHandle = app.get_scene().clone();
+    scene_clone.with_read(
+        |_: &SceneTree| {
+            let _: bool = count_sig.set(9);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().expect("flush deferred bind_text_into");
+    assert_eq!(read_txt(app.get_scene(), txt_id), "count=9");
+    ReactiveRuntime::reset();
 }

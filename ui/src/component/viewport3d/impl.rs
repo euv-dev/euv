@@ -1217,7 +1217,7 @@ impl EuvViewport3D {
                                     return false;
                                 }
                                 tree.cancel_subtree_transitions(fs_portal);
-                                tree.replace_children(fs_portal, vec![fs_panel]);
+                                tree.replace_children(fs_portal, &[fs_panel]);
                                 if let Some(node) = tree.get_node_mut(fs_portal) {
                                     let st: &mut Style = node.get_mut_style();
                                     let _: &mut LayoutStyle = st

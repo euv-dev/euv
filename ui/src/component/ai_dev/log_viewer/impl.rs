@@ -290,7 +290,7 @@ impl EuvLogViewer {
         let empty_ov: Option<Style> = parts.get(EuvUiPart::Empty);
         let i18n_log: UiI18nStrings = UiI18nStrings::current();
         let header_title: String = if title.is_empty() {
-            i18n_log.get_log_title().clone()
+            i18n_log.get_log_title().to_string()
         } else {
             title.clone()
         };
@@ -569,7 +569,7 @@ impl EuvLogViewer {
                         })
                         .collect()
                 });
-                handle_chips.replace_children_safe(chips_host, chip_nodes);
+                handle_chips.replace_children_safe(chips_host, &chip_nodes);
             });
             let _: Effect = Effect::new(move || {
                 let is_following: bool = follow_sig.get();
@@ -590,7 +590,7 @@ impl EuvLogViewer {
                     })
                     .mount()
                 });
-                handle_follow.replace_children_safe(follow_host, vec![btn_node]);
+                handle_follow.replace_children_safe(follow_host, &[btn_node]);
             });
             let _: Effect = Effect::new(move || {
                 let entries: Vec<LogEntry> = entries_sig.get();

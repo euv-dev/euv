@@ -56,14 +56,15 @@ impl ParticleSystem {
             pos_y: Vec::new(),
             vel_x: Vec::new(),
             vel_y: Vec::new(),
-            age: Vec::new(),
+            expire_time: Vec::new(),
             lifetime: Vec::new(),
             drag: Vec::new(),
             start_size: Vec::new(),
             end_size: Vec::new(),
             start_color: Vec::new(),
             end_color: Vec::new(),
-            min_remaining_life: f32::INFINITY,
+            sim_time: 0.0,
+            min_expire_time: f32::INFINITY,
             cursor: 0,
             rng_state: 0x9E37_79B9_7F4A_7C15,
             gravity: Point::new(0.0, 0.0),
@@ -124,14 +125,15 @@ impl ParticleSystem {
             pos_y,
             vel_x,
             vel_y,
-            age,
+            expire_time,
             lifetime,
             drag,
             start_size,
             end_size,
             start_color,
             end_color,
-            min_remaining_life,
+            sim_time,
+            min_expire_time,
             cursor,
             rng_state,
             active_count,
@@ -141,12 +143,16 @@ impl ParticleSystem {
         if cap == 0 {
             return;
         }
+        if *active_count == 0 {
+            *sim_time = 0.0;
+            *min_expire_time = f32::INFINITY;
+        }
         if pos_x.len() < cap {
             pos_x.resize(cap, 0.0);
             pos_y.resize(cap, 0.0);
             vel_x.resize(cap, 0.0);
             vel_y.resize(cap, 0.0);
-            age.resize(cap, 0.0);
+            expire_time.resize(cap, 0.0);
             lifetime.resize(cap, 0.0);
             drag.resize(cap, 0.0);
             start_size.resize(cap, 0.0);
@@ -172,7 +178,8 @@ impl ParticleSystem {
         let mut cur_rng: u64 = *rng_state;
         let mut live: usize = *active_count;
         let mut cur_slot: usize = *cursor;
-        let mut min_rem: f32 = *min_remaining_life;
+        let cur_time: f32 = *sim_time;
+        let mut min_exp: f32 = *min_expire_time;
         for _ in 0..count {
             let r_ang: f32 = Self::next_unit_f32_from(&mut cur_rng);
             let r_spd: f32 = Self::next_unit_f32_from(&mut cur_rng);
@@ -180,6 +187,7 @@ impl ParticleSystem {
             let angle: f32 = base_angle + (r_ang - 0.5) * spread_rad;
             let speed: f32 = min_speed + speed_span * r_spd;
             let life: f32 = (min_life + life_span * r_life).max(0.02);
+            let exp_t: f32 = cur_time + life;
             let slot_idx: usize = if live < cap {
                 let source_val: usize = live;
                 live += 1;
@@ -194,22 +202,179 @@ impl ParticleSystem {
             pos_y[slot_idx] = oy;
             vel_x[slot_idx] = cos_a * speed;
             vel_y[slot_idx] = sin_a * speed;
-            age[slot_idx] = 0.0;
+            expire_time[slot_idx] = exp_t;
             lifetime[slot_idx] = life;
             drag[slot_idx] = p_drag;
             start_size[slot_idx] = s_size;
             end_size[slot_idx] = e_size;
             start_color[slot_idx] = s_col;
             end_color[slot_idx] = e_col;
-            min_rem = min_rem.min(life);
+            min_exp = min_exp.min(exp_t);
         }
         *rng_state = cur_rng;
         *active_count = live;
         *cursor = cur_slot;
-        *min_remaining_life = min_rem;
+        *min_expire_time = min_exp;
     }
 
-    /// Advances all active particles in `[0..active_count)` via auto-vectorized SoA kinematics and swap-removes expired slots.
+    /// Integrates velocity and position lanes in `[0..count)` using 4-wide SIMD FMA kernels with scalar tail fallback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [f32]` - Active X positions (`len >= count`).
+    /// - `&mut [f32]` - Active Y positions (`len >= count`).
+    /// - `&mut [f32]` - Active X velocities (`len >= count`).
+    /// - `&mut [f32]` - Active Y velocities (`len >= count`).
+    /// - `&[f32]` - Active linear drag coefficients (`len >= count`).
+    /// - `(f32, f32, f32)` - `(dt_secs, gx_dt, gy_dt)`.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    fn integrate_kinematics_simd(
+        px: &mut [f32],
+        py: &mut [f32],
+        vx: &mut [f32],
+        vy: &mut [f32],
+        dr: &[f32],
+        step: (f32, f32, f32),
+    ) {
+        let count: usize = px.len();
+        let (dt_secs, gx_dt, gy_dt): (f32, f32, f32) = step;
+        let neg_dt: f32 = -dt_secs;
+        let mut idx: usize = 0;
+        #[cfg(target_arch = "aarch64")]
+        {
+            // SAFETY: NEON is mandatory on `aarch64` and `idx + 4 <= count` guarantees in-bounds slice pointers.
+            unsafe {
+                let dt_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(dt_secs);
+                let neg_dt_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(neg_dt);
+                let gx_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(gx_dt);
+                let gy_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(gy_dt);
+                let zero_v: core::arch::aarch64::float32x4_t =
+                    core::arch::aarch64::vdupq_n_f32(0.0);
+                let one_v: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(1.0);
+                let px_p: *mut f32 = px.as_mut_ptr();
+                let py_p: *mut f32 = py.as_mut_ptr();
+                let vx_p: *mut f32 = vx.as_mut_ptr();
+                let vy_p: *mut f32 = vy.as_mut_ptr();
+                let dr_p: *const f32 = dr.as_ptr();
+                while idx + 4 <= count {
+                    let dr_v: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vld1q_f32(dr_p.add(idx));
+                    let damp: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
+                        core::arch::aarch64::vmaxq_f32(
+                            core::arch::aarch64::vfmaq_f32(one_v, dr_v, neg_dt_v),
+                            zero_v,
+                        ),
+                        one_v,
+                    );
+                    let cur_vx: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vld1q_f32(vx_p.add(idx));
+                    let cur_vy: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vld1q_f32(vy_p.add(idx));
+                    let nvx: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vaddq_f32(cur_vx, gx_v),
+                        damp,
+                    );
+                    let nvy: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vaddq_f32(cur_vy, gy_v),
+                        damp,
+                    );
+                    core::arch::aarch64::vst1q_f32(vx_p.add(idx), nvx);
+                    core::arch::aarch64::vst1q_f32(vy_p.add(idx), nvy);
+                    let cur_px: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vld1q_f32(px_p.add(idx));
+                    let cur_py: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vld1q_f32(py_p.add(idx));
+                    core::arch::aarch64::vst1q_f32(
+                        px_p.add(idx),
+                        core::arch::aarch64::vfmaq_f32(cur_px, nvx, dt_v),
+                    );
+                    core::arch::aarch64::vst1q_f32(
+                        py_p.add(idx),
+                        core::arch::aarch64::vfmaq_f32(cur_py, nvy, dt_v),
+                    );
+                    idx += 4;
+                }
+            }
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            // SAFETY: SSE2 is mandatory on `x86_64` and `idx + 4 <= count` guarantees in-bounds slice pointers.
+            unsafe {
+                let dt_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(dt_secs);
+                let neg_dt_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(neg_dt);
+                let gx_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(gx_dt);
+                let gy_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(gy_dt);
+                let zero_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(0.0);
+                let one_v: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_set1_ps(1.0);
+                let px_p: *mut f32 = px.as_mut_ptr();
+                let py_p: *mut f32 = py.as_mut_ptr();
+                let vx_p: *mut f32 = vx.as_mut_ptr();
+                let vy_p: *mut f32 = vy.as_mut_ptr();
+                let dr_p: *const f32 = dr.as_ptr();
+                while idx + 4 <= count {
+                    let dr_v: core::arch::x86_64::__m128 =
+                        core::arch::x86_64::_mm_loadu_ps(dr_p.add(idx));
+                    let damp: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_min_ps(
+                        core::arch::x86_64::_mm_max_ps(
+                            core::arch::x86_64::_mm_add_ps(
+                                core::arch::x86_64::_mm_mul_ps(dr_v, neg_dt_v),
+                                one_v,
+                            ),
+                            zero_v,
+                        ),
+                        one_v,
+                    );
+                    let nvx: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_mul_ps(
+                        core::arch::x86_64::_mm_add_ps(
+                            core::arch::x86_64::_mm_loadu_ps(vx_p.add(idx)),
+                            gx_v,
+                        ),
+                        damp,
+                    );
+                    let nvy: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_mul_ps(
+                        core::arch::x86_64::_mm_add_ps(
+                            core::arch::x86_64::_mm_loadu_ps(vy_p.add(idx)),
+                            gy_v,
+                        ),
+                        damp,
+                    );
+                    core::arch::x86_64::_mm_storeu_ps(vx_p.add(idx), nvx);
+                    core::arch::x86_64::_mm_storeu_ps(vy_p.add(idx), nvy);
+                    core::arch::x86_64::_mm_storeu_ps(
+                        px_p.add(idx),
+                        core::arch::x86_64::_mm_add_ps(
+                            core::arch::x86_64::_mm_loadu_ps(px_p.add(idx)),
+                            core::arch::x86_64::_mm_mul_ps(nvx, dt_v),
+                        ),
+                    );
+                    core::arch::x86_64::_mm_storeu_ps(
+                        py_p.add(idx),
+                        core::arch::x86_64::_mm_add_ps(
+                            core::arch::x86_64::_mm_loadu_ps(py_p.add(idx)),
+                            core::arch::x86_64::_mm_mul_ps(nvy, dt_v),
+                        ),
+                    );
+                    idx += 4;
+                }
+            }
+        }
+        while idx < count {
+            let damp: f32 = (dr[idx] * neg_dt + 1.0).clamp(0.0, 1.0);
+            let nvx: f32 = (vx[idx] + gx_dt) * damp;
+            let nvy: f32 = (vy[idx] + gy_dt) * damp;
+            vx[idx] = nvx;
+            vy[idx] = nvy;
+            px[idx] += nvx * dt_secs;
+            py[idx] += nvy * dt_secs;
+            idx += 1;
+        }
+    }
+
+    /// Advances all active particles in `[0..active_count)` via SIMD SoA kinematics and timestamp-based expiration swap-removal.
     ///
     /// # Arguments
     ///
@@ -225,59 +390,70 @@ impl ParticleSystem {
             pos_y,
             vel_x,
             vel_y,
-            age,
+            expire_time,
             lifetime,
             drag,
             start_size,
             end_size,
             start_color,
             end_color,
-            min_remaining_life,
+            sim_time,
+            min_expire_time,
             gravity,
             active_count,
             ..
         } = self;
         let mut item_count: usize = *active_count;
-        if item_count == 0 || !dt_secs.is_finite() || dt_secs <= 0.0 {
+        let invalid_dt: bool = !dt_secs.is_finite() || dt_secs <= 0.0;
+        if item_count == 0 || invalid_dt {
             return item_count;
         }
+        let next_time: f32 = *sim_time + dt_secs;
+        *sim_time = next_time;
         let gx_dt: f32 = gravity.get_x() * dt_secs;
         let gy_dt: f32 = gravity.get_y() * dt_secs;
-        let neg_dt: f32 = -dt_secs;
-        let next_min_bound: f32 = *min_remaining_life - dt_secs;
-        if next_min_bound > 0.0 {
-            let px: &mut [f32] = &mut pos_x[..item_count];
-            let py: &mut [f32] = &mut pos_y[..item_count];
-            let vx: &mut [f32] = &mut vel_x[..item_count];
-            let vy: &mut [f32] = &mut vel_y[..item_count];
-            let ag: &mut [f32] = &mut age[..item_count];
-            let dr: &[f32] = &drag[..item_count];
-            for item_index in 0..item_count {
-                ag[item_index] += dt_secs;
-                let damp: f32 = (dr[item_index] * neg_dt + 1.0).clamp(0.0, 1.0);
-                let nvx: f32 = (vx[item_index] + gx_dt) * damp;
-                let nvy: f32 = (vy[item_index] + gy_dt) * damp;
-                vx[item_index] = nvx;
-                vy[item_index] = nvy;
-                px[item_index] += nvx * dt_secs;
-                py[item_index] += nvy * dt_secs;
-            }
-            *min_remaining_life = next_min_bound;
+        if next_time < *min_expire_time {
+            Self::integrate_kinematics_simd(
+                &mut pos_x[..item_count],
+                &mut pos_y[..item_count],
+                &mut vel_x[..item_count],
+                &mut vel_y[..item_count],
+                &drag[..item_count],
+                (dt_secs, gx_dt, gy_dt),
+            );
             return item_count;
         }
         let mut outer_index: usize = 0;
-        let mut recomputed_min_rem: f32 = f32::INFINITY;
+        let mut recomputed_min_exp: f32 = f32::INFINITY;
         while outer_index < item_count {
-            let next_age: f32 = age[outer_index] + dt_secs;
-            let life: f32 = lifetime[outer_index];
-            if next_age >= life {
+            #[cfg(target_arch = "aarch64")]
+            if outer_index + 4 <= item_count {
+                // SAFETY: NEON is mandatory on `aarch64` and `outer_index + 4 <= item_count <= expire_time.len()`.
+                let all_alive: bool = unsafe {
+                    let exp_v: core::arch::aarch64::float32x4_t =
+                        core::arch::aarch64::vld1q_f32(expire_time.as_ptr().add(outer_index));
+                    let min_lane: f32 = core::arch::aarch64::vminvq_f32(exp_v);
+                    if min_lane > next_time {
+                        recomputed_min_exp = recomputed_min_exp.min(min_lane);
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if all_alive {
+                    outer_index += 4;
+                    continue;
+                }
+            }
+            let exp_t: f32 = expire_time[outer_index];
+            if exp_t <= next_time {
                 item_count -= 1;
                 if outer_index < item_count {
                     pos_x[outer_index] = pos_x[item_count];
                     pos_y[outer_index] = pos_y[item_count];
                     vel_x[outer_index] = vel_x[item_count];
                     vel_y[outer_index] = vel_y[item_count];
-                    age[outer_index] = age[item_count];
+                    expire_time[outer_index] = expire_time[item_count];
                     lifetime[outer_index] = lifetime[item_count];
                     drag[outer_index] = drag[item_count];
                     start_size[outer_index] = start_size[item_count];
@@ -287,19 +463,24 @@ impl ParticleSystem {
                 }
                 continue;
             }
-            let damp: f32 = (drag[outer_index] * neg_dt + 1.0).clamp(0.0, 1.0);
-            let nvx: f32 = (vel_x[outer_index] + gx_dt) * damp;
-            let nvy: f32 = (vel_y[outer_index] + gy_dt) * damp;
-            age[outer_index] = next_age;
-            vel_x[outer_index] = nvx;
-            vel_y[outer_index] = nvy;
-            pos_x[outer_index] += nvx * dt_secs;
-            pos_y[outer_index] += nvy * dt_secs;
-            recomputed_min_rem = recomputed_min_rem.min(life - next_age);
+            recomputed_min_exp = recomputed_min_exp.min(exp_t);
             outer_index += 1;
         }
+        if item_count > 0 {
+            Self::integrate_kinematics_simd(
+                &mut pos_x[..item_count],
+                &mut pos_y[..item_count],
+                &mut vel_x[..item_count],
+                &mut vel_y[..item_count],
+                &drag[..item_count],
+                (dt_secs, gx_dt, gy_dt),
+            );
+            *min_expire_time = recomputed_min_exp;
+        } else {
+            *sim_time = 0.0;
+            *min_expire_time = f32::INFINITY;
+        }
         *active_count = item_count;
-        *min_remaining_life = recomputed_min_rem;
         item_count
     }
 
@@ -320,25 +501,28 @@ impl ParticleSystem {
             pos_y,
             vel_x,
             vel_y,
-            age,
+            expire_time,
             lifetime,
             drag,
             start_size,
             end_size,
             start_color,
             end_color,
+            sim_time,
             active_count,
             ..
         } = self;
         if index >= *active_count {
             return None;
         }
+        let life: f32 = lifetime[index];
+        let elapsed_age: f32 = (*sim_time - (expire_time[index] - life)).clamp(0.0, life);
         Some(Particle {
             active: true,
             position: Point::new(pos_x[index], pos_y[index]),
             velocity: Point::new(vel_x[index], vel_y[index]),
-            age: age[index],
-            lifetime: lifetime[index],
+            age: elapsed_age,
+            lifetime: life,
             start_size: start_size[index],
             end_size: end_size[index],
             start_color: start_color[index],
@@ -356,11 +540,13 @@ impl ParticleSystem {
         let Self {
             active_count,
             cursor,
-            min_remaining_life,
+            sim_time,
+            min_expire_time,
             ..
         } = self;
         *active_count = 0;
         *cursor = 0;
-        *min_remaining_life = f32::INFINITY;
+        *sim_time = 0.0;
+        *min_expire_time = f32::INFINITY;
     }
 }

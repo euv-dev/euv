@@ -182,10 +182,9 @@ impl EuvTextarea {
         let sig: Signal<String> = self.get_value();
         let initial: String = sig.get_untracked();
         let caret: usize = initial.len();
-        let trailing_nodes: Vec<NodeId> = collect_trailing_action_nodes(
-            self.get_trailing(),
-            self.get_trailing_actions().as_slice(),
-        );
+        let trailing_opt: Option<NodeId> = self.get_trailing();
+        let trailing_nodes: Vec<NodeId> =
+            collect_trailing_action_nodes(trailing_opt, self.get_trailing_actions().as_slice());
         let has_trailing: bool = !trailing_nodes.is_empty();
         let Self { placeholder, .. } = self;
         let placeholder_owned: String = placeholder.clone();
@@ -560,15 +559,14 @@ impl EuvNumberInput {
                     if let NodeKind::Input(inp) = node.get_mut_kind()
                         && inp.get_value() != &text
                     {
-                        let _: &mut InputNodeState = inp.set_value(text.clone());
+                        inp.get_mut_value().clone_from(&text);
                         changed = true;
                     }
-                    if let Some(a11y) = node.get_mut_a11y().as_mut() {
-                        let _: &mut A11yProps = a11y.set_value(text);
-                    }
                     if changed {
-                        let dirty_mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
-                        tree.mark_dirty(input_node, dirty_mask | DIRTY_TEXT);
+                        if let Some(a11y) = node.get_mut_a11y().as_mut() {
+                            let _: &mut A11yProps = a11y.set_value(text);
+                        }
+                        tree.mark_dirty(input_node, DIRTY_TEXT | DIRTY_PAINT);
                     }
                 }
             },
@@ -1808,20 +1806,11 @@ impl EuvRating {
                 };
                 let center: Point = Point::new(cx, cy);
                 for item_index in 0..10 {
-                    let a0: f32 = (item_index as f32) * (TAU / 10.0) - FRAC_PI_2;
-                    let a1: f32 = ((item_index + 1) as f32) * (TAU / 10.0) - FRAC_PI_2;
-                    let r0: f32 = if item_index % 2 == 0 {
-                        outer_r
-                    } else {
-                        inner_r
-                    };
-                    let r1: f32 = if item_index % 2 == 0 {
-                        inner_r
-                    } else {
-                        outer_r
-                    };
-                    let (s0, c0): (f32, f32) = a0.sin_cos();
-                    let (s1, c1): (f32, f32) = a1.sin_cos();
+                    let (c0, s0, outer0): (f32, f32, bool) = RATING_STAR_UNIT_VERTS[item_index];
+                    let (c1, s1, outer1): (f32, f32, bool) =
+                        RATING_STAR_UNIT_VERTS[(item_index + 1) % 10];
+                    let r0: f32 = if outer0 { outer_r } else { inner_r };
+                    let r1: f32 = if outer1 { outer_r } else { inner_r };
                     display_list.push(DrawCommand::Triangle {
                         p0: center,
                         p1: Point::new(cx + c0 * r0, cy + s0 * r0),
@@ -1889,10 +1878,19 @@ impl EuvRating {
                 if old_val == next_val && old_key == tok.key() {
                     return;
                 }
+                let theme_changed: bool = old_key != tok.key();
                 handle.with_write(
                     |tree: &mut SceneTree| {
-                        for blue_val in badges.iter().copied() {
-                            tree.mark_dirty(blue_val, DIRTY_PAINT);
+                        if theme_changed {
+                            for blue_val in badges.iter().copied() {
+                                tree.mark_dirty(blue_val, DIRTY_PAINT);
+                            }
+                        } else {
+                            let lo: usize = old_val.min(next_val).min(badges.len());
+                            let hi: usize = old_val.max(next_val).min(badges.len());
+                            for blue_val in badges[lo..hi].iter().copied() {
+                                tree.mark_dirty(blue_val, DIRTY_PAINT);
+                            }
                         }
                     },
                     (),
@@ -2407,74 +2405,80 @@ impl EuvTagInput {
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
             let chip_surface: SurfaceColors = live_p.surface(SurfaceRole::Secondary);
-            tags_sig
-                .get()
-                .into_iter()
-                .enumerate()
-                .map(|(idx, tag): (usize, String)| {
-                    let on_remove = move |_: &Event| {
-                        let _: bool = {
-                            if let Some(mut updated_value) = tags_sig.try_get_untracked() {
-                                {
-                                    let list: &mut Vec<String> = &mut updated_value;
-                                    if idx < list.len() {
-                                        let _: String = list.remove(idx);
+            let row_tertiary_style: Style = style! {
+                Flex::JustifyContent(JustifyContent::Center)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                Space::Gap(Length::Number(SPACE_XS))
+                Paint::Background(chip_surface.get_bg())
+                Paint::Border(Border::new(live_g.get_border_width(), chip_surface.get_border()))
+                Paint::Radius(Length::Number(RADIUS_PILL))
+                Layout::Overflow(Overflow::Hidden)
+                Interact::Cursor(CursorIcon::Pointer)
+            }
+            .with_overrides(tag_ov);
+            let text_style: Style = style! {
+                Text::Size(Length::Number(12.0))
+                Text::Weight(FontWeight::Medium)
+                Text::Color(chip_surface.get_fg())
+                Text::Align(TextAlign::Center)
+            }
+            .with_overrides(tag_label_ov);
+            let chip_hover_bg: Color = live_p
+                .interaction_colors(InteractionRole::SecondarySurface, false, true, false)
+                .get_bg();
+            let mut hover_paint: PaintStyle = row_tertiary_style.get_paint();
+            let _: &mut PaintStyle = hover_paint.set_background(Some(chip_hover_bg));
+            let scene_handle: SceneHandle = Context::current().get_scene().clone();
+            let nodes: Vec<NodeId> = tags_sig.with_ref(|tags: &Vec<String>| {
+                scene_handle.with_mount_batch(|| {
+                    let mut out: Vec<NodeId> = Vec::with_capacity(tags.len());
+                    for (idx, tag) in tags.iter().enumerate() {
+                        let on_remove = move |_: &Event| {
+                            let _: bool = {
+                                if let Some(mut updated_value) = tags_sig.try_get_untracked() {
+                                    {
+                                        let list: &mut Vec<String> = &mut updated_value;
+                                        if idx < list.len() {
+                                            let _: String = list.remove(idx);
+                                        }
                                     }
+                                    tags_sig.set(updated_value)
+                                } else {
+                                    false
                                 }
-                                tags_sig.set(updated_value)
-                            } else {
-                                false
+                            };
+                        };
+                        let chip_node: NodeId = view! {
+                            row {
+                                style: row_tertiary_style
+                                role: A11yRole::Button
+                                a11y_label: format!("Remove {tag}")
+                                on_click: on_remove
+                                text {
+                                    style: text_style
+                                    { format!("{tag}  x") }
+                                }
                             }
                         };
-                    };
-                    let row_tertiary_style: Style = style! {
-                        Flex::JustifyContent(JustifyContent::Center)
-                        Flex::AlignItems(AlignItems::Center)
-                        Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-                        Space::Gap(Length::Number(SPACE_XS))
-                        Paint::Background(chip_surface.get_bg())
-                        Paint::Border(Border::new(live_g.get_border_width(), chip_surface.get_border()))
-                        Paint::Radius(Length::Number(RADIUS_PILL))
-                        Layout::Overflow(Overflow::Hidden)
-                        Interact::Cursor(CursorIcon::Pointer)
+                        out.push(chip_node);
                     }
-                    .with_overrides(tag_ov);
-                    let text_style: Style = style! {
-                        Text::Size(Length::Number(12.0))
-                        Text::Weight(FontWeight::Medium)
-                        Text::Color(chip_surface.get_fg())
-                        Text::Align(TextAlign::Center)
-                    }
-                    .with_overrides(tag_label_ov);
-                    let chip_hover_bg: Color = live_p
-                        .interaction_colors(InteractionRole::SecondarySurface, false, true, false)
-                        .get_bg();
-                    let chip_node: NodeId = view! {
-                        row {
-                            style: row_tertiary_style
-                            role: A11yRole::Button
-                            a11y_label: format!("Remove {tag}")
-                            on_click: on_remove
-                            text {
-                                style: text_style
-                                { format!("{tag}  x") }
-                            }
-                        }
-                    };
-                    Context::current().get_scene().with_write(
-                        |tree: &mut SceneTree| {
+                    out
+                })
+            });
+            if !nodes.is_empty() {
+                scene_handle.with_write(
+                    |tree: &mut SceneTree| {
+                        for &chip_node in nodes.iter() {
                             if let Some(node_mut) = tree.get_node_mut(chip_node) {
-                                let mut hover_paint: PaintStyle = node_mut.style_ref().get_paint();
-                                let _: &mut PaintStyle =
-                                    hover_paint.set_background(Some(chip_hover_bg));
                                 let _: &mut SceneNode = node_mut.set_hover_style(Some(hover_paint));
                             }
-                        },
-                        (),
-                    );
-                    chip_node
-                })
-                .collect()
+                        }
+                    },
+                    (),
+                );
+            }
+            nodes
         };
         let on_add_tag = move |_: &Event| {
             let raw: String = draft.get_untracked().trim().to_string();

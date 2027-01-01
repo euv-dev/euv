@@ -1104,6 +1104,7 @@ impl<'a> GameRenderContext<'a> {
             camera.projection_params(box_size);
         let back_dt: f32 =
             (1.0 - safe_clamp_f32(alpha, 0.0, 1.0)) * safe_clamp_f32(fixed_dt, 0.0, 0.05);
+        let eff_time: f32 = particles.sim_time - back_dt;
         let mut count: usize = 0;
         for item_index in 0..item_count {
             let eff_x: f32 = particles.pos_x[item_index] - particles.vel_x[item_index] * back_dt;
@@ -1118,9 +1119,9 @@ impl<'a> GameRenderContext<'a> {
             {
                 continue;
             }
-            let eff_age: f32 = (particles.age[item_index] - back_dt).max(0.0);
-            let blend_factor: f32 =
-                (eff_age / particles.lifetime[item_index].max(0.001)).clamp(0.0, 1.0);
+            let life: f32 = particles.lifetime[item_index];
+            let eff_age: f32 = (eff_time - (particles.expire_time[item_index] - life)).max(0.0);
+            let blend_factor: f32 = (eff_age / life.max(0.001)).clamp(0.0, 1.0);
             let red_val: f32 = ((s0 + (s1 - s0) * blend_factor) * zoom).max(0.8);
             let col: Color = particles.start_color[item_index]
                 .lerp(particles.end_color[item_index], blend_factor);

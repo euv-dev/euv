@@ -86,7 +86,7 @@ pub(crate) struct TailLineSpan {
 }
 
 /// True O(Δ) incremental streaming Markdown state machine maintaining an immutable committed prefix and healed active tail.
-#[derive(Clone, Data, Debug, Default, New, PartialEq)]
+#[derive(Clone, Data, Debug, Default, New)]
 pub struct StreamingMarkdownParser {
     /// Immutable frozen prefix blocks with stable monotonic `block_id`s (never re-parsed).
     #[new(skip)]
@@ -101,6 +101,16 @@ pub struct StreamingMarkdownParser {
     /// Live blocks parsed solely from `heal_streaming_markdown(&active_tail)`.
     #[new(skip)]
     pub(crate) healed_tail_blocks: Vec<StreamingMdBlock>,
+    /// Reusable scratch vector avoiding per-chunk tail AST vector reallocations.
+    #[new(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) tail_blocks_scratch: Vec<StreamingMdBlock>,
+    /// Monotonic revision incremented strictly when `healed_tail_blocks` changes.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) tail_revision: u64,
     /// Registered external citation sources for `[1]` chip lookup.
     #[new(skip)]
     pub(crate) citations: Vec<CitationSource>,

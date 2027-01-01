@@ -179,6 +179,10 @@ impl StreamingMarkdownParser {
         let _: &mut Self = self.set_tail_offset(0);
         let had_tail: bool = !self.get_healed_tail_blocks().is_empty();
         self.get_mut_healed_tail_blocks().clear();
+        if had_tail {
+            let next_rev: u64 = self.get_tail_revision().wrapping_add(1);
+            let _: &mut Self = self.set_tail_revision(next_rev);
+        }
         let _: &mut Self = self.set_is_thinking_open(false);
         let _: &mut Self = self.set_is_finished(true);
         StreamingParseDelta::new(
@@ -200,6 +204,8 @@ impl StreamingMarkdownParser {
         self.get_mut_active_tail().clear();
         let _: &mut Self = self.set_tail_offset(0);
         self.get_mut_healed_tail_blocks().clear();
+        let next_rev: u64 = self.get_tail_revision().wrapping_add(1);
+        let _: &mut Self = self.set_tail_revision(next_rev);
         self.get_mut_footnotes().clear();
         let _: &mut Self = self.set_allocated_block_count(0);
         let _: &mut Self = self.set_is_finished(false);
@@ -221,43 +227,66 @@ impl StreamingMarkdownParser {
         let trimmed_empty: bool = self.active_tail_slice().trim().is_empty();
         if trimmed_empty {
             let changed: bool = !self.get_healed_tail_blocks().is_empty();
-            self.get_mut_healed_tail_blocks().clear();
+            if changed {
+                self.get_mut_healed_tail_blocks().clear();
+                let next_rev: u64 = self.get_tail_revision().wrapping_add(1);
+                let _: &mut Self = self.set_tail_revision(next_rev);
+            }
             let _: &mut Self = self.set_is_thinking_open(false);
             return changed;
         }
-        let healed_info: HealedMarkdownTail = heal_streaming_markdown(self.active_tail_slice());
-        let thinking_open: bool = healed_info.get_is_thinking_open();
-        let _: &mut Self = self.set_is_thinking_open(thinking_open);
-        let open_fence: bool = healed_info.get_is_open_code_fence();
+        let mut next_tail_blocks: Vec<StreamingMdBlock> = {
+            let Self {
+                tail_blocks_scratch,
+                ..
+            } = self;
+            take(tail_blocks_scratch)
+        };
+        next_tail_blocks.clear();
         let elapsed_ms: u64 = self.get_thinking_elapsed_ms();
-        let mut next_tail_blocks: Vec<StreamingMdBlock> = Vec::new();
-        let mut cursor: usize = 0;
-        let healed_str: &str = healed_info.get_healed().as_str();
         let mut provisional_id: u64 = self
             .get_allocated_block_count()
             .saturating_add(SMD_FIRST_BLOCK_ID);
-        while cursor < healed_str.len() {
-            let slice: &str = &healed_str[cursor..];
-            let Some((mut kind, consumed, _)) =
-                try_parse_one_block(slice, true, open_fence, elapsed_ms)
-            else {
-                break;
-            };
-            if consumed == 0 {
-                break;
+        let thinking_open: bool = {
+            let (healed_cow, open_fence, think_open): (Cow<'_, str>, bool, bool) =
+                heal_streaming_markdown_fast(self.active_tail_slice());
+            let healed_str: &str = healed_cow.as_ref();
+            let mut cursor: usize = 0;
+            while cursor < healed_str.len() {
+                let slice: &str = &healed_str[cursor..];
+                let Some((mut kind, consumed, _)) =
+                    try_parse_one_block(slice, true, open_fence, elapsed_ms)
+                else {
+                    break;
+                };
+                if consumed == 0 {
+                    break;
+                }
+                if think_open
+                    && cursor + consumed >= healed_str.len()
+                    && let StreamingMdBlockKind::Thinking { is_open, .. } = &mut kind
+                {
+                    *is_open = true;
+                }
+                next_tail_blocks.push(StreamingMdBlock::new(provisional_id, kind));
+                provisional_id = provisional_id.saturating_add(1);
+                cursor += consumed;
             }
-            if thinking_open
-                && cursor + consumed >= healed_str.len()
-                && let StreamingMdBlockKind::Thinking { is_open, .. } = &mut kind
-            {
-                *is_open = true;
-            }
-            next_tail_blocks.push(StreamingMdBlock::new(provisional_id, kind));
-            provisional_id = provisional_id.saturating_add(1);
-            cursor += consumed;
-        }
+            think_open
+        };
+        let _: &mut Self = self.set_is_thinking_open(thinking_open);
         let changed: bool = self.get_healed_tail_blocks() != &next_tail_blocks;
-        let _: &mut Self = self.set_healed_tail_blocks(next_tail_blocks);
+        if changed {
+            swap(self.get_mut_healed_tail_blocks(), &mut next_tail_blocks);
+            let next_rev: u64 = self.get_tail_revision().wrapping_add(1);
+            let _: &mut Self = self.set_tail_revision(next_rev);
+        }
+        next_tail_blocks.clear();
+        let Self {
+            tail_blocks_scratch,
+            ..
+        } = self;
+        *tail_blocks_scratch = next_tail_blocks;
         changed
     }
 
@@ -278,5 +307,32 @@ impl StreamingMarkdownParser {
         out.extend(self.get_committed_blocks().iter().cloned());
         out.extend(self.get_healed_tail_blocks().iter().cloned());
         out
+    }
+}
+
+/// Semantic equality ignoring internal scratch buffers and monotonic tail revision counters.
+impl PartialEq for StreamingMarkdownParser {
+    /// Compares two streaming parser states on their visible parsed content and stream cursor.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Left parser state.
+    /// - `&Self` - Right parser state.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when both parsers hold identical semantic parse state.
+    fn eq(&self, other: &Self) -> bool {
+        self.get_committed_blocks() == other.get_committed_blocks()
+            && self.get_active_tail() == other.get_active_tail()
+            && self.get_tail_offset() == other.get_tail_offset()
+            && self.get_healed_tail_blocks() == other.get_healed_tail_blocks()
+            && self.get_citations() == other.get_citations()
+            && self.get_footnotes() == other.get_footnotes()
+            && self.get_allocated_block_count() == other.get_allocated_block_count()
+            && self.get_is_finished() == other.get_is_finished()
+            && self.get_is_thinking_open() == other.get_is_thinking_open()
+            && self.get_thinking_elapsed_ms() == other.get_thinking_elapsed_ms()
+            && self.get_raw_byte_len() == other.get_raw_byte_len()
     }
 }

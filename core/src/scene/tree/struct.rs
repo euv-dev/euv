@@ -151,6 +151,16 @@ pub struct SceneTree {
     #[get_mut(pub(crate))]
     #[set(skip)]
     pub(crate) paint_epochs: Vec<u32>,
+    /// Dense per-node monotonic subtree paint/layout/interaction epoch bumped along ancestors for O(1) fragment-cache validation.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) subtree_paint_epochs: Vec<u64>,
+    /// Monotonic clock source for `subtree_paint_epochs`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) subtree_paint_clock: u64,
     /// Dense per-node monotonic mutation epoch parallel to `nodes` preserving lossless `SceneLayoutSoa` coherence across serial and paint dirty-clear passes.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]
@@ -332,6 +342,20 @@ pub(crate) struct SceneHandleInner {
 #[derive(Debug)]
 pub(crate) struct SceneBorrowGuard;
 
+/// RAII guard restoring a temporarily suspended `ACTIVE_MOUNT_TREE` slot on closure exit or unwind.
+#[derive(Debug)]
+pub(crate) struct MountBatchRestoreGuard {
+    /// Previously suspended `(inner_addr, tree_ptr)` batch slot to reinstate on drop.
+    pub(crate) saved: Option<(usize, NonNull<SceneTree>)>,
+}
+
+/// RAII guard clearing the outer `ACTIVE_MOUNT_TREE` slot when `SceneHandle::with_mount_batch` exits or unwinds.
+#[derive(Debug)]
+pub(crate) struct MountBatchOuterGuard {
+    /// Outer slot value present before entering this mount batch.
+    pub(crate) previous: Option<(usize, NonNull<SceneTree>)>,
+}
+
 /// Owned scene payloads detached during `App::drop` so drops, cleanups, and lifecycle hooks run outside any tree borrow.
 #[derive(Default)]
 pub(crate) struct SceneDropPayload {
@@ -339,6 +363,8 @@ pub(crate) struct SceneDropPayload {
     pub(crate) cleanups: Vec<Box<dyn FnOnce()>>,
     /// Lifecycle observers collected from live nodes in the scene arena.
     pub(crate) observers: Vec<(NodeId, Rc<dyn Lifecycle>)>,
+    /// Raw owner scope tags collected from live nodes in the scene arena for zero-closure disposal.
+    pub(crate) owner_tags: Vec<u64>,
     /// Unboxed node extras removed from live nodes for post-borrow drop.
     pub(crate) extras: Vec<NodeExtras>,
     /// Pending interaction callbacks drained from the scene tree.

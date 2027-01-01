@@ -91,7 +91,7 @@ impl BandWorkerPool {
         try_get_ready_engine_worker_pool().map_or(1, EngineWorkerPool::total_threads)
     }
 
-    /// Dispatches horizontal pixel strips across the persistent worker pool without per-frame task or band allocations.
+    /// Dispatches horizontal pixel strips across the persistent worker pool using caller-owned scratch with zero `RwLock` contention.
     ///
     /// # Arguments
     ///
@@ -99,9 +99,9 @@ impl BandWorkerPool {
     /// - `&mut Framebuffer` - Target mutable framebuffer.
     /// - `(u32, u32, usize, usize)` - Tuple `(clip_y0, clip_y1, strip_count, max_workers)`.
     /// - `(&[DrawCommand], &[PreppedCommand])` - Display list commands and pre-clipped command table.
-    /// - `BandAuxSlices<'_>` - Pre-positioned glyphs, caret rects, rounded clips, and cached quadrant masks.
-    /// - `&GlyphAtlas` - Shared read-only glyph atlas.
+    /// - `(BandAuxSlices<'_>, &GlyphAtlas)` - Pre-positioned glyphs/masks auxiliary slices paired with shared read-only glyph atlas.
     /// - `(f32, AntialiasingMode, BandRestoreSpec<'_>)` - Tuple of `(scale, antialiasing, restore_spec)`.
+    /// - `&mut BandDispatchScratch` - Renderer-owned reusable CSR binning and strip task scratch buffers.
     ///
     /// # Returns
     ///
@@ -111,11 +111,11 @@ impl BandWorkerPool {
         framebuffer: &mut Framebuffer,
         band_range: (u32, u32, usize, usize),
         cmd_slices: (&[DrawCommand], &[PreppedCommand]),
-        aux: BandAuxSlices<'_>,
-        atlas: &GlyphAtlas,
+        aux_atlas: (BandAuxSlices<'_>, &GlyphAtlas),
         render_opts: (f32, AntialiasingMode, BandRestoreSpec<'_>),
+        scratch: &mut BandDispatchScratch,
     ) -> usize {
-        let Self { dispatch_tasks } = self;
+        let (aux, atlas): (BandAuxSlices<'_>, &GlyphAtlas) = aux_atlas;
         let worker_count: usize =
             try_get_ready_engine_worker_pool().map_or(0, EngineWorkerPool::worker_count);
         let (y0, y1, band_count, max_workers): (u32, u32, usize, usize) = band_range;
@@ -154,22 +154,12 @@ impl BandWorkerPool {
                 (scale, aa, restore),
             );
         }
-        let Ok(mut scratch) = dispatch_tasks.try_write() else {
-            return Self::execute_serial(
-                (slice, fb_w, start_y, total_rows, start_byte),
-                commands,
-                prepped,
-                aux,
-                atlas,
-                (scale, aa, restore),
-            );
-        };
         let BandDispatchScratch {
             tasks,
             diff_counts,
             bin_cursors,
             bin_cmds,
-        } = &mut *scratch;
+        } = scratch;
         tasks.clear();
         let rx0_clamped: u32 = restore.x0.min(fb_w);
         let rx1_clamped: u32 = restore.x1.clamp(rx0_clamped, fb_w);
@@ -855,16 +845,14 @@ impl PositionedGlyphRunCache {
             entries,
             entry_keys,
             entry_last_used,
-            evict_keep,
             ..
         } = self;
         if slots.is_empty() {
             slots.resize(POSITIONED_RUN_CACHE_SLOTS, EMPTY_POSITIONED_RUN_SLOT);
-            entries.reserve_exact(POSITIONED_RUN_CACHE_LIMIT);
-            entry_keys.reserve_exact(POSITIONED_RUN_CACHE_LIMIT);
-            entry_last_used.reserve_exact(POSITIONED_RUN_CACHE_LIMIT);
-            glyph_slab.reserve_exact(POSITIONED_RUN_GLYPH_SLAB_CAP);
-            evict_keep.reserve_exact(POSITIONED_RUN_CACHE_LIMIT);
+            entries.reserve(64);
+            entry_keys.reserve(64);
+            entry_last_used.reserve(64);
+            glyph_slab.reserve(1_024);
         }
     }
 
@@ -1547,25 +1535,17 @@ impl SoftwareRenderer {
                 Some(Framebuffer::allocate(width, height)),
                 TextLayoutCache::default(),
                 16,
+                128,
+                16,
                 256,
-                32,
-                2048,
                 64,
                 8,
             )
         } else {
             (None, TextLayoutCache::default(), 0, 0, 0, 0, 0, 0)
         };
-        let cull_cap: usize = if allocate_cpu_fb { 256 } else { 0 };
-        let sentinel_cap: usize = if allocate_cpu_fb { 32 } else { 0 };
-        let (hash_tile_cap, hash_dirty_cap): (usize, usize) = if allocate_cpu_fb {
-            let tx: usize = width.div_ceil(FB_HASH_TILE_W) as usize;
-            let ty: usize = height.div_ceil(FB_HASH_TILE_H) as usize;
-            let total: usize = tx.saturating_mul(ty);
-            (total, total.div_ceil(64))
-        } else {
-            (0, 0)
-        };
+        let cull_cap: usize = if allocate_cpu_fb { 128 } else { 0 };
+        let sentinel_cap: usize = if allocate_cpu_fb { 16 } else { 0 };
         Self {
             framebuffer,
             glyph_atlas: GlyphAtlas::default(),
@@ -1610,11 +1590,13 @@ impl SoftwareRenderer {
             rendered_frames: 0,
             telemetry_enabled: false,
             high_frequency_active: false,
-            hash_tiles: Vec::with_capacity(hash_tile_cap),
-            hash_dirty_bits: Vec::with_capacity(hash_dirty_cap),
+            hash_tiles: Vec::new(),
+            hash_dirty_bits: Vec::new(),
             hash_tiles_w: 0,
             hash_tiles_h: 0,
             hash_tiles_valid: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            band_dispatch_scratch: BandDispatchScratch::default(),
         }
     }
 
@@ -2343,8 +2325,12 @@ impl SoftwareRenderer {
                 } = self;
                 if let Some(frame_pixels) = framebuffer.as_ref() {
                     let src_pixels: &[u8] = frame_pixels.get_pixels().as_slice();
-                    base_cache_pixels.clear();
-                    base_cache_pixels.extend_from_slice(src_pixels);
+                    if base_cache_pixels.len() == src_pixels.len() {
+                        base_cache_pixels.copy_from_slice(src_pixels);
+                    } else {
+                        base_cache_pixels.clear();
+                        base_cache_pixels.extend_from_slice(src_pixels);
+                    }
                     *base_cache_width = phys_w;
                     *base_cache_height = phys_h;
                     *base_cache_hash = base_hash;
@@ -2389,9 +2375,6 @@ impl SoftwareRenderer {
             self.finish_frame_render();
             return (tiles_updated, base_shaded.saturating_add(portal_shaded));
         }
-        if !has_portals {
-            self.set_prev_base_hash(0);
-        }
         self.set_prev_portal_bounds(None);
         self.set_prev_portal_scrim(None);
         self.prepare_frame_range(
@@ -2426,10 +2409,10 @@ impl SoftwareRenderer {
     /// - `&mut Framebuffer` - Target mutable RGBA8 framebuffer.
     /// - `(u32, u32, u32, u32, u32)` - Tuple `(phys_w, clip_x0, clip_y0, clip_x1, clip_y1)`.
     /// - `(&[DrawCommand], &[PreppedCommand])` - Full display list commands and contiguous prepared slice.
-    /// - `BandAuxSlices<'_>` - Pre-positioned glyphs, caret rects, rounded clips, and cached quadrant masks.
-    /// - `&GlyphAtlas` - Shared read-only glyph atlas.
+    /// - `(BandAuxSlices<'_>, &GlyphAtlas)` - Pre-positioned glyphs/masks auxiliary slices paired with shared read-only glyph atlas.
     /// - `(f32, AntialiasingMode, BandRestoreSpec<'_>, bool, bool)` - Tuple `(scale, aa, restore_spec, allow_parallel, telemetry_enabled)`.
     /// - `(&mut u64, &mut u64, &mut usize, usize, &mut u64, &mut u64)` - Dispatch counters and adaptive threshold telemetry.
+    /// - `&mut BandDispatchScratch` - Renderer-owned CSR band-binning scratch (non-WASM targets).
     ///
     /// # Returns
     ///
@@ -2438,11 +2421,12 @@ impl SoftwareRenderer {
         framebuffer: &mut Framebuffer,
         clip_spec: (u32, u32, u32, u32, u32),
         cmd_slices: (&[DrawCommand], &[PreppedCommand]),
-        aux: BandAuxSlices<'_>,
-        atlas_ref: &GlyphAtlas,
+        aux_atlas: (BandAuxSlices<'_>, &GlyphAtlas),
         render_opts: (f32, AntialiasingMode, BandRestoreSpec<'_>, bool, bool),
         dispatch_state: (&mut u64, &mut u64, &mut usize, usize, &mut u64, &mut u64),
+        #[cfg(not(target_arch = "wasm32"))] dispatch_scratch: &mut BandDispatchScratch,
     ) -> usize {
+        let (aux, atlas_ref): (BandAuxSlices<'_>, &GlyphAtlas) = aux_atlas;
         let (phys_w, clip_x0, clip_y0, clip_x1, clip_y1): (u32, u32, u32, u32, u32) = clip_spec;
         let (commands, prepped_slice): (&[DrawCommand], &[PreppedCommand]) = cmd_slices;
         let (scale, aa, restore_spec, allow_parallel, telemetry_enabled): (
@@ -2539,9 +2523,9 @@ impl SoftwareRenderer {
                                 desired_threads.saturating_sub(1),
                             ),
                             (commands, prepped_slice),
-                            aux,
-                            atlas_ref,
+                            (aux, atlas_ref),
                             (scale, aa, restore_spec),
+                            dispatch_scratch,
                         );
                         if let Some(t0) = t0_opt {
                             let elapsed_us: u64 = t0.elapsed().as_micros() as u64;
@@ -2838,6 +2822,8 @@ impl SoftwareRenderer {
             last_parallel_us,
             rendered_frames,
             telemetry_enabled,
+            #[cfg(not(target_arch = "wasm32"))]
+            band_dispatch_scratch,
             ..
         } = self;
         let Some(frame_pixels) = framebuffer.as_mut() else {
@@ -2914,8 +2900,7 @@ impl SoftwareRenderer {
                         frame_pixels,
                         (phys_w, clip_x0, clip_y0, clip_x1, clip_y1),
                         (commands, &prepped_slice[chunk_start..pos]),
-                        aux,
-                        atlas_ref,
+                        (aux, atlas_ref),
                         (scale, aa, spec, allow_parallel, record_timing),
                         (
                             serial_dispatches,
@@ -2925,6 +2910,8 @@ impl SoftwareRenderer {
                             last_serial_us,
                             last_parallel_us,
                         ),
+                        #[cfg(not(target_arch = "wasm32"))]
+                        band_dispatch_scratch,
                     ));
                     pending_restore = false;
                 }
@@ -2953,8 +2940,7 @@ impl SoftwareRenderer {
                 frame_pixels,
                 (phys_w, clip_x0, clip_y0, clip_x1, clip_y1),
                 (commands, &prepped_slice[chunk_start..]),
-                aux,
-                atlas_ref,
+                (aux, atlas_ref),
                 (scale, aa, spec, allow_parallel, record_timing),
                 (
                     serial_dispatches,
@@ -2964,6 +2950,8 @@ impl SoftwareRenderer {
                     last_serial_us,
                     last_parallel_us,
                 ),
+                #[cfg(not(target_arch = "wasm32"))]
+                band_dispatch_scratch,
             ));
         }
         total_shaded
@@ -3573,12 +3561,19 @@ impl SoftwareRenderer {
                                         );
                                         let line_h_phys: f32 = line_h * scale;
                                         let letter_sp: f32 = style.get_letter_spacing() * scale;
-                                        let space_step: f32 = measure_effective_glyph_advance_phys(
-                                            ' ', *style, scale,
-                                        );
-                                        let tab_step: f32 = measure_effective_glyph_advance_phys(
-                                            '\t', *style, scale,
-                                        );
+                                        let line_bytes: &[u8] = line_str.as_bytes();
+                                        let space_step: f32 = if line_bytes.contains(&b' ') {
+                                            measure_effective_glyph_advance_phys(' ', *style, scale)
+                                        } else {
+                                            0.0
+                                        };
+                                        let tab_step: f32 = if line_bytes.contains(&b'\t') {
+                                            measure_effective_glyph_advance_phys(
+                                                '\t', *style, scale,
+                                            )
+                                        } else {
+                                            0.0
+                                        };
                                         let clip_ok: bool =
                                             clip_x0_i < clip_x1_i && clip_y0_i < clip_y1_i;
                                         if positioned_glyph_run_cache.is_streaming() {
@@ -6061,10 +6056,9 @@ impl SoftwareRenderer {
             } else {
                 &[]
             };
-            let corner_clip: Rect = if item_masks.is_empty() {
-                active_clip
-            } else {
-                Self::command_cull_bounds(cmd, active_clip, scale)
+            let mut corner_mode: u8 = 0;
+            if !item_masks.is_empty() {
+                let corner_clip: Rect = Self::command_cull_bounds(cmd, active_clip, scale)
                     .and_then(|vis: Rect| {
                         active_clip.intersect(Rect::new(
                             vis.get_x() - 1.0,
@@ -6073,85 +6067,97 @@ impl SoftwareRenderer {
                             vis.get_height() + 2.0,
                         ))
                     })
-                    .unwrap_or(active_clip)
-            };
-            let mut corner_mode: u8 = 0;
-            if item_masks.len() == 1 {
-                let mask: RoundedClipMask = item_masks[0];
-                let rect: Rect = mask.get_rect();
-                let max_r: f32 = (rect.get_width() * 0.5)
-                    .min(rect.get_height() * 0.5)
-                    .max(0.0);
-                let radius: CornerRadius = mask.get_radius();
-                let radii: [f32; 4] = [
-                    radius.get_top_left().min(max_r),
-                    radius.get_top_right().min(max_r),
-                    radius.get_bottom_right().min(max_r),
-                    radius.get_bottom_left().min(max_r),
-                ];
-                let ids: [u32; 4] = mask.get_corner_mask_ids();
-                let all_cached: bool =
-                    radii
-                        .iter()
-                        .zip(ids.iter())
-                        .all(|(&red_val, &id): (&f32, &u32)| {
-                            red_val <= 0.25 || (id as usize) < corner_masks.len()
-                        });
-                if all_cached {
-                    if Self::save_single_cached_rounded_corners(
-                        band,
-                        mask,
-                        corner_clip,
-                        (fb_w, band_y0, band_y1),
-                        corner_masks,
-                        &mut scratch,
-                    ) {
-                        corner_mode = 1;
+                    .unwrap_or(active_clip);
+                if item_masks.len() == 1 {
+                    let mask: RoundedClipMask = item_masks[0];
+                    let rect: Rect = mask.get_rect();
+                    let max_r: f32 = (rect.get_width() * 0.5)
+                        .min(rect.get_height() * 0.5)
+                        .max(0.0);
+                    let radius: CornerRadius = mask.get_radius();
+                    let r_max: f32 = radius
+                        .get_top_left()
+                        .max(radius.get_top_right())
+                        .max(radius.get_bottom_right())
+                        .max(radius.get_bottom_left())
+                        .min(max_r)
+                        + 2.0;
+                    let inside_cross: bool = (corner_clip.get_x() >= rect.get_x() + r_max
+                        && corner_clip.right() <= rect.right() - r_max)
+                        || (corner_clip.get_y() >= rect.get_y() + r_max
+                            && corner_clip.bottom() <= rect.bottom() - r_max);
+                    if !inside_cross {
+                        let radii: [f32; 4] = [
+                            radius.get_top_left().min(max_r),
+                            radius.get_top_right().min(max_r),
+                            radius.get_bottom_right().min(max_r),
+                            radius.get_bottom_left().min(max_r),
+                        ];
+                        let ids: [u32; 4] = mask.get_corner_mask_ids();
+                        let all_cached: bool =
+                            radii
+                                .iter()
+                                .zip(ids.iter())
+                                .all(|(&red_val, &id): (&f32, &u32)| {
+                                    red_val <= 0.25 || (id as usize) < corner_masks.len()
+                                });
+                        if all_cached {
+                            if Self::save_single_cached_rounded_corners(
+                                band,
+                                mask,
+                                corner_clip,
+                                (fb_w, band_y0, band_y1),
+                                corner_masks,
+                                &mut scratch,
+                            ) {
+                                corner_mode = 1;
+                            }
+                        } else {
+                            scratch.corner_boxes.clear();
+                            scratch.saved_bytes.clear();
+                            collect_rounded_clip_boxes(
+                                mask,
+                                corner_clip,
+                                (fb_w, band_y0, band_y1),
+                                &mut scratch.corner_boxes,
+                            );
+                            if !scratch.corner_boxes.is_empty() {
+                                for &(bx0, by0, bx1, by1) in scratch.corner_boxes.iter() {
+                                    let b0: usize = (bx0 as usize) * 4;
+                                    let b1: usize = (bx1 as usize) * 4;
+                                    for pos_y in by0..by1 {
+                                        if let Some(row) = band.row_slice_mut(pos_y) {
+                                            scratch.saved_bytes.extend_from_slice(&row[b0..b1]);
+                                        }
+                                    }
+                                }
+                                corner_mode = 2;
+                            }
+                        }
                     }
                 } else {
                     scratch.corner_boxes.clear();
                     scratch.saved_bytes.clear();
-                    collect_rounded_clip_boxes(
-                        mask,
-                        corner_clip,
-                        (fb_w, band_y0, band_y1),
-                        &mut scratch.corner_boxes,
-                    );
+                    for mask in item_masks.iter().copied() {
+                        collect_rounded_clip_boxes(
+                            mask,
+                            corner_clip,
+                            (fb_w, band_y0, band_y1),
+                            &mut scratch.corner_boxes,
+                        );
+                    }
                     if !scratch.corner_boxes.is_empty() {
                         for &(bx0, by0, bx1, by1) in scratch.corner_boxes.iter() {
                             let b0: usize = (bx0 as usize) * 4;
                             let b1: usize = (bx1 as usize) * 4;
-                            for pos_y in by0..by1 {
-                                if let Some(row) = band.row_slice_mut(pos_y) {
+                            for coord_y in by0..by1 {
+                                if let Some(row) = band.row_slice_mut(coord_y) {
                                     scratch.saved_bytes.extend_from_slice(&row[b0..b1]);
                                 }
                             }
                         }
                         corner_mode = 2;
                     }
-                }
-            } else if !item_masks.is_empty() {
-                scratch.corner_boxes.clear();
-                scratch.saved_bytes.clear();
-                for mask in item_masks.iter().copied() {
-                    collect_rounded_clip_boxes(
-                        mask,
-                        corner_clip,
-                        (fb_w, band_y0, band_y1),
-                        &mut scratch.corner_boxes,
-                    );
-                }
-                if !scratch.corner_boxes.is_empty() {
-                    for &(bx0, by0, bx1, by1) in scratch.corner_boxes.iter() {
-                        let b0: usize = (bx0 as usize) * 4;
-                        let b1: usize = (bx1 as usize) * 4;
-                        for coord_y in by0..by1 {
-                            if let Some(row) = band.row_slice_mut(coord_y) {
-                                scratch.saved_bytes.extend_from_slice(&row[b0..b1]);
-                            }
-                        }
-                    }
-                    corner_mode = 2;
                 }
             }
             shaded += match cmd {
@@ -7583,6 +7589,59 @@ impl SoftwareRenderer {
                 chunks.as_chunks_mut::<4>();
             let mut x_cur: f32 = (sx0 as f32) + 0.5;
             let dt4: f32 = dt_dx * 4.0;
+            #[cfg(target_arch = "aarch64")]
+            {
+                let dt_offsets: [f32; 4] = [0.0, dt_dx, dt_dx * 2.0, dt_dx * 3.0];
+                let x_offsets: [f32; 4] = [0.0, 1.0, 2.0, 3.0];
+                // SAFETY: NEON is baseline on `aarch64` and all local arrays span 4 `f32` lanes.
+                unsafe {
+                    let v_zero: float32x4_t = vdupq_n_f32(0.0);
+                    let v_one: float32x4_t = vdupq_n_f32(1.0);
+                    let v_255: float32x4_t = vdupq_n_f32(255.0);
+                    let v_sr: float32x4_t = vdupq_n_f32(sr_f);
+                    let v_sg: float32x4_t = vdupq_n_f32(sg_f);
+                    let v_sb: float32x4_t = vdupq_n_f32(sb_f);
+                    let v_dr: float32x4_t = vdupq_n_f32(dr_f);
+                    let v_dg: float32x4_t = vdupq_n_f32(dg_f);
+                    let v_db: float32x4_t = vdupq_n_f32(db_f);
+                    let v_ign_k: float32x4_t = vdupq_n_f32(0.067_110_56);
+                    let v_ign_m: float32x4_t = vdupq_n_f32(52.982_918);
+                    let v_yterm: float32x4_t = vdupq_n_f32(y_term);
+                    let v_dt_off: float32x4_t = vld1q_f32(dt_offsets.as_ptr());
+                    let v_x_off: float32x4_t = vld1q_f32(x_offsets.as_ptr());
+                    for blk in blocks4.iter_mut() {
+                        let vt: float32x4_t = vminq_f32(
+                            vmaxq_f32(vaddq_f32(vdupq_n_f32(t_cur), v_dt_off), v_zero),
+                            v_one,
+                        );
+                        let vx: float32x4_t = vaddq_f32(vdupq_n_f32(x_cur), v_x_off);
+                        let u0: float32x4_t = vmlaq_f32(v_yterm, vx, v_ign_k);
+                        let f0: float32x4_t = vsubq_f32(u0, vrndmq_f32(u0));
+                        let u1: float32x4_t = vmulq_f32(v_ign_m, f0);
+                        let vd: float32x4_t = vsubq_f32(u1, vrndmq_f32(u1));
+                        let vr: uint32x4_t = vcvtq_u32_f32(vminq_f32(
+                            vmaxq_f32(vaddq_f32(vmlaq_f32(v_sr, vt, v_dr), vd), v_zero),
+                            v_255,
+                        ));
+                        let vg: uint32x4_t = vcvtq_u32_f32(vminq_f32(
+                            vmaxq_f32(vaddq_f32(vmlaq_f32(v_sg, vt, v_dg), vd), v_zero),
+                            v_255,
+                        ));
+                        let vb: uint32x4_t = vcvtq_u32_f32(vminq_f32(
+                            vmaxq_f32(vaddq_f32(vmlaq_f32(v_sb, vt, v_db), vd), v_zero),
+                            v_255,
+                        ));
+                        let packed: uint32x4_t = vorrq_u32(
+                            vorrq_u32(vr, vshlq_n_u32::<8>(vg)),
+                            vorrq_u32(vshlq_n_u32::<16>(vb), vdupq_n_u32(0xFF00_0000)),
+                        );
+                        vst1q_u8(blk.as_mut_ptr().cast::<u8>(), vreinterpretq_u8_u32(packed));
+                        t_cur += dt4;
+                        x_cur += 4.0;
+                    }
+                }
+            }
+            #[cfg(not(target_arch = "aarch64"))]
             for blk in blocks4.iter_mut() {
                 let t0: f32 = t_cur.clamp(0.0, 1.0);
                 let t1: f32 = (t_cur + dt_dx).clamp(0.0, 1.0);
@@ -7600,23 +7659,6 @@ impl SoftwareRenderer {
                 let mut r_out: [f32; 4] = [0.0; 4];
                 let mut g_out: [f32; 4] = [0.0; 4];
                 let mut b_out: [f32; 4] = [0.0; 4];
-                #[cfg(target_arch = "aarch64")]
-                {
-                    // SAFETY: NEON is baseline on `aarch64` and all local arrays span 4 `f32` lanes.
-                    unsafe {
-                        let vt: float32x4_t = vld1q_f32(t_arr.as_ptr());
-                        let vd: float32x4_t = vld1q_f32(d_arr.as_ptr());
-                        let vr: float32x4_t =
-                            vaddq_f32(vmlaq_f32(vdupq_n_f32(sr_f), vt, vdupq_n_f32(dr_f)), vd);
-                        let vg: float32x4_t =
-                            vaddq_f32(vmlaq_f32(vdupq_n_f32(sg_f), vt, vdupq_n_f32(dg_f)), vd);
-                        let vb: float32x4_t =
-                            vaddq_f32(vmlaq_f32(vdupq_n_f32(sb_f), vt, vdupq_n_f32(db_f)), vd);
-                        vst1q_f32(r_out.as_mut_ptr(), vr);
-                        vst1q_f32(g_out.as_mut_ptr(), vg);
-                        vst1q_f32(b_out.as_mut_ptr(), vb);
-                    }
-                }
                 #[cfg(target_arch = "x86_64")]
                 {
                     // SAFETY: SSE2 is baseline on `x86_64` and all local arrays span 4 `f32` lanes.
@@ -7663,7 +7705,6 @@ impl SoftwareRenderer {
                         v128_store(b_out.as_mut_ptr().cast::<v128>(), vb);
                     }
                 }
-                #[cfg(not(target_arch = "aarch64"))]
                 #[cfg(not(target_arch = "x86_64"))]
                 #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
                 {
@@ -9456,6 +9497,50 @@ impl SoftwareRenderer {
                 shaded += 1;
             }
             return shaded;
+        }
+        if let (Some(&(sx_min, _, _)), Some(&(_, sx_max, _))) = (x_lut.first(), x_lut.last())
+            && sx_min <= sx_max
+            && (row0 + sx_max + 1) * 4 <= src_len
+            && (row1 + sx_max + 1) * 4 <= src_len
+            && is_rgba_slice_opaque(&src_bytes[(row0 + sx_min) * 4..(row0 + sx_max + 1) * 4])
+            && is_rgba_slice_opaque(&src_bytes[(row1 + sx_min) * 4..(row1 + sx_max + 1) * 4])
+        {
+            let row0_px: &[[u8; 4]] = src_bytes[row0 * 4..(row0 + sx_max + 1) * 4]
+                .as_chunks::<4>()
+                .0;
+            let row1_px: &[[u8; 4]] = src_bytes[row1 * 4..(row1 + sx_max + 1) * 4]
+                .as_chunks::<4>()
+                .0;
+            let wy64: u64 = wy as u64;
+            let iwy64: u64 = iwy as u64;
+            for (dp, &(sx0, sx1, wx)) in dst_chunks.iter_mut().zip(x_lut.iter()) {
+                let wx64: u64 = wx as u64;
+                let iwx64: u64 = (256 - wx) as u64;
+                let w00: u64 = iwx64 * iwy64;
+                let w10: u64 = wx64 * iwy64;
+                let w01: u64 = iwx64 * wy64;
+                let w11: u64 = wx64 * wy64;
+                let p00: u32 = u32::from_le_bytes(row0_px[sx0]);
+                let p10: u32 = u32::from_le_bytes(row0_px[sx1]);
+                let p01: u32 = u32::from_le_bytes(row1_px[sx0]);
+                let p11: u32 = u32::from_le_bytes(row1_px[sx1]);
+                let rb00: u64 = ((p00 & 0xFF) as u64) | ((((p00 >> 16) & 0xFF) as u64) << 32);
+                let rb10: u64 = ((p10 & 0xFF) as u64) | ((((p10 >> 16) & 0xFF) as u64) << 32);
+                let rb01: u64 = ((p01 & 0xFF) as u64) | ((((p01 >> 16) & 0xFF) as u64) << 32);
+                let rb11: u64 = ((p11 & 0xFF) as u64) | ((((p11 >> 16) & 0xFF) as u64) << 32);
+                let rb: u64 =
+                    rb00 * w00 + rb10 * w10 + rb01 * w01 + rb11 * w11 + 0x0000_8000_0000_8000;
+                let g: u32 = (((p00 >> 8) & 0xFF) * (w00 as u32)
+                    + ((p10 >> 8) & 0xFF) * (w10 as u32)
+                    + ((p01 >> 8) & 0xFF) * (w01 as u32)
+                    + ((p11 >> 8) & 0xFF) * (w11 as u32)
+                    + 32768)
+                    >> 16;
+                let r: u32 = ((rb >> 16) & 0xFF) as u32;
+                let b: u32 = ((rb >> 48) & 0xFF) as u32;
+                *dp = (r | (g << 8) | (b << 16) | 0xFF00_0000).to_le_bytes();
+            }
+            return x_lut.len();
         }
         for (dp, &(sx0, sx1, wx)) in dst_chunks.iter_mut().zip(x_lut.iter()) {
             let i00: usize = (row0 + sx0) * 4;

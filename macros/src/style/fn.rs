@@ -576,9 +576,14 @@ pub(crate) fn expand_style(input: StyleBlockInput) -> proc_macro2::TokenStream {
                     let parameters: &[FnArg] = style_def.params.as_slice();
                     let function_body: proc_macro2::TokenStream =
                         expand_style_exprs(&style_def.stmts);
+                    let inline_attr: proc_macro2::TokenStream = if parameters.is_empty() {
+                        quote! { #[cfg_attr(not(target_arch = #TARGET_ARCH_WASM32), inline(always))] }
+                    } else {
+                        quote! { #[cfg_attr(not(target_arch = #TARGET_ARCH_WASM32), inline)] }
+                    };
                     quote_spanned! {function_name.span()=>
                         #[must_use]
-                        #[cfg_attr(not(target_arch = "wasm32"), inline)]
+                        #inline_attr
                         #visibility fn #function_name(#(#parameters),*) -> ::euv::Style {
                             #function_body
                         }

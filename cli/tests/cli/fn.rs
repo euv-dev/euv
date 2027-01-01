@@ -255,7 +255,10 @@ fn cli_dev_server_supports_live_file_watch_sse_hot_reload_and_dynamic_wasm_ota()
     let mut handle: DevServerHandle = Cli::start_dev_server(config_spec).unwrap();
     let addr: SocketAddr = handle.address();
     let options_resp: String = http_request_string(addr, "OPTIONS", "/docs/guide/hot/");
-    assert!(options_resp.contains("204 No Content"));
+    assert!(
+        options_resp.contains("204 No Content"),
+        "expected HTTP 204 No Content on OPTIONS /docs/guide/hot/, got: {options_resp:?}"
+    );
     let head_resp: String = http_request_string(addr, "HEAD", "/docs/guide/hot/");
     assert!(
         head_resp.contains("200 OK"),

@@ -114,6 +114,21 @@ pub(crate) struct SignalEntry {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) notified_epoch: u64,
+    /// Owning scope arena index (`EDGE_NONE` when detached).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) owner_scope: u32,
+    /// Previous signal slot index in the owning scope's intrusive list (`EDGE_NONE` at head).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) prev_in_scope: u32,
+    /// Next signal slot index in the owning scope's intrusive list (`EDGE_NONE` at tail).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) next_in_scope: u32,
 }
 
 /// Storage entry for a lazy memoized derived computation inside the reactive arena.
@@ -124,6 +139,11 @@ pub(crate) struct MemoEntry {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) generation: u32,
+    /// Whether this memo slot is currently alive (kept true while `compute` is temporarily taken for execution).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) alive: bool,
     /// Monotonic version counter incremented when computed value changes.
     #[get(pub(crate), type(copy))]
     #[get_mut(pub(crate))]
@@ -197,6 +217,21 @@ pub(crate) struct MemoEntry {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) owner_isolation: Option<ReactiveIsolationContext>,
+    /// Owning scope arena index (`EDGE_NONE` when detached).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) owner_scope: u32,
+    /// Previous memo slot index in the owning scope's intrusive list (`EDGE_NONE` at head).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) prev_in_scope: u32,
+    /// Next memo slot index in the owning scope's intrusive list (`EDGE_NONE` at tail).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) next_in_scope: u32,
 }
 
 /// Storage entry for a reactive side effect inside the reactive arena.
@@ -217,12 +252,12 @@ pub(crate) struct EffectEntry {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) scheduled: bool,
-    /// Type-erased side-effect closure.
+    /// Owned type-erased side-effect closure (temporarily taken during execution to avoid `Rc`/`RefCell` overhead).
     #[debug(skip)]
     #[get(skip)]
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
-    pub(crate) callback: Option<Rc<RefCell<dyn FnMut()>>>,
+    pub(crate) callback: Option<EffectCallback>,
     /// Head edge index of this effect's intrusive dependency list (`EDGE_NONE` when empty).
     #[get(pub(crate), type(copy))]
     #[get_mut(pub(crate))]
@@ -269,9 +304,24 @@ pub(crate) struct EffectEntry {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) owner_isolation: Option<ReactiveIsolationContext>,
+    /// Owning scope arena index (`EDGE_NONE` when detached).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) owner_scope: u32,
+    /// Previous effect slot index in the owning scope's intrusive list (`EDGE_NONE` at head).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) prev_in_scope: u32,
+    /// Next effect slot index in the owning scope's intrusive list (`EDGE_NONE` at tail).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) next_in_scope: u32,
 }
 
-/// Ownership scope entry that disposes all owned reactive resources together.
+/// Compact intrusive ownership scope entry that disposes all owned reactive resources with zero per-scope `Vec` allocations.
 #[derive(CustomDebug, Data)]
 pub(crate) struct ScopeEntry {
     /// Generation counter for this scope slot.
@@ -294,32 +344,42 @@ pub(crate) struct ScopeEntry {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) parent: Option<ScopeId>,
-    /// Signals owned by this scope.
-    #[get(pub(crate))]
+    /// Head slot index of signals owned by this scope (`EDGE_NONE` when empty).
+    #[get(pub(crate), type(copy))]
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
-    pub(crate) signals: Vec<SignalId>,
-    /// Memos owned by this scope.
-    #[get(pub(crate))]
+    pub(crate) signal_head: u32,
+    /// Head slot index of memos owned by this scope (`EDGE_NONE` when empty).
+    #[get(pub(crate), type(copy))]
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
-    pub(crate) memos: Vec<MemoId>,
-    /// Effects owned by this scope.
-    #[get(pub(crate))]
+    pub(crate) memo_head: u32,
+    /// Head slot index of effects owned by this scope (`EDGE_NONE` when empty).
+    #[get(pub(crate), type(copy))]
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
-    pub(crate) effects: Vec<EffectId>,
-    /// Child scopes owned by this scope.
-    #[get(pub(crate))]
+    pub(crate) effect_head: u32,
+    /// Head slot index of child scopes owned by this scope (`EDGE_NONE` when empty).
+    #[get(pub(crate), type(copy))]
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
-    pub(crate) children: Vec<ScopeId>,
-    /// Cleanup callbacks invoked when this scope is disposed.
+    pub(crate) child_head: u32,
+    /// Previous sibling scope slot index in the parent scope's child list (`EDGE_NONE` at head).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) prev_sibling: u32,
+    /// Next sibling scope slot index in the parent scope's child list (`EDGE_NONE` at tail).
+    #[get(pub(crate), type(copy))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) next_sibling: u32,
+    /// Lazily boxed cleanup callbacks invoked when this scope is disposed (`None` when unused).
     #[debug(skip)]
     #[get(skip)]
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
-    pub(crate) cleanups: Vec<Box<dyn FnOnce()>>,
+    pub(crate) cleanups: Option<Box<ScopeCleanupList>>,
 }
 
 /// Thread-local arena storing all reactive signals, memos, effects, scopes, and O(1) intrusive dependency edges.
@@ -562,6 +622,26 @@ pub(crate) struct FlushGuard {
     pub(crate) active: bool,
 }
 
+/// Panic-safe RAII guard restoring an owned `EffectCallback` back into its arena slot if execution unwinds.
+#[derive(CustomDebug)]
+pub(crate) struct EffectRestoreGuard {
+    /// Target effect slot identifier.
+    pub(crate) id: EffectId,
+    /// Taken effect callback (`None` once restored on normal exit).
+    #[debug(skip)]
+    pub(crate) callback: Option<EffectCallback>,
+}
+
+/// Panic-safe RAII guard restoring an owned `MemoComputeFn` back into its arena slot if recomputation unwinds.
+#[derive(CustomDebug)]
+pub(crate) struct MemoRestoreGuard {
+    /// Target memo slot identifier.
+    pub(crate) id: MemoId,
+    /// Taken memo computation closure (`None` once restored on normal exit).
+    #[debug(skip)]
+    pub(crate) compute: Option<MemoComputeFn>,
+}
+
 /// Pluggable host integration hooks decoupling `euv-reactive` from any GUI or platform runtime.
 #[derive(Clone, Copy, CustomDebug, Data, Default)]
 pub struct ReactiveHostHooks {
@@ -593,6 +673,10 @@ pub struct ReactiveHostHooks {
     #[debug(skip)]
     #[get(type(copy))]
     pub(crate) on_work_scheduled: Option<fn()>,
+    /// Wraps a multi-effect flush batch so host bridges can coalesce scene mutations under one borrow.
+    #[debug(skip)]
+    #[get(type(copy))]
+    pub(crate) run_flush_batch: Option<RunFlushBatchHook>,
     /// Invoked when `ReactiveRuntime::reset()` resets thread-local state.
     #[debug(skip)]
     #[get(type(copy))]

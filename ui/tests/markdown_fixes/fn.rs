@@ -1464,7 +1464,7 @@ fn enter_fullscreen_for_portal_requires_visible_nonempty_portal() {
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             let child: NodeId = tree.create_view(Style::default());
-            tree.replace_children(portal_id, vec![child]);
+            tree.replace_children(portal_id, &[child]);
             if let Some(item_count) = tree.get_node_mut(portal_id) {
                 item_count
                     .get_mut_style()
@@ -6226,5 +6226,57 @@ fn code_block_gutter_forwards_horizontal_scroll_to_code_pane() {
         0.0,
     );
     assert!(scrolled_x > 20.0);
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn virtualized_non_selectable_code_block_renders_retained_canvas_rows_for_unicode_and_long_lines() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut lines: Vec<String> = Vec::with_capacity(96);
+    lines.push("fn demo() { let 名称: &str = \"你好世界\"; let x: usize = 42; }".to_string());
+    lines.push(format!("let long_ascii = \"{}\";", "a".repeat(2_200)));
+    lines.push(format!("let long_cjk = \"{}\";", "中".repeat(900)));
+    for idx in 3..96_usize {
+        lines.push(format!(
+            "    let item_{idx}: usize = {idx} + 1; // comment {idx}"
+        ));
+    }
+    let code: String = lines.join("\n");
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(900, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("headless app");
+    let root_id: NodeId = app.mount(move || {
+        EuvCodeBlock::new(code, tokens)
+            .language("rust")
+            .line_numbers(true)
+            .size_mode(EuvCodeBlockSizeMode::Fixed)
+            .max_height(300.0)
+            .text_select(TextSelectMode::None)
+            .mount()
+    });
+    let stats: FrameStats = app.step_frame().expect("render virtual canvas codeblock");
+    assert!(stats.get_draw_commands() > 10);
+    let canvas_count: usize = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut count: usize = 0;
+            let mut stack: Vec<NodeId> = vec![root_id];
+            while let Some(id) = stack.pop() {
+                if let Some(node) = tree.get_node(id) {
+                    if matches!(node.get_kind(), NodeKind::Canvas(_)) {
+                        count += 1;
+                    }
+                    for child in tree.children_iter(id) {
+                        stack.push(child);
+                    }
+                }
+            }
+            count
+        },
+        0,
+    );
+    assert!(canvas_count >= 3);
     ReactiveRuntime::reset();
 }

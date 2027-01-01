@@ -483,7 +483,7 @@ pub(crate) fn eval_ai_script_binary_op(
 /// - `&mut Value` - Mutable target slot.
 /// - `AiScriptAssignOp` - Assignment operator.
 /// - `Value` - Right-hand operand.
-fn apply_ai_script_assign(slot: &mut Value, op: AiScriptAssignOp, rhs: Value) {
+pub(crate) fn apply_ai_script_assign(slot: &mut Value, op: AiScriptAssignOp, rhs: Value) {
     match op {
         AiScriptAssignOp::Set => {
             *slot = rhs;

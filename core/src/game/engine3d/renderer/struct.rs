@@ -39,6 +39,8 @@ pub(crate) struct Engine3dJob {
     pub(crate) chunk_size: usize,
     /// Total chunks to claim (`total_items.div_ceil(chunk_size)`).
     pub(crate) total_chunks: usize,
+    /// Active participant thread count (caller + dispatched workers) for guided chunk sizing.
+    pub(crate) participant_count: usize,
     /// Calling thread handle unparked by the final completing worker when the parked marker is set.
     pub(crate) caller_thread: Thread,
     /// Cache-line-isolated outstanding invitation count with the caller-parked marker in its high bit.
@@ -58,14 +60,21 @@ pub(crate) struct Engine3dDispatchCleanup<'a> {
     pub(crate) dispatched_slots: &'a [usize],
 }
 
+/// Lock-free RAII guard releasing `Engine3dWorkerPool::dispatch_active` on exit or unwind.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct Engine3dDispatchLockGuard<'a> {
+    /// Atomic re-entrancy guard flag owned by the worker pool.
+    pub(crate) active: &'a AtomicBool,
+}
+
 /// Persistent warm thread pool eliminating per-frame OS thread spawns in `Renderer3D`.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub(crate) struct Engine3dWorkerPool {
     /// Number of background worker threads (excluding the calling thread).
     pub(crate) worker_count: usize,
-    /// Non-blocking re-entrancy guard serializing top-level dispatches cleanly.
-    pub(crate) dispatch_lock: RwLock<()>,
+    /// Lock-free re-entrancy guard serializing top-level dispatches with a single atomic CAS.
+    pub(crate) dispatch_active: AtomicBool,
     /// Shared lock-free atomic dispatch state and per-worker wakeup slots.
     pub(crate) shared: Arc<Engine3dPoolShared>,
     /// Owned persistent background worker thread handles used for sub-microsecond `unpark()` wakes.
@@ -655,6 +664,8 @@ pub(crate) struct GeomChunkScratch {
     pub(crate) smooth_tris: Vec<GSmoothTri>,
     /// Per-chunk precomputed screen-space rasterization setup records.
     pub(crate) raster_tris: Vec<RasterTri2D>,
+    /// Per-chunk packed `[tx0, tx1, ty0, ty1]` screen-tile bounds avoiding duplicate binning math in Pass 2.
+    pub(crate) tri_tile_bounds: Vec<[u8; 4]>,
     /// Per-chunk transformed vertex scratch `(clip_pos, world_pos)`.
     pub(crate) projected_verts: Vec<([f32; 4], Vec3)>,
     /// Per-chunk visible meshlet triangle ranges.
@@ -925,6 +936,26 @@ pub struct Renderer3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) tile_tri_indices_scratch: Vec<u32>,
+    /// Reusable packed `[tx0, tx1, ty0, ty1]` screen-tile bounds for single-pass sequential triangle binning.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) tri_tile_bounds_scratch: Vec<[u8; 4]>,
+    /// Cached 4-wide hierarchical object BVH accelerating frustum and draw-distance culling in dense scenes.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) object_bvh: ObjectBvh4,
+    /// Last `World3D::world_revision` synchronized into `object_bvh`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) object_bvh_rev: u64,
+    /// Last object count synchronized into `object_bvh`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) object_bvh_obj_len: usize,
     /// Optional shared-device GPU composite target for zero-readback single-pass UI+3D compositing.
     #[get(skip)]
     #[get_mut(skip)]

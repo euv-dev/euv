@@ -298,6 +298,8 @@ pub(crate) struct AiScriptExecEnv<'a> {
     pub(crate) functions: &'a BTreeMap<String, AiScriptFnDef>,
     /// Lexical local variable frames.
     pub(crate) scopes: Vec<BTreeMap<String, Value>>,
+    /// Recycled empty scope frames avoiding per-block and per-loop map allocations.
+    pub(crate) frame_pool: Vec<BTreeMap<String, Value>>,
     /// First-class closures created during this script invocation.
     pub(crate) lambdas: Vec<AiScriptLambdaDef>,
     /// Logical viewport dimensions `(width, height)`.

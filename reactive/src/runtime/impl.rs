@@ -261,6 +261,134 @@ impl Drop for FlushGuard {
     }
 }
 
+/// Panic-safe effect callback restoration helpers.
+impl EffectRestoreGuard {
+    /// Creates an armed guard holding `callback` for effect slot `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `EffectId` - Effect slot identifier.
+    /// - `EffectCallback` - Owned effect callback closure.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Armed callback restore guard.
+    #[must_use]
+    #[inline(always)]
+    pub(crate) fn new(id: EffectId, callback: EffectCallback) -> Self {
+        Self {
+            id,
+            callback: Some(callback),
+        }
+    }
+
+    /// Disarms the guard and extracts the owned callback for normal single-borrow restoration.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable guard reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<EffectCallback>` - Extracted effect callback.
+    #[inline(always)]
+    pub(crate) fn take(&mut self) -> Option<EffectCallback> {
+        let Self { callback, .. } = self;
+        callback.take()
+    }
+}
+
+/// Restores an owned `EffectCallback` back into its arena slot if execution unwinds.
+impl Drop for EffectRestoreGuard {
+    /// Restores the taken effect callback if the slot is still live with a matching generation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable guard being dropped.
+    fn drop(&mut self) {
+        let Self { id, callback } = self;
+        let Some(cb) = callback.take() else {
+            return;
+        };
+        let slot: SlotId = id.slot();
+        with_runtime(
+            |runtime_ref: &mut ReactiveRuntime| {
+                if let Some(entry) = runtime_ref.get_mut_effects().get_mut(slot.as_usize())
+                    && entry.get_generation() == slot.get_generation()
+                    && entry.get_alive()
+                {
+                    entry.set_callback(Some(cb));
+                }
+            },
+            (),
+        );
+    }
+}
+
+/// Panic-safe memo compute restoration helpers.
+impl MemoRestoreGuard {
+    /// Creates an armed guard holding `compute` for memo slot `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `MemoId` - Memo slot identifier.
+    /// - `MemoComputeFn` - Owned memo recomputation closure.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Armed memo restore guard.
+    #[must_use]
+    #[inline(always)]
+    pub(crate) fn new(id: MemoId, compute: MemoComputeFn) -> Self {
+        Self {
+            id,
+            compute: Some(compute),
+        }
+    }
+
+    /// Disarms the guard and extracts the owned compute closure for normal single-borrow restoration.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable guard reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<MemoComputeFn>` - Extracted memo compute closure.
+    #[inline(always)]
+    pub(crate) fn take(&mut self) -> Option<MemoComputeFn> {
+        let Self { compute, .. } = self;
+        compute.take()
+    }
+}
+
+/// Restores an owned `MemoComputeFn` back into its arena slot if recomputation unwinds.
+impl Drop for MemoRestoreGuard {
+    /// Restores the taken memo compute closure if the slot is still live with a matching generation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable guard being dropped.
+    fn drop(&mut self) {
+        let Self { id, compute } = self;
+        let Some(func) = compute.take() else {
+            return;
+        };
+        let slot: SlotId = id.slot();
+        with_runtime(
+            |runtime_ref: &mut ReactiveRuntime| {
+                if let Some(entry) = runtime_ref.get_mut_memos().get_mut(slot.as_usize())
+                    && entry.get_generation() == slot.get_generation()
+                    && entry.get_alive()
+                {
+                    entry.set_compute(Some(func));
+                }
+            },
+            (),
+        );
+    }
+}
+
 /// Default initialization for `ReactiveRuntime`.
 impl Default for ReactiveRuntime {
     /// Creates an empty reactive runtime with slim 32-slot (~12 KiB) cold-start arena preallocation.
@@ -426,6 +554,9 @@ impl ReactiveRuntime {
             entry.set_sub_tail(EDGE_NONE);
             entry.set_sub_count(0);
             entry.set_notified_epoch(0);
+            entry.set_owner_scope(EDGE_NONE);
+            entry.set_prev_in_scope(EDGE_NONE);
+            entry.set_next_in_scope(EDGE_NONE);
             SignalId::from_slot(SlotId::new(index, next_gen))
         } else {
             let index: u32 = self.get_signals().len() as u32;
@@ -438,6 +569,9 @@ impl ReactiveRuntime {
                 sub_tail: EDGE_NONE,
                 sub_count: 0,
                 notified_epoch: 0,
+                owner_scope: EDGE_NONE,
+                prev_in_scope: EDGE_NONE,
+                next_in_scope: EDGE_NONE,
             });
             SignalId::from_slot(SlotId::new(index, init_gen))
         }
@@ -1050,15 +1184,16 @@ impl ReactiveRuntime {
     {
         let depth: u32 = (self.get_observer_stack().len() as u32).saturating_add(1);
         let owner_isolation: Option<ReactiveIsolationContext> = capture_host_isolation_context();
-        let compute_rc: MemoComputeFn = Rc::new(RefCell::new(compute));
+        let compute_box: MemoComputeFn = Box::new(compute);
         let id: MemoId = if let Some(index) = self.get_mut_free_memos().pop() {
             let entry: &mut MemoEntry = &mut self.get_mut_memos()[index as usize];
             let next_gen: u32 = entry.get_generation().wrapping_add(1);
             entry.set_generation(next_gen);
+            entry.set_alive(true);
             entry.set_version(0);
             entry.set_state(NodeState::Dirty);
             entry.set_value(SignalSlot::empty());
-            entry.set_compute(Some(compute_rc));
+            entry.set_compute(Some(compute_box));
             entry.set_dep_head(EDGE_NONE);
             entry.set_dep_tail(EDGE_NONE);
             entry.set_dep_count(0);
@@ -1069,16 +1204,20 @@ impl ReactiveRuntime {
             entry.set_sub_count(0);
             entry.set_depth(depth);
             entry.set_owner_isolation(owner_isolation);
+            entry.set_owner_scope(EDGE_NONE);
+            entry.set_prev_in_scope(EDGE_NONE);
+            entry.set_next_in_scope(EDGE_NONE);
             MemoId::from_slot(SlotId::new(index, next_gen))
         } else {
             let index: u32 = self.get_memos().len() as u32;
             let init_gen: u32 = self.get_initial_generation();
             self.get_mut_memos().push(MemoEntry {
                 generation: init_gen,
+                alive: true,
                 version: 0,
                 state: NodeState::Dirty,
                 value: SignalSlot::empty(),
-                compute: Some(compute_rc),
+                compute: Some(compute_box),
                 dep_head: EDGE_NONE,
                 dep_tail: EDGE_NONE,
                 dep_count: 0,
@@ -1089,6 +1228,9 @@ impl ReactiveRuntime {
                 sub_count: 0,
                 depth,
                 owner_isolation,
+                owner_scope: EDGE_NONE,
+                prev_in_scope: EDGE_NONE,
+                next_in_scope: EDGE_NONE,
             });
             MemoId::from_slot(SlotId::new(index, init_gen))
         };
@@ -1114,14 +1256,14 @@ impl ReactiveRuntime {
     {
         let depth: u32 = (self.get_observer_stack().len() as u32).saturating_add(1);
         let owner_isolation: Option<ReactiveIsolationContext> = capture_host_isolation_context();
-        let callback_rc: Rc<RefCell<dyn FnMut()>> = Rc::new(RefCell::new(callback));
+        let callback_box: EffectCallback = Box::new(callback);
         let id: EffectId = if let Some(index) = self.get_mut_free_effects().pop() {
             let entry: &mut EffectEntry = &mut self.get_mut_effects()[index as usize];
             let next_gen: u32 = entry.get_generation().wrapping_add(1);
             entry.set_generation(next_gen);
             entry.set_alive(true);
             entry.set_scheduled(false);
-            entry.set_callback(Some(callback_rc));
+            entry.set_callback(Some(callback_box));
             entry.set_dep_head(EDGE_NONE);
             entry.set_dep_tail(EDGE_NONE);
             entry.set_dep_count(0);
@@ -1131,6 +1273,9 @@ impl ReactiveRuntime {
             entry.set_frozen_depth(0);
             entry.set_pending_while_frozen(false);
             entry.set_owner_isolation(owner_isolation);
+            entry.set_owner_scope(EDGE_NONE);
+            entry.set_prev_in_scope(EDGE_NONE);
+            entry.set_next_in_scope(EDGE_NONE);
             EffectId::from_slot(SlotId::new(index, next_gen))
         } else {
             let index: u32 = self.get_effects().len() as u32;
@@ -1139,7 +1284,7 @@ impl ReactiveRuntime {
                 generation: init_gen,
                 alive: true,
                 scheduled: false,
-                callback: Some(callback_rc),
+                callback: Some(callback_box),
                 dep_head: EDGE_NONE,
                 dep_tail: EDGE_NONE,
                 dep_count: 0,
@@ -1149,6 +1294,9 @@ impl ReactiveRuntime {
                 frozen_depth: 0,
                 pending_while_frozen: false,
                 owner_isolation,
+                owner_scope: EDGE_NONE,
+                prev_in_scope: EDGE_NONE,
+                next_in_scope: EDGE_NONE,
             });
             EffectId::from_slot(SlotId::new(index, init_gen))
         };
@@ -1189,11 +1337,13 @@ impl ReactiveRuntime {
             entry.set_alive(true);
             entry.set_frozen(false);
             entry.set_parent(live_parent);
-            entry.get_mut_signals().clear();
-            entry.get_mut_memos().clear();
-            entry.get_mut_effects().clear();
-            entry.get_mut_children().clear();
-            entry.get_mut_cleanups().clear();
+            entry.set_signal_head(EDGE_NONE);
+            entry.set_memo_head(EDGE_NONE);
+            entry.set_effect_head(EDGE_NONE);
+            entry.set_child_head(EDGE_NONE);
+            entry.set_prev_sibling(EDGE_NONE);
+            entry.set_next_sibling(EDGE_NONE);
+            entry.set_cleanups(None);
             ScopeId::from_slot(SlotId::new(index, next_gen))
         } else {
             let index: u32 = self.get_scopes().len() as u32;
@@ -1203,18 +1353,28 @@ impl ReactiveRuntime {
                 alive: true,
                 frozen: false,
                 parent: live_parent,
-                signals: Vec::new(),
-                memos: Vec::new(),
-                effects: Vec::new(),
-                children: Vec::new(),
-                cleanups: Vec::new(),
+                signal_head: EDGE_NONE,
+                memo_head: EDGE_NONE,
+                effect_head: EDGE_NONE,
+                child_head: EDGE_NONE,
+                prev_sibling: EDGE_NONE,
+                next_sibling: EDGE_NONE,
+                cleanups: None,
             });
             ScopeId::from_slot(SlotId::new(index, init_gen))
         };
         if let Some(parent_id) = live_parent {
-            let parent_slot: SlotId = parent_id.slot();
-            if let Some(parent) = self.get_mut_scopes().get_mut(parent_slot.as_usize()) {
-                parent.get_mut_children().push(id);
+            let parent_idx: usize = parent_id.slot().as_usize();
+            let child_idx: u32 = id.slot().get_index();
+            let scopes: &mut Vec<ScopeEntry> = self.get_mut_scopes();
+            if parent_idx < scopes.len() {
+                let old_head: u32 = scopes[parent_idx].get_child_head();
+                scopes[parent_idx].set_child_head(child_idx);
+                scopes[child_idx as usize].set_prev_sibling(EDGE_NONE);
+                scopes[child_idx as usize].set_next_sibling(old_head);
+                if old_head != EDGE_NONE {
+                    scopes[old_head as usize].set_prev_sibling(child_idx);
+                }
             }
         }
         id
@@ -1249,7 +1409,10 @@ impl ReactiveRuntime {
                 && entry.get_generation() == slot.get_generation()
                 && entry.get_alive()
             {
-                entry.get_mut_cleanups().push(Box::new(cleanup));
+                entry
+                    .get_mut_cleanups()
+                    .get_or_insert_with(|| Box::new(Vec::new()))
+                    .push(Box::new(cleanup));
             }
         }
     }
@@ -1272,7 +1435,7 @@ impl ReactiveRuntime {
                 let Some(entry) = memos.get_mut(slot.as_usize()) else {
                     return false;
                 };
-                if entry.get_generation() != slot.get_generation() || entry.compute.is_none() {
+                if entry.get_generation() != slot.get_generation() || !entry.get_alive() {
                     return false;
                 }
                 let dep_head: u32 = entry.get_dep_head();
@@ -1721,7 +1884,7 @@ impl ReactiveRuntime {
                 let Some(entry) = self.get_memos().get(slot.as_usize()) else {
                     return;
                 };
-                if entry.get_generation() != slot.get_generation() || entry.compute.is_none() {
+                if entry.get_generation() != slot.get_generation() || !entry.get_alive() {
                     return;
                 }
                 encode_memo_source_tag(slot.get_index())
@@ -1744,7 +1907,7 @@ impl ReactiveRuntime {
                 let Some(entry) = self.get_memos().get(decode_edge_tag_index(sub_tag)) else {
                     return;
                 };
-                if entry.get_generation() != sub_gen || entry.compute.is_none() {
+                if entry.get_generation() != sub_gen || !entry.get_alive() {
                     return;
                 }
                 (
@@ -1856,7 +2019,7 @@ impl ReactiveRuntime {
             let Some(entry) = self.get_memos().get(decode_edge_tag_index(sub_tag)) else {
                 return;
             };
-            if entry.get_generation() != sub_gen || entry.compute.is_none() {
+            if entry.get_generation() != sub_gen || !entry.get_alive() {
                 return;
             }
             (entry.get_dep_head(), entry.get_dep_count())
@@ -2120,11 +2283,14 @@ impl ReactiveRuntime {
                 entry.set_pending_while_frozen(true);
             } else if !entry.get_scheduled() {
                 entry.set_scheduled(true);
+                let was_empty: bool = pending_effects.is_empty();
                 let eff_id: EffectId =
                     EffectId::from_slot(SlotId::new(eff_idx as u32, entry.get_generation()));
                 pending_effects.push(eff_id);
                 set_has_pending_effects(true);
-                notify_host_work_scheduled();
+                if was_empty {
+                    notify_host_work_scheduled();
+                }
             }
         }
     }
@@ -2150,7 +2316,7 @@ impl ReactiveRuntime {
                 let Some(entry) = self.get_mut_memos().get_mut(idx) else {
                     return;
                 };
-                if entry.compute.is_none() {
+                if !entry.get_alive() {
                     return;
                 }
                 let cur_state: NodeState = entry.get_state();
@@ -2210,6 +2376,7 @@ impl ReactiveRuntime {
             ..
         } = self;
         dirty_queue.clear();
+        let was_empty: bool = pending_effects.is_empty();
         let mut scheduled_any: bool = false;
         if let Some(entry) = signals.get(signal_idx) {
             let mut cur: u32 = entry.get_sub_head();
@@ -2240,7 +2407,7 @@ impl ReactiveRuntime {
                 cur = edge.get_next_sub();
             }
         }
-        if scheduled_any {
+        if scheduled_any && was_empty {
             notify_host_work_scheduled();
         }
         if !dirty_queue.is_empty() {
@@ -2265,6 +2432,7 @@ impl ReactiveRuntime {
         } = self;
         dirty_queue.clear();
         let check_running: bool = !observer_stack.is_empty();
+        let was_empty: bool = pending_effects.is_empty();
         let mut scheduled_any: bool = false;
         if let Some(entry) = memos.get(memo_idx) {
             let mut cur: u32 = entry.get_sub_head();
@@ -2301,7 +2469,7 @@ impl ReactiveRuntime {
                 cur = edge.get_next_sub();
             }
         }
-        if scheduled_any {
+        if scheduled_any && was_empty {
             notify_host_work_scheduled();
         }
         if !dirty_queue.is_empty() {
@@ -2325,6 +2493,7 @@ impl ReactiveRuntime {
             ..
         } = self;
         let check_running: bool = from_memo && !observer_stack.is_empty();
+        let was_empty: bool = pending_effects.is_empty();
         let mut scheduled_any: bool = false;
         let mut head: usize = 0;
         while head < dirty_queue.len() {
@@ -2358,7 +2527,7 @@ impl ReactiveRuntime {
             } else {
                 let memo_idx: usize = decode_edge_tag_index(sub_tag);
                 if let Some(entry) = memos.get_mut(memo_idx) {
-                    if entry.compute.is_none() {
+                    if !entry.get_alive() {
                         continue;
                     }
                     let cur_state: NodeState = entry.get_state();
@@ -2405,7 +2574,7 @@ impl ReactiveRuntime {
             }
         }
         dirty_queue.clear();
-        if scheduled_any {
+        if scheduled_any && was_empty {
             notify_host_work_scheduled();
         }
     }
@@ -2475,6 +2644,7 @@ impl ReactiveRuntime {
         if !is_live {
             return SignalSlot::empty();
         }
+        self.unlink_signal_from_scope(idx);
         loop {
             let head: u32 = self.get_signals()[idx].get_sub_head();
             if head == EDGE_NONE {
@@ -2507,11 +2677,12 @@ impl ReactiveRuntime {
         let slot: SlotId = id.slot();
         let idx: usize = slot.as_usize();
         let is_live: bool = self.get_memos().get(idx).is_some_and(|entry: &MemoEntry| {
-            entry.get_generation() == slot.get_generation() && entry.compute.is_some()
+            entry.get_generation() == slot.get_generation() && entry.get_alive()
         });
         if !is_live {
             return SignalSlot::empty();
         }
+        self.unlink_memo_from_scope(idx);
         self.clear_dependencies(SubscriberId::Memo(id));
         loop {
             let head: u32 = self.get_memos()[idx].get_sub_head();
@@ -2522,6 +2693,7 @@ impl ReactiveRuntime {
         }
         let dropped: SignalSlot = {
             let entry: &mut MemoEntry = &mut self.get_mut_memos()[idx];
+            entry.set_alive(false);
             let taken: SignalSlot = entry.get_mut_value().take();
             entry.set_compute(None);
             entry.set_owner_isolation(None);
@@ -2540,12 +2712,20 @@ impl ReactiveRuntime {
     /// - `&Self` - Mutable reference to the reactive runtime.
     /// - `EffectId` - Effect identifier to dispose.
     pub(crate) fn dispose_effect(&mut self, id: EffectId) {
-        self.clear_dependencies(SubscriberId::Effect(id));
         let slot: SlotId = id.slot();
-        if let Some(entry) = self.get_mut_effects().get_mut(slot.as_usize())
-            && entry.get_generation() == slot.get_generation()
-            && entry.get_alive()
-        {
+        let idx: usize = slot.as_usize();
+        let is_live: bool = self
+            .get_effects()
+            .get(idx)
+            .is_some_and(|entry: &EffectEntry| {
+                entry.get_generation() == slot.get_generation() && entry.get_alive()
+            });
+        if !is_live {
+            return;
+        }
+        self.unlink_effect_from_scope(idx);
+        self.clear_dependencies(SubscriberId::Effect(id));
+        if let Some(entry) = self.get_mut_effects().get_mut(idx) {
             entry.set_alive(false);
             entry.set_scheduled(false);
             entry.set_frozen_depth(0);
@@ -2571,94 +2751,125 @@ impl ReactiveRuntime {
     pub(crate) fn dispose_scope_collect(&mut self, id: ScopeId) -> Vec<Box<dyn FnOnce()>> {
         let mut all_cleanups: Vec<Box<dyn FnOnce()>> = Vec::new();
         let root_slot: SlotId = id.slot();
-        let has_children: bool = {
-            let Self {
-                scopes,
-                free_scopes,
-                scope_stack_scratch,
-                dispose_effects_scratch,
-                dispose_memos_scratch,
-                dispose_signals_scratch,
-                ..
-            } = self;
-            let Some(entry) = scopes.get_mut(root_slot.as_usize()) else {
-                return all_cleanups;
+        let root_idx: usize = root_slot.as_usize();
+        let is_live: bool = self
+            .get_scopes()
+            .get(root_idx)
+            .is_some_and(|entry: &ScopeEntry| {
+                entry.get_generation() == root_slot.get_generation() && entry.get_alive()
+            });
+        if !is_live {
+            return all_cleanups;
+        }
+        self.unlink_scope_from_parent(root_idx);
+        let Self {
+            signals,
+            memos,
+            effects,
+            scopes,
+            free_scopes,
+            scope_stack_scratch,
+            dispose_effects_scratch,
+            dispose_memos_scratch,
+            dispose_signals_scratch,
+            ..
+        } = self;
+        dispose_effects_scratch.clear();
+        dispose_memos_scratch.clear();
+        dispose_signals_scratch.clear();
+        scope_stack_scratch.clear();
+        scope_stack_scratch.push(id);
+        while let Some(current_id) = scope_stack_scratch.pop() {
+            let slot: SlotId = current_id.slot();
+            let s_idx: usize = slot.as_usize();
+            let Some(entry) = scopes.get_mut(s_idx) else {
+                continue;
             };
-            let inactive: bool =
-                entry.get_generation() != root_slot.get_generation() || !entry.get_alive();
-            if inactive {
-                return all_cleanups;
+            if entry.get_generation() != slot.get_generation() || !entry.get_alive() {
+                continue;
             }
             entry.set_alive(false);
             entry.set_frozen(false);
             entry.set_parent(None);
+            let child_head: u32 = entry.get_child_head();
+            let effect_head: u32 = entry.get_effect_head();
+            let memo_head: u32 = entry.get_memo_head();
+            let signal_head: u32 = entry.get_signal_head();
+            entry.set_child_head(EDGE_NONE);
+            entry.set_effect_head(EDGE_NONE);
+            entry.set_memo_head(EDGE_NONE);
+            entry.set_signal_head(EDGE_NONE);
+            entry.set_prev_sibling(EDGE_NONE);
+            entry.set_next_sibling(EDGE_NONE);
             let next_gen: u32 = entry.get_generation().wrapping_add(1);
             entry.set_generation(next_gen);
-            free_scopes.push(root_slot.get_index());
-            dispose_effects_scratch.clear();
-            dispose_memos_scratch.clear();
-            dispose_signals_scratch.clear();
-            let children_non_empty: bool = !entry.get_children().is_empty();
-            if children_non_empty {
-                scope_stack_scratch.clear();
-                scope_stack_scratch.append(entry.get_mut_children());
-            }
-            if !entry.get_effects().is_empty() {
-                dispose_effects_scratch.append(entry.get_mut_effects());
-            }
-            if !entry.get_memos().is_empty() {
-                dispose_memos_scratch.append(entry.get_mut_memos());
-            }
-            if !entry.get_signals().is_empty() {
-                dispose_signals_scratch.append(entry.get_mut_signals());
-            }
-            if !entry.get_mut_cleanups().is_empty() {
-                all_cleanups = take(entry.get_mut_cleanups());
-            }
-            children_non_empty
-        };
-        if has_children {
-            let Self {
-                scopes,
-                free_scopes,
-                scope_stack_scratch,
-                dispose_effects_scratch,
-                dispose_memos_scratch,
-                dispose_signals_scratch,
-                ..
-            } = self;
-            while let Some(current_id) = scope_stack_scratch.pop() {
-                let slot: SlotId = current_id.slot();
-                if let Some(entry) = scopes.get_mut(slot.as_usize())
-                    && entry.get_generation() == slot.get_generation()
-                    && entry.get_alive()
-                {
-                    entry.set_alive(false);
-                    entry.set_frozen(false);
-                    entry.set_parent(None);
-                    let next_gen: u32 = entry.get_generation().wrapping_add(1);
-                    entry.set_generation(next_gen);
-                    free_scopes.push(slot.get_index());
-                    if !entry.get_children().is_empty() {
-                        scope_stack_scratch.append(entry.get_mut_children());
-                    }
-                    if !entry.get_effects().is_empty() {
-                        dispose_effects_scratch.append(entry.get_mut_effects());
-                    }
-                    if !entry.get_memos().is_empty() {
-                        dispose_memos_scratch.append(entry.get_mut_memos());
-                    }
-                    if !entry.get_signals().is_empty() {
-                        dispose_signals_scratch.append(entry.get_mut_signals());
-                    }
-                    if !entry.get_mut_cleanups().is_empty() {
-                        if all_cleanups.is_empty() {
-                            all_cleanups = take(entry.get_mut_cleanups());
-                        } else {
-                            all_cleanups.append(entry.get_mut_cleanups());
-                        }
-                    }
+            if let Some(mut boxed_cleanups) = entry.get_mut_cleanups().take() {
+                if all_cleanups.is_empty() {
+                    all_cleanups = *boxed_cleanups;
+                } else {
+                    all_cleanups.append(&mut boxed_cleanups);
                 }
+            }
+            free_scopes.push(slot.get_index());
+            let mut cur_child: u32 = child_head;
+            while cur_child != EDGE_NONE {
+                let c_entry: &mut ScopeEntry = &mut scopes[cur_child as usize];
+                let next_c: u32 = c_entry.get_next_sibling();
+                c_entry.set_prev_sibling(EDGE_NONE);
+                c_entry.set_next_sibling(EDGE_NONE);
+                c_entry.set_parent(None);
+                if c_entry.get_alive() {
+                    scope_stack_scratch.push(ScopeId::from_slot(SlotId::new(
+                        cur_child,
+                        c_entry.get_generation(),
+                    )));
+                }
+                cur_child = next_c;
+            }
+            let mut cur_eff: u32 = effect_head;
+            while cur_eff != EDGE_NONE {
+                let e_entry: &mut EffectEntry = &mut effects[cur_eff as usize];
+                let next_e: u32 = e_entry.get_next_in_scope();
+                e_entry.set_owner_scope(EDGE_NONE);
+                e_entry.set_prev_in_scope(EDGE_NONE);
+                e_entry.set_next_in_scope(EDGE_NONE);
+                if e_entry.get_alive() {
+                    dispose_effects_scratch.push(EffectId::from_slot(SlotId::new(
+                        cur_eff,
+                        e_entry.get_generation(),
+                    )));
+                }
+                cur_eff = next_e;
+            }
+            let mut cur_memo: u32 = memo_head;
+            while cur_memo != EDGE_NONE {
+                let m_entry: &mut MemoEntry = &mut memos[cur_memo as usize];
+                let next_m: u32 = m_entry.get_next_in_scope();
+                m_entry.set_owner_scope(EDGE_NONE);
+                m_entry.set_prev_in_scope(EDGE_NONE);
+                m_entry.set_next_in_scope(EDGE_NONE);
+                if m_entry.get_alive() {
+                    dispose_memos_scratch.push(MemoId::from_slot(SlotId::new(
+                        cur_memo,
+                        m_entry.get_generation(),
+                    )));
+                }
+                cur_memo = next_m;
+            }
+            let mut cur_sig: u32 = signal_head;
+            while cur_sig != EDGE_NONE {
+                let sg_entry: &mut SignalEntry = &mut signals[cur_sig as usize];
+                let next_s: u32 = sg_entry.get_next_in_scope();
+                sg_entry.set_owner_scope(EDGE_NONE);
+                sg_entry.set_prev_in_scope(EDGE_NONE);
+                sg_entry.set_next_in_scope(EDGE_NONE);
+                if sg_entry.get_value().is_some() {
+                    dispose_signals_scratch.push(SignalId::from_slot(SlotId::new(
+                        cur_sig,
+                        sg_entry.get_generation(),
+                    )));
+                }
+                cur_sig = next_s;
             }
         }
         while let Some(eff) = self.get_mut_dispose_effects_scratch().pop() {
@@ -2713,7 +2924,7 @@ impl ReactiveRuntime {
         let live_memos: usize = self
             .get_memos()
             .iter()
-            .filter(|entry: &&MemoEntry| entry.compute.is_some())
+            .filter(|entry: &&MemoEntry| entry.get_alive())
             .count();
         let live_effects: usize = self
             .get_effects()
@@ -2734,7 +2945,130 @@ impl ReactiveRuntime {
         )
     }
 
-    /// Attaches a signal identifier to an active scope entry.
+    /// Unlinks scope slot `scope_idx` from its parent scope's intrusive child list in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable reference to the reactive runtime.
+    /// - `usize` - Child scope arena index.
+    fn unlink_scope_from_parent(&mut self, scope_idx: usize) {
+        let scopes: &mut Vec<ScopeEntry> = self.get_mut_scopes();
+        let Some(parent_id) = scopes.get(scope_idx).and_then(ScopeEntry::get_parent) else {
+            return;
+        };
+        let prev_s: u32 = scopes[scope_idx].get_prev_sibling();
+        let next_s: u32 = scopes[scope_idx].get_next_sibling();
+        scopes[scope_idx].set_prev_sibling(EDGE_NONE);
+        scopes[scope_idx].set_next_sibling(EDGE_NONE);
+        scopes[scope_idx].set_parent(None);
+        if prev_s != EDGE_NONE {
+            scopes[prev_s as usize].set_next_sibling(next_s);
+        } else {
+            let p_slot: SlotId = parent_id.slot();
+            if let Some(parent) = scopes.get_mut(p_slot.as_usize())
+                && parent.get_generation() == p_slot.get_generation()
+                && parent.get_child_head() == scope_idx as u32
+            {
+                parent.set_child_head(next_s);
+            }
+        }
+        if next_s != EDGE_NONE {
+            scopes[next_s as usize].set_prev_sibling(prev_s);
+        }
+    }
+
+    /// Unlinks signal slot `sig_idx` from its owning scope's intrusive signal list in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable reference to the reactive runtime.
+    /// - `usize` - Signal arena index.
+    fn unlink_signal_from_scope(&mut self, sig_idx: usize) {
+        let Self {
+            signals, scopes, ..
+        } = self;
+        let owner: u32 = signals[sig_idx].get_owner_scope();
+        if owner == EDGE_NONE {
+            return;
+        }
+        let prev_i: u32 = signals[sig_idx].get_prev_in_scope();
+        let next_i: u32 = signals[sig_idx].get_next_in_scope();
+        signals[sig_idx].set_owner_scope(EDGE_NONE);
+        signals[sig_idx].set_prev_in_scope(EDGE_NONE);
+        signals[sig_idx].set_next_in_scope(EDGE_NONE);
+        if prev_i != EDGE_NONE {
+            signals[prev_i as usize].set_next_in_scope(next_i);
+        } else if let Some(scope) = scopes.get_mut(owner as usize)
+            && scope.get_signal_head() == sig_idx as u32
+        {
+            scope.set_signal_head(next_i);
+        }
+        if next_i != EDGE_NONE {
+            signals[next_i as usize].set_prev_in_scope(prev_i);
+        }
+    }
+
+    /// Unlinks memo slot `memo_idx` from its owning scope's intrusive memo list in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable reference to the reactive runtime.
+    /// - `usize` - Memo arena index.
+    fn unlink_memo_from_scope(&mut self, memo_idx: usize) {
+        let Self { memos, scopes, .. } = self;
+        let owner: u32 = memos[memo_idx].get_owner_scope();
+        if owner == EDGE_NONE {
+            return;
+        }
+        let prev_i: u32 = memos[memo_idx].get_prev_in_scope();
+        let next_i: u32 = memos[memo_idx].get_next_in_scope();
+        memos[memo_idx].set_owner_scope(EDGE_NONE);
+        memos[memo_idx].set_prev_in_scope(EDGE_NONE);
+        memos[memo_idx].set_next_in_scope(EDGE_NONE);
+        if prev_i != EDGE_NONE {
+            memos[prev_i as usize].set_next_in_scope(next_i);
+        } else if let Some(scope) = scopes.get_mut(owner as usize)
+            && scope.get_memo_head() == memo_idx as u32
+        {
+            scope.set_memo_head(next_i);
+        }
+        if next_i != EDGE_NONE {
+            memos[next_i as usize].set_prev_in_scope(prev_i);
+        }
+    }
+
+    /// Unlinks effect slot `eff_idx` from its owning scope's intrusive effect list in O(1).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable reference to the reactive runtime.
+    /// - `usize` - Effect arena index.
+    fn unlink_effect_from_scope(&mut self, eff_idx: usize) {
+        let Self {
+            effects, scopes, ..
+        } = self;
+        let owner: u32 = effects[eff_idx].get_owner_scope();
+        if owner == EDGE_NONE {
+            return;
+        }
+        let prev_i: u32 = effects[eff_idx].get_prev_in_scope();
+        let next_i: u32 = effects[eff_idx].get_next_in_scope();
+        effects[eff_idx].set_owner_scope(EDGE_NONE);
+        effects[eff_idx].set_prev_in_scope(EDGE_NONE);
+        effects[eff_idx].set_next_in_scope(EDGE_NONE);
+        if prev_i != EDGE_NONE {
+            effects[prev_i as usize].set_next_in_scope(next_i);
+        } else if let Some(scope) = scopes.get_mut(owner as usize)
+            && scope.get_effect_head() == eff_idx as u32
+        {
+            scope.set_effect_head(next_i);
+        }
+        if next_i != EDGE_NONE {
+            effects[next_i as usize].set_prev_in_scope(prev_i);
+        }
+    }
+
+    /// Attaches a signal identifier to an active scope entry in O(1) with zero heap allocation.
     ///
     /// # Arguments
     ///
@@ -2743,15 +3077,27 @@ impl ReactiveRuntime {
     /// - `SignalId` - Signal identifier to attach.
     fn attach_signal_to_scope(&mut self, scope_id: ScopeId, signal_id: SignalId) {
         let slot: SlotId = scope_id.slot();
-        if let Some(entry) = self.get_mut_scopes().get_mut(slot.as_usize())
+        let s_idx: usize = slot.as_usize();
+        let sig_idx: u32 = signal_id.slot().get_index();
+        let Self {
+            signals, scopes, ..
+        } = self;
+        if let Some(entry) = scopes.get_mut(s_idx)
             && entry.get_generation() == slot.get_generation()
             && entry.get_alive()
         {
-            entry.get_mut_signals().push(signal_id);
+            let old_head: u32 = entry.get_signal_head();
+            entry.set_signal_head(sig_idx);
+            signals[sig_idx as usize].set_owner_scope(slot.get_index());
+            signals[sig_idx as usize].set_prev_in_scope(EDGE_NONE);
+            signals[sig_idx as usize].set_next_in_scope(old_head);
+            if old_head != EDGE_NONE {
+                signals[old_head as usize].set_prev_in_scope(sig_idx);
+            }
         }
     }
 
-    /// Attaches a memo identifier to an active scope entry.
+    /// Attaches a memo identifier to an active scope entry in O(1) with zero heap allocation.
     ///
     /// # Arguments
     ///
@@ -2760,15 +3106,25 @@ impl ReactiveRuntime {
     /// - `MemoId` - Memo identifier to attach.
     fn attach_memo_to_scope(&mut self, scope_id: ScopeId, memo_id: MemoId) {
         let slot: SlotId = scope_id.slot();
-        if let Some(entry) = self.get_mut_scopes().get_mut(slot.as_usize())
+        let s_idx: usize = slot.as_usize();
+        let memo_idx: u32 = memo_id.slot().get_index();
+        let Self { memos, scopes, .. } = self;
+        if let Some(entry) = scopes.get_mut(s_idx)
             && entry.get_generation() == slot.get_generation()
             && entry.get_alive()
         {
-            entry.get_mut_memos().push(memo_id);
+            let old_head: u32 = entry.get_memo_head();
+            entry.set_memo_head(memo_idx);
+            memos[memo_idx as usize].set_owner_scope(slot.get_index());
+            memos[memo_idx as usize].set_prev_in_scope(EDGE_NONE);
+            memos[memo_idx as usize].set_next_in_scope(old_head);
+            if old_head != EDGE_NONE {
+                memos[old_head as usize].set_prev_in_scope(memo_idx);
+            }
         }
     }
 
-    /// Attaches an effect identifier to an active scope entry.
+    /// Attaches an effect identifier to an active scope entry in O(1) with zero heap allocation.
     ///
     /// # Arguments
     ///
@@ -2777,32 +3133,39 @@ impl ReactiveRuntime {
     /// - `EffectId` - Effect identifier to attach.
     fn attach_effect_to_scope(&mut self, scope_id: ScopeId, effect_id: EffectId) {
         let slot: SlotId = scope_id.slot();
-        let scope_is_frozen: bool = if let Some(entry) =
-            self.get_mut_scopes().get_mut(slot.as_usize())
+        let s_idx: usize = slot.as_usize();
+        let eff_idx: u32 = effect_id.slot().get_index();
+        let Self {
+            effects, scopes, ..
+        } = self;
+        let scope_is_frozen: bool = if let Some(entry) = scopes.get_mut(s_idx)
             && entry.get_generation() == slot.get_generation()
             && entry.get_alive()
         {
-            entry.get_mut_effects().push(effect_id);
+            let old_head: u32 = entry.get_effect_head();
+            entry.set_effect_head(eff_idx);
+            effects[eff_idx as usize].set_owner_scope(slot.get_index());
+            effects[eff_idx as usize].set_prev_in_scope(EDGE_NONE);
+            effects[eff_idx as usize].set_next_in_scope(old_head);
+            if old_head != EDGE_NONE {
+                effects[old_head as usize].set_prev_in_scope(eff_idx);
+            }
             entry.get_frozen()
         } else {
             false
         };
         if scope_is_frozen {
-            let eff_slot: SlotId = effect_id.slot();
-            if let Some(eff) = self.get_mut_effects().get_mut(eff_slot.as_usize())
-                && eff.get_generation() == eff_slot.get_generation()
-            {
-                let next_d: u32 = eff.get_frozen_depth().saturating_add(1);
-                eff.set_frozen_depth(next_d);
-            }
+            let eff: &mut EffectEntry = &mut effects[eff_idx as usize];
+            let next_d: u32 = eff.get_frozen_depth().saturating_add(1);
+            eff.set_frozen_depth(next_d);
         }
     }
 
-    /// Applies a freeze or resume transition to a slice of scope-owned effects without cloning.
+    /// Applies a freeze or resume transition to an intrusive scope effect list with zero allocation.
     ///
     /// # Arguments
     ///
-    /// - `&[EffectId]` - Slice of effects owned by a scope.
+    /// - `u32` - Head effect slot index in the scope's intrusive list (`EDGE_NONE` when empty).
     /// - `bool` - `true` to increment freeze depth; `false` to decrement and schedule pending effects.
     /// - `&mut [EffectEntry]` - Mutable effect arena slice.
     /// - `&mut Vec<EffectId>` - Pending effect queue receiving any resumed dirty effects.
@@ -2812,18 +3175,17 @@ impl ReactiveRuntime {
     /// - `bool` - `true` when at least one resumed effect was newly scheduled.
     #[inline]
     fn apply_scope_effects_frozen(
-        effect_ids: &[EffectId],
+        effect_head: u32,
         freeze: bool,
         effects: &mut [EffectEntry],
         pending_effects: &mut Vec<EffectId>,
     ) -> bool {
         let mut any_resumed_dirty: bool = false;
-        for &eff_id in effect_ids {
-            let eslot: SlotId = eff_id.slot();
-            if let Some(eff) = effects.get_mut(eslot.as_usize())
-                && eff.get_generation() == eslot.get_generation()
-                && eff.get_alive()
-            {
+        let mut cur: u32 = effect_head;
+        while cur != EDGE_NONE {
+            let eff: &mut EffectEntry = &mut effects[cur as usize];
+            let next_eff: u32 = eff.get_next_in_scope();
+            if eff.get_alive() {
                 if freeze {
                     let next_d: u32 = eff.get_frozen_depth().saturating_add(1);
                     eff.set_frozen_depth(next_d);
@@ -2834,13 +3196,15 @@ impl ReactiveRuntime {
                         eff.set_pending_while_frozen(false);
                         if !eff.get_scheduled() {
                             eff.set_scheduled(true);
-                            pending_effects.push(eff_id);
+                            pending_effects
+                                .push(EffectId::from_slot(SlotId::new(cur, eff.get_generation())));
                             set_has_pending_effects(true);
                             any_resumed_dirty = true;
                         }
                     }
                 }
             }
+            cur = next_eff;
         }
         any_resumed_dirty
     }
@@ -2880,51 +3244,62 @@ impl ReactiveRuntime {
         if !freeze {
             *clean_epoch = clean_epoch.wrapping_add(1).max(1);
         }
-        let root_children_empty: bool = root_entry.get_children().is_empty();
-        let root_effects_empty: bool = root_entry.get_effects().is_empty();
-        if root_children_empty && root_effects_empty {
+        let root_child_head: u32 = root_entry.get_child_head();
+        let root_effect_head: u32 = root_entry.get_effect_head();
+        if root_child_head == EDGE_NONE && root_effect_head == EDGE_NONE {
             return false;
         }
-        let mut any_resumed_dirty: bool = if root_effects_empty {
+        let was_empty: bool = pending_effects.is_empty();
+        let mut any_resumed_dirty: bool = if root_effect_head == EDGE_NONE {
             false
         } else {
-            Self::apply_scope_effects_frozen(
-                root_entry.get_effects(),
-                freeze,
-                effects,
-                pending_effects,
-            )
+            Self::apply_scope_effects_frozen(root_effect_head, freeze, effects, pending_effects)
         };
-        if root_children_empty {
-            if any_resumed_dirty {
+        if root_child_head == EDGE_NONE {
+            if any_resumed_dirty && was_empty {
                 notify_host_work_scheduled();
             }
             return any_resumed_dirty && *batch_depth == 0 && !*flushing;
         }
         scope_stack_scratch.clear();
-        scope_stack_scratch.extend_from_slice(root_entry.get_children());
+        let mut cur_child: u32 = root_child_head;
+        while cur_child != EDGE_NONE {
+            let child_entry: &ScopeEntry = &scopes[cur_child as usize];
+            if child_entry.get_alive() {
+                scope_stack_scratch.push(ScopeId::from_slot(SlotId::new(
+                    cur_child,
+                    child_entry.get_generation(),
+                )));
+            }
+            cur_child = child_entry.get_next_sibling();
+        }
         while let Some(cur_id) = scope_stack_scratch.pop() {
             let slot: SlotId = cur_id.slot();
             if let Some(entry) = scopes.get(slot.as_usize())
                 && entry.get_generation() == slot.get_generation()
                 && entry.get_alive()
             {
-                if !entry.get_children().is_empty() {
-                    scope_stack_scratch.extend_from_slice(entry.get_children());
+                let c_head: u32 = entry.get_child_head();
+                let e_head: u32 = entry.get_effect_head();
+                let mut sub_child: u32 = c_head;
+                while sub_child != EDGE_NONE {
+                    let sub_entry: &ScopeEntry = &scopes[sub_child as usize];
+                    if sub_entry.get_alive() {
+                        scope_stack_scratch.push(ScopeId::from_slot(SlotId::new(
+                            sub_child,
+                            sub_entry.get_generation(),
+                        )));
+                    }
+                    sub_child = sub_entry.get_next_sibling();
                 }
-                if !entry.get_effects().is_empty()
-                    && Self::apply_scope_effects_frozen(
-                        entry.get_effects(),
-                        freeze,
-                        effects,
-                        pending_effects,
-                    )
+                if e_head != EDGE_NONE
+                    && Self::apply_scope_effects_frozen(e_head, freeze, effects, pending_effects)
                 {
                     any_resumed_dirty = true;
                 }
             }
         }
-        if any_resumed_dirty {
+        if any_resumed_dirty && was_empty {
             notify_host_work_scheduled();
         }
         any_resumed_dirty && *batch_depth == 0 && !*flushing
@@ -3162,6 +3537,20 @@ impl ReactiveRuntime {
     #[inline(always)]
     pub fn has_pending_effects() -> bool {
         has_pending_effects_fast()
+    }
+
+    /// Returns whether an active reactive ownership `Scope` is currently pushed on this thread's scope stack.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when reactive primitives created now automatically attach to an enclosing scope.
+    #[must_use]
+    #[inline]
+    pub fn has_active_scope() -> bool {
+        with_runtime_ref(
+            |runtime_ref: &ReactiveRuntime| runtime_ref.active_scope_id().is_some(),
+            false,
+        )
     }
 
     /// Returns the active per-thread reactive runtime epoch incremented on every `ReactiveRuntime::reset()`.

@@ -53,6 +53,7 @@ pub(crate) fn is_supported_http_fetch_method(method: &str) -> bool {
 /// # Returns
 ///
 /// - `Result<(bool, String, String), String>` - Parsed scheme flag, host:port authority, and request target path.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) fn parse_http_fetch_url(url: &str) -> Result<(bool, String, String), String> {
     let trimmed: &str = url.trim();
     if trimmed.bytes().any(|b: u8| b < 0x20 || b == 0x7f) {
@@ -92,6 +93,7 @@ pub(crate) fn parse_http_fetch_url(url: &str) -> Result<(bool, String, String), 
 /// # Returns
 ///
 /// - `String` - Sanitized single-line header component.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn sanitize_http_header_token(raw: &str) -> String {
     raw.chars()

@@ -1253,7 +1253,30 @@ impl LayoutEngine {
         let leaf_content_size: Option<Size> = match node.get_kind() {
             NodeKind::Text(text) => {
                 if skip_leaf_measure {
-                    Some(Size::new(inner_avail_w, inner_avail_h))
+                    let single_line_h: f32 =
+                        (text_ref.get_font_size() * text_ref.get_line_height()).max(1.0);
+                    let single_line_fast: bool = text_ref.get_overflow() != TextOverflow::Wrap
+                        && !text.as_bytes().contains(&b'\n');
+                    let needs_wrap_h: bool = mode == LayoutRunMode::PerformLayout
+                        && !single_line_fast
+                        && inner_avail_h > single_line_h + 0.5;
+                    if single_line_fast {
+                        Some(Size::new(inner_avail_w, single_line_h.min(inner_avail_h)))
+                    } else if !needs_wrap_h {
+                        Some(Size::new(inner_avail_w, inner_avail_h))
+                    } else {
+                        let measured: TextSizeMeasurement = self.measure_node_text_cached(
+                            node_id,
+                            text.as_str(),
+                            *text_ref,
+                            Some(inner_avail_w.max(1.0)),
+                            dirty_text,
+                        );
+                        Some(Size::new(
+                            measured.size.get_width().min(inner_avail_w),
+                            measured.size.get_height().min(inner_avail_h),
+                        ))
+                    }
                 } else {
                     let measured: TextSizeMeasurement = self.measure_node_text_cached(
                         node_id,

@@ -316,23 +316,54 @@ pub(crate) fn expand_view(input: ViewMacroInput) -> proc_macro2::TokenStream {
     if input.roots.is_empty() {
         return quote! { ::euv::NodeInitPatch::mount_fragment() };
     }
-    if input.roots.len() == 1 && is_single_node_expr(&input.roots[0]) {
-        return expand_single_node(&input.roots[0]);
-    }
-    if input.roots.iter().all(is_single_node_expr) {
+    let wrap_batch: bool = should_wrap_mount_batch(&input.roots);
+    let inner_tokens: proc_macro2::TokenStream = if input.roots.len() == 1
+        && is_single_node_expr(&input.roots[0])
+    {
+        expand_single_node(&input.roots[0])
+    } else if input.roots.iter().all(is_single_node_expr) {
         let child_exprs: Vec<proc_macro2::TokenStream> =
             input.roots.iter().map(expand_single_node).collect();
-        return quote! {
+        quote! {
             ::euv::NodeInitPatch::finish_node_children(::euv::NodeInitPatch::mount_fragment(), &[#(#child_exprs),*])
-        };
+        }
+    } else {
+        let root_ident: Ident = Ident::new(IDENT_ROOT, Span::call_site());
+        let attach_stmts: proc_macro2::TokenStream =
+            expand_children_into(&root_ident, &input.roots);
+        quote! {{
+            let #root_ident: ::euv::NodeId = ::euv::NodeInitPatch::mount_fragment();
+            #attach_stmts
+            #root_ident
+        }}
+    };
+    if wrap_batch {
+        quote! {
+            ::euv::NodeInitPatch::with_active_mount_batch(|| #inner_tokens)
+        }
+    } else {
+        inner_tokens
     }
-    let root_ident: Ident = Ident::new(IDENT_ROOT, Span::call_site());
-    let attach_stmts: proc_macro2::TokenStream = expand_children_into(&root_ident, &input.roots);
-    quote! {{
-        let #root_ident: ::euv::NodeId = ::euv::NodeInitPatch::mount_fragment();
-        #attach_stmts
-        #root_ident
-    }}
+}
+
+/// Returns `true` when mounting `roots` creates multiple scene nodes or dynamic loops that benefit from a single outer mount batch borrow.
+///
+/// # Arguments
+///
+/// - `&[ViewNode]` - Top-level root nodes inside `view!`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when wrapping in `with_active_mount_batch` eliminates repeated scene borrows.
+fn should_wrap_mount_batch(roots: &[ViewNode]) -> bool {
+    if roots.len() > 1 {
+        return true;
+    }
+    match &roots[0] {
+        ViewNode::Element(el) => !el.children.is_empty(),
+        ViewNode::If(_) | ViewNode::For(_) | ViewNode::Match(_) | ViewNode::Spread(_, _) => true,
+        ViewNode::StaticText(_) | ViewNode::Expr(_) => false,
+    }
 }
 
 /// Returns whether `node` always evaluates directly to a single `NodeId` expression.
@@ -426,22 +457,7 @@ fn expand_single_node(node: &ViewNode) -> proc_macro2::TokenStream {
     }
 }
 
-/// Returns whether `children` contains any dynamic loop or spread node that benefits from batched `Vec` attachment.
-///
-/// # Arguments
-///
-/// - `&[ViewNode]` - Sibling child nodes to inspect.
-///
-/// # Returns
-///
-/// - `bool` - `true` when any direct child is `ViewNode::For` or `ViewNode::Spread`.
-fn has_batched_dynamic_child(children: &[ViewNode]) -> bool {
-    children
-        .iter()
-        .any(|child: &ViewNode| matches!(child, ViewNode::For(_) | ViewNode::Spread(_, _)))
-}
-
-/// Expands a slice of sibling `ViewNode` items into compact monomorphic `append_view_children` / `append_view_child` calls.
+/// Expands a slice of sibling `ViewNode` items into compact monomorphic `append_view_children` / `append_view_child` calls with zero dynamic `Vec` allocations.
 ///
 /// # Arguments
 ///
@@ -462,24 +478,6 @@ fn expand_children_into(parent: &Ident, children: &[ViewNode]) -> proc_macro2::T
             ::euv::NodeInitPatch::mount_spread_into(#parent, #spread_expr);
         };
     }
-    if has_batched_dynamic_child(children) {
-        let batch_ident: Ident = Ident::new(IDENT_BATCH, Span::call_site());
-        let static_count: usize = children
-            .iter()
-            .filter(|child: &&ViewNode| is_single_node_expr(child))
-            .count();
-        let vec_init: proc_macro2::TokenStream = if static_count > 0 {
-            quote! { ::std::vec::Vec::with_capacity(#static_count) }
-        } else {
-            quote! { ::std::vec::Vec::new() }
-        };
-        let push_stmts: proc_macro2::TokenStream = expand_children_into_vec(&batch_ident, children);
-        return quote! {{
-            let mut #batch_ident: ::std::vec::Vec<::euv::NodeId> = #vec_init;
-            #push_stmts
-            ::euv::NodeInitPatch::append_view_children(#parent, &#batch_ident);
-        }};
-    }
     let mut output_stmts: Vec<proc_macro2::TokenStream> = Vec::new();
     let mut pending_batch: Vec<proc_macro2::TokenStream> = Vec::new();
     for child in children.iter() {
@@ -492,112 +490,6 @@ fn expand_children_into(parent: &Ident, children: &[ViewNode]) -> proc_macro2::T
     }
     flush_child_batch(parent, &mut pending_batch, &mut output_stmts);
     quote! { #(#output_stmts)* }
-}
-
-/// Expands sibling `ViewNode` items into statements pushing mounted `NodeId` values into `batch_ident`.
-///
-/// # Arguments
-///
-/// - `&Ident` - Mutable `Vec<NodeId>` accumulator identifier.
-/// - `&[ViewNode]` - Ordered sibling children.
-///
-/// # Returns
-///
-/// - `proc_macro2::TokenStream` - Statements appending all mounted child IDs to `batch_ident`.
-fn expand_children_into_vec(
-    batch_ident: &Ident,
-    children: &[ViewNode],
-) -> proc_macro2::TokenStream {
-    let push_stmts: Vec<proc_macro2::TokenStream> = children
-        .iter()
-        .map(|child: &ViewNode| match child {
-            ViewNode::Spread(spread_span, spread_expr) => quote_spanned! {*spread_span=>
-                ::euv::NodeInitPatch::extend_spread_into(&mut #batch_ident, #spread_expr);
-            },
-            ViewNode::If(if_node) => expand_if_into_vec(batch_ident, if_node),
-            ViewNode::For(for_node) => {
-                let loop_pattern: &Pat = &for_node.pat;
-                let iter_expr: &Expr = &for_node.iter;
-                let loop_body: proc_macro2::TokenStream =
-                    expand_children_into_vec(batch_ident, &for_node.body);
-                quote_spanned! {for_node.span=>
-                    {
-                        let __euv_iter = ::core::iter::IntoIterator::into_iter(#iter_expr);
-                        #batch_ident.reserve(::core::iter::Iterator::size_hint(&__euv_iter).0);
-                        for #loop_pattern in __euv_iter {
-                            #loop_body
-                        }
-                    }
-                }
-            }
-            ViewNode::Match(match_node) => {
-                let scrutinee_expr: &Expr = &match_node.expr;
-                let match_arms: Vec<proc_macro2::TokenStream> = match_node
-                    .arms
-                    .iter()
-                    .map(|arm: &ViewMatchArm| {
-                        let arm_pattern: &Pat = &arm.pat;
-                        let arm_guard: proc_macro2::TokenStream = match &arm.guard {
-                            Some(guard_expr) => quote! { if #guard_expr },
-                            None => quote! {},
-                        };
-                        let arm_body: proc_macro2::TokenStream =
-                            expand_children_into_vec(batch_ident, &arm.body);
-                        quote! { #arm_pattern #arm_guard => { #arm_body } }
-                    })
-                    .collect();
-                quote_spanned! {match_node.span=>
-                    match #scrutinee_expr {
-                        #(#match_arms)*
-                    }
-                }
-            }
-            other_node => {
-                let single_expr: proc_macro2::TokenStream = expand_single_node(other_node);
-                quote! {
-                    #batch_ident.push(#single_expr);
-                }
-            }
-        })
-        .collect();
-    quote! { #(#push_stmts)* }
-}
-
-/// Expands a `ViewIf` node recursively into statements pushing mounted child IDs into `batch_ident`.
-///
-/// # Arguments
-///
-/// - `&Ident` - Mutable `Vec<NodeId>` accumulator identifier.
-/// - `&ViewIf` - Conditional AST node.
-///
-/// # Returns
-///
-/// - `proc_macro2::TokenStream` - Conditional statements pushing mounted child IDs into `batch_ident`.
-fn expand_if_into_vec(batch_ident: &Ident, if_node: &ViewIf) -> proc_macro2::TokenStream {
-    let cond_tokens: proc_macro2::TokenStream = match &if_node.cond {
-        ViewIfCond::Expr(cond_expr) => quote! { #cond_expr },
-        ViewIfCond::Let(let_pat, let_expr) => quote! { let #let_pat = #let_expr },
-    };
-    let then_body: proc_macro2::TokenStream =
-        expand_children_into_vec(batch_ident, &if_node.then_nodes);
-    let else_tokens: proc_macro2::TokenStream = match &if_node.else_branch {
-        Some(ViewElseBranch::ElseIf(nested_if)) => {
-            let nested_tokens: proc_macro2::TokenStream =
-                expand_if_into_vec(batch_ident, nested_if);
-            quote! { else #nested_tokens }
-        }
-        Some(ViewElseBranch::ElseBlock(else_nodes)) => {
-            let else_body: proc_macro2::TokenStream =
-                expand_children_into_vec(batch_ident, else_nodes);
-            quote! { else { #else_body } }
-        }
-        None => quote! {},
-    };
-    quote_spanned! {if_node.span=>
-        if #cond_tokens {
-            #then_body
-        } #else_tokens
-    }
 }
 
 /// Flushes accumulated contiguous single-node children into one monomorphic `append_view_child` or `append_view_children` call.
@@ -645,22 +537,12 @@ fn expand_node_into(parent: &Ident, node: &ViewNode) -> proc_macro2::TokenStream
         },
         ViewNode::If(if_node) => expand_if_into(parent, if_node),
         ViewNode::For(for_node) => {
-            let batch_ident: Ident = Ident::new(IDENT_BATCH, Span::call_site());
             let loop_pattern: &Pat = &for_node.pat;
             let iter_expr: &Expr = &for_node.iter;
-            let loop_body: proc_macro2::TokenStream =
-                expand_children_into_vec(&batch_ident, &for_node.body);
+            let loop_body: proc_macro2::TokenStream = expand_children_into(parent, &for_node.body);
             quote_spanned! {for_node.span=>
-                {
-                    let __euv_iter = ::core::iter::IntoIterator::into_iter(#iter_expr);
-                    let mut #batch_ident: ::std::vec::Vec<::euv::NodeId> =
-                        ::std::vec::Vec::with_capacity(
-                            ::core::iter::Iterator::size_hint(&__euv_iter).0,
-                        );
-                    for #loop_pattern in __euv_iter {
-                        #loop_body
-                    }
-                    ::euv::NodeInitPatch::append_view_children(#parent, &#batch_ident);
+                for #loop_pattern in #iter_expr {
+                    #loop_body
                 }
             }
         }

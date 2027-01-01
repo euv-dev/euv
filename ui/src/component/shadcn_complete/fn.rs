@@ -212,6 +212,57 @@ pub(crate) fn compute_data_table_col_orders(
     (asc_idx, desc_idx)
 }
 
+/// Computes ascending and descending row index permutations for column `col_idx` directly from a flat raw cell string arena.
+///
+/// # Arguments
+///
+/// - `&str` - Contiguous raw cell text arena storing row-major cell values.
+/// - `&[usize]` - Byte offset table of length `row_count * col_count + 1`.
+/// - `usize` - Total row count.
+/// - `usize` - Total column count.
+/// - `usize` - Target column index.
+///
+/// # Returns
+///
+/// - `(Vec<usize>, Vec<usize>)` - Stable `(ascending_indices, descending_indices)` permutations.
+#[must_use]
+pub(crate) fn compute_data_table_col_orders_from_arena(
+    arena: &str,
+    cell_offsets: &[usize],
+    row_count: usize,
+    col_count: usize,
+    col_idx: usize,
+) -> (Vec<usize>, Vec<usize>) {
+    let keys: Vec<(Option<f64>, &str, Option<String>)> = (0..row_count)
+        .map(|row_i: usize| {
+            let raw: &str = if col_idx < col_count {
+                let flat_i: usize = row_i * col_count + col_idx;
+                let start: usize = cell_offsets.get(flat_i).copied().unwrap_or(0);
+                let end: usize = cell_offsets.get(flat_i + 1).copied().unwrap_or(start);
+                arena.get(start..end).unwrap_or("")
+            } else {
+                ""
+            };
+            let num: Option<f64> = parse_sortable_number(raw);
+            let lower: Option<String> = if raw.is_ascii() {
+                None
+            } else {
+                Some(raw.to_lowercase())
+            };
+            (num, raw, lower)
+        })
+        .collect();
+    let mut asc_idx: Vec<usize> = (0..row_count).collect();
+    asc_idx.sort_by(|&a_i: &usize, &b_i: &usize| {
+        compare_precomputed_data_table_keys(&keys[a_i], &keys[b_i]).then_with(|| a_i.cmp(&b_i))
+    });
+    let mut desc_idx: Vec<usize> = (0..row_count).collect();
+    desc_idx.sort_by(|&a_i: &usize, &b_i: &usize| {
+        compare_precomputed_data_table_keys(&keys[b_i], &keys[a_i]).then_with(|| a_i.cmp(&b_i))
+    });
+    (asc_idx, desc_idx)
+}
+
 /// Maps `EuvTone` to the matching contrast-guaranteed `SurfaceRole`.
 ///
 /// # Arguments

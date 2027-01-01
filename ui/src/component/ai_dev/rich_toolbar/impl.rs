@@ -322,7 +322,7 @@ impl EuvRichTextToolbar {
                         ovs.push((redo_id, item_ov));
                         (out, ovs)
                     });
-                handle.replace_children_safe(root_node, children);
+                handle.replace_children_safe(root_node, &children);
                 if item_ov.is_some() || active_item_ov.is_some() || divider_ov.is_some() {
                     handle.with_write(
                         |tree: &mut SceneTree| {

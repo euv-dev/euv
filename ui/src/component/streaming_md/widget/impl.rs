@@ -308,7 +308,7 @@ impl EuvStreamingMarkdown {
         let root: NodeId = if use_inner_scroll {
             let handle_jump: WeakSceneHandle = ctx.get_scene().downgrade();
             let jump_btn: NodeId = EuvButton::new(
-                UiI18nStrings::current().get_jump_to_latest().clone(),
+                UiI18nStrings::current().get_jump_to_latest().to_string(),
                 base_tokens,
             )
             .small()
@@ -397,8 +397,9 @@ impl EuvStreamingMarkdown {
         let prev_theme_key: Rc<Cell<ThemeKey>> = Rc::new(Cell::new(init_tok.key()));
         let prev_committed_visible: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let prev_tail_visible: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-        let prev_tail_sig: Rc<RefCell<(Vec<StreamingMdBlock>, bool)>> =
-            Rc::new(RefCell::new((Vec::new(), false)));
+        let prev_tail_rev: Rc<Cell<u64>> = Rc::new(Cell::new(u64::MAX));
+        let prev_streaming_state: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let persistent_caret: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
         let live_tail_slot: Rc<RefCell<LiveTailSlot>> = Rc::new(RefCell::new(LiveTailSlot::None));
         let handle_stream: SceneHandle = ctx.get_scene().clone();
         let ctx_stream: Context = ctx.clone();
@@ -462,7 +463,7 @@ impl EuvStreamingMarkdown {
                 }
                 let has_popover: bool = !next_children.is_empty();
                 popover_was_open.set(has_popover);
-                handle_pop.replace_children_safe(popover_host, next_children);
+                handle_pop.replace_children_safe(popover_host, &next_children);
                 handle_pop.with_write(
                     |tree: &mut SceneTree| {
                         if let Some(node) = tree.get_node_mut(popover_host) {
@@ -545,41 +546,31 @@ impl EuvStreamingMarkdown {
                     let healed_tail: &[StreamingMdBlock] =
                         parser_guard.get_healed_tail_blocks().as_slice();
                     let has_tail_now: bool = !healed_tail.is_empty() || streaming_now;
-                    let plan: TailUpdatePlan = if let Ok(mut sig_guard) =
-                        prev_tail_sig.try_borrow_mut()
-                    {
-                        let stream_diff: bool = sig_guard.1 != streaming_now;
-                        let tail_changed: bool =
-                            (theme_changed || stream_diff) || sig_guard.0.as_slice() != healed_tail;
-                        if !tail_changed {
-                            TailUpdatePlan::Unchanged
-                        } else {
-                            let in_place_opt: Option<TailUpdatePlan> =
-                                if !theme_changed && !stream_diff {
-                                    live_tail_slot.try_borrow().ok().and_then(
-                                        |slot_guard: Ref<'_, LiveTailSlot>| {
-                                            try_plan_in_place_tail_update(&slot_guard, healed_tail)
-                                        },
-                                    )
-                                } else {
-                                    None
-                                };
-                            if let Some(patch_plan) = in_place_opt {
-                                sig_guard
-                                    .0
-                                    .clone_from(parser_guard.get_healed_tail_blocks());
-                                sig_guard.1 = streaming_now;
-                                patch_plan
-                            } else {
-                                sig_guard.1 = streaming_now;
-                                TailUpdatePlan::Remount {
-                                    blocks: parser_guard.get_healed_tail_blocks().clone(),
-                                }
-                            }
-                        }
+                    let cur_tail_rev: u64 = parser_guard.get_tail_revision();
+                    let stream_diff: bool = prev_streaming_state.get() != streaming_now;
+                    let rev_diff: bool = prev_tail_rev.get() != cur_tail_rev;
+                    let tail_changed: bool = (theme_changed || stream_diff) || rev_diff;
+                    let plan: TailUpdatePlan = if !tail_changed {
+                        TailUpdatePlan::Unchanged
                     } else {
-                        TailUpdatePlan::Remount {
-                            blocks: parser_guard.get_healed_tail_blocks().clone(),
+                        let in_place_opt: Option<TailUpdatePlan> = if !theme_changed && !stream_diff
+                        {
+                            live_tail_slot.try_borrow().ok().and_then(
+                                |slot_guard: Ref<'_, LiveTailSlot>| {
+                                    try_plan_in_place_tail_update(&slot_guard, healed_tail)
+                                },
+                            )
+                        } else {
+                            None
+                        };
+                        prev_tail_rev.set(cur_tail_rev);
+                        prev_streaming_state.set(streaming_now);
+                        if let Some(patch_plan) = in_place_opt {
+                            patch_plan
+                        } else {
+                            TailUpdatePlan::Remount {
+                                blocks: parser_guard.get_healed_tail_blocks().clone(),
+                            }
                         }
                     };
                     Some((
@@ -617,7 +608,7 @@ impl EuvStreamingMarkdown {
                             })
                             .collect()
                     });
-                    handle_stream.replace_children_safe(committed_host, rebuilt_nodes);
+                    handle_stream.replace_children_safe(committed_host, &rebuilt_nodes);
                 } else if !new_committed_blocks.is_empty() {
                     let added_nodes: Vec<NodeId> = Context::with(ctx_stream.clone(), || {
                         new_committed_blocks
@@ -658,8 +649,13 @@ impl EuvStreamingMarkdown {
                         let updated: bool = handle_stream.with_write(
                             |tree: &mut SceneTree| -> bool {
                                 if let Some(node) = tree.get_node_mut(text_node) {
-                                    let _: &mut SceneNode =
-                                        node.set_kind(NodeKind::Text(next_text));
+                                    if let NodeKind::Text(cur_txt) = node.get_mut_kind() {
+                                        cur_txt.clear();
+                                        cur_txt.push_str(next_text.as_str());
+                                    } else {
+                                        let _: &mut SceneNode =
+                                            node.set_kind(NodeKind::Text(next_text));
+                                    }
                                     tree.mark_dirty(
                                         text_node,
                                         (DIRTY_TEXT | DIRTY_LAYOUT) | DIRTY_PAINT,
@@ -699,8 +695,15 @@ impl EuvStreamingMarkdown {
                                             .get_mut_style()
                                             .get_mut_text()
                                             .set_overflow(overflow);
-                                        let _: &mut SceneNode =
-                                            existing_node.set_kind(NodeKind::Text(updated_txt));
+                                        if let NodeKind::Text(cur_txt) =
+                                            existing_node.get_mut_kind()
+                                        {
+                                            cur_txt.clear();
+                                            cur_txt.push_str(updated_txt.as_str());
+                                        } else {
+                                            let _: &mut SceneNode =
+                                                existing_node.set_kind(NodeKind::Text(updated_txt));
+                                        }
                                         tree.mark_dirty(
                                             last_text_node,
                                             (DIRTY_TEXT | DIRTY_LAYOUT) | DIRTY_PAINT,
@@ -762,8 +765,13 @@ impl EuvStreamingMarkdown {
                         let updated: bool = handle_stream.with_write(
                             |tree: &mut SceneTree| -> bool {
                                 if let Some(node) = tree.get_node_mut(code_text_node) {
-                                    let _: &mut SceneNode =
-                                        node.set_kind(NodeKind::Text(next_code));
+                                    if let NodeKind::Text(cur_txt) = node.get_mut_kind() {
+                                        cur_txt.clear();
+                                        cur_txt.push_str(next_code.as_str());
+                                    } else {
+                                        let _: &mut SceneNode =
+                                            node.set_kind(NodeKind::Text(next_code));
+                                    }
                                     tree.mark_dirty(
                                         code_text_node,
                                         (DIRTY_TEXT | DIRTY_LAYOUT) | DIRTY_PAINT,
@@ -785,8 +793,13 @@ impl EuvStreamingMarkdown {
                         let updated: bool = handle_stream.with_write(
                             |tree: &mut SceneTree| -> bool {
                                 if let Some(node) = tree.get_node_mut(body_text_node) {
-                                    let _: &mut SceneNode =
-                                        node.set_kind(NodeKind::Text(next_content));
+                                    if let NodeKind::Text(cur_txt) = node.get_mut_kind() {
+                                        cur_txt.clear();
+                                        cur_txt.push_str(next_content.as_str());
+                                    } else {
+                                        let _: &mut SceneNode =
+                                            node.set_kind(NodeKind::Text(next_content));
+                                    }
                                     tree.mark_dirty(
                                         body_text_node,
                                         (DIRTY_TEXT | DIRTY_LAYOUT) | DIRTY_PAINT,
@@ -795,6 +808,43 @@ impl EuvStreamingMarkdown {
                                 } else {
                                     false
                                 }
+                            },
+                            false,
+                        );
+                        tail_in_place_updated = updated;
+                        fallback_remount = !updated;
+                    }
+                    TailUpdatePlan::PatchHeading {
+                        row_node,
+                        text_node,
+                        next_text,
+                    } => {
+                        let updated: bool = handle_stream.with_write(
+                            |tree: &mut SceneTree| -> bool {
+                                let text_ok: bool = if let Some(node) = tree.get_node_mut(text_node)
+                                {
+                                    if let NodeKind::Text(cur_txt) = node.get_mut_kind() {
+                                        cur_txt.clear();
+                                        cur_txt.push_str(next_text.as_str());
+                                    } else {
+                                        let _: &mut SceneNode =
+                                            node.set_kind(NodeKind::Text(next_text.clone()));
+                                    }
+                                    tree.mark_dirty(
+                                        text_node,
+                                        (DIRTY_TEXT | DIRTY_LAYOUT) | DIRTY_PAINT,
+                                    );
+                                    true
+                                } else {
+                                    false
+                                };
+                                if text_ok
+                                    && let Some(rnode) = tree.get_node_mut(row_node)
+                                    && let Some(props) = rnode.get_mut_a11y().as_mut()
+                                {
+                                    let _: &mut A11yProps = props.set_label(next_text);
+                                }
+                                text_ok
                             },
                             false,
                         );
@@ -892,7 +942,24 @@ impl EuvStreamingMarkdown {
                                 }
                             }
                             if streaming_now {
-                                out.push(mount_streaming_caret(tok));
+                                let reused_caret: Option<NodeId> = if theme_changed {
+                                    None
+                                } else {
+                                    persistent_caret.get().filter(|cid: &NodeId| {
+                                        handle_stream.with_read(
+                                            |tree: &SceneTree| tree.get_node(*cid).is_some(),
+                                            false,
+                                        )
+                                    })
+                                };
+                                let caret_id: NodeId = reused_caret.unwrap_or_else(|| {
+                                    let created: NodeId = mount_streaming_caret(tok);
+                                    persistent_caret.set(Some(created));
+                                    created
+                                });
+                                out.push(caret_id);
+                            } else {
+                                persistent_caret.set(None);
                             }
                             out
                         });
@@ -904,6 +971,32 @@ impl EuvStreamingMarkdown {
                                 next_slot = LiveTailSlot::PlainParagraph {
                                     text_node: first_tail_node,
                                 };
+                            } else if let StreamingMdBlockKind::Heading { level, inlines, .. } =
+                                blocks[0].get_kind()
+                                && inlines.iter().all(|sp: &StreamingMdInline| {
+                                    matches!(sp, StreamingMdInline::Text(_))
+                                })
+                            {
+                                let heading_txt_opt: Option<NodeId> = handle_stream.with_read(
+                                    |tree: &SceneTree| -> Option<NodeId> {
+                                        let last_kid: NodeId = tree.last_child(first_tail_node)?;
+                                        let is_txt: bool = tree
+                                            .get_node(last_kid)
+                                            .map(|n: &SceneNode| {
+                                                matches!(n.get_kind(), NodeKind::Text(_))
+                                            })
+                                            .unwrap_or(false);
+                                        if is_txt { Some(last_kid) } else { None }
+                                    },
+                                    None,
+                                );
+                                if let Some(text_node) = heading_txt_opt {
+                                    next_slot = LiveTailSlot::Heading {
+                                        row_node: first_tail_node,
+                                        text_node,
+                                        level: *level,
+                                    };
+                                }
                             } else if let StreamingMdBlockKind::Paragraph(inlines) =
                                 blocks[0].get_kind()
                                 && !inlines.is_empty()
@@ -928,8 +1021,7 @@ impl EuvStreamingMarkdown {
                                         if !row_is_flex_row {
                                             return None;
                                         }
-                                        let last_kid: NodeId =
-                                            tree.children_vec(first_tail_node).last().copied()?;
+                                        let last_kid: NodeId = tree.last_child(first_tail_node)?;
                                         let kid_matches: bool = tree
                                             .get_node(last_kid)
                                             .map(|n: &SceneNode| {
@@ -961,21 +1053,19 @@ impl EuvStreamingMarkdown {
                         if let Ok(mut slot_guard) = live_tail_slot.try_borrow_mut() {
                             *slot_guard = next_slot;
                         }
-                        if let Ok(mut sig_guard) = prev_tail_sig.try_borrow_mut() {
-                            sig_guard.0 = blocks;
-                            sig_guard.1 = streaming_now;
-                        }
-                        handle_stream.replace_children_safe(tail_host, tail_nodes);
+                        handle_stream.replace_children_safe(tail_host, &tail_nodes);
                     }
                 }
                 if fallback_remount {
                     if let Ok(mut slot_guard) = live_tail_slot.try_borrow_mut() {
                         *slot_guard = LiveTailSlot::None;
                     }
-                    let fallback_blocks: Vec<StreamingMdBlock> = prev_tail_sig
+                    let fallback_blocks: Vec<StreamingMdBlock> = parser_cell
                         .try_borrow()
                         .ok()
-                        .map(|guard: Ref<'_, (Vec<StreamingMdBlock>, bool)>| guard.0.clone())
+                        .map(|guard: Ref<'_, StreamingMarkdownParser>| {
+                            guard.get_healed_tail_blocks().clone()
+                        })
                         .unwrap_or_default();
                     let tail_nodes: Vec<NodeId> = Context::with(ctx_stream.clone(), || {
                         let mut out: Vec<NodeId> = fallback_blocks
@@ -992,14 +1082,18 @@ impl EuvStreamingMarkdown {
                             })
                             .collect();
                         if streaming_now {
-                            out.push(mount_streaming_caret(tok));
+                            let created: NodeId = mount_streaming_caret(tok);
+                            persistent_caret.set(Some(created));
+                            out.push(created);
+                        } else {
+                            persistent_caret.set(None);
                         }
                         out
                     });
                     has_tail = !tail_nodes.is_empty();
                     tail_changed = true;
                     tail_in_place_updated = false;
-                    handle_stream.replace_children_safe(tail_host, tail_nodes);
+                    handle_stream.replace_children_safe(tail_host, &tail_nodes);
                 }
                 let tail_vis_changed: bool = prev_tail_visible.replace(has_tail) != has_tail;
                 let tail_needs_host_dirty: bool =

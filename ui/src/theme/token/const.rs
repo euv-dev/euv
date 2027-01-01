@@ -130,6 +130,9 @@ pub const UI_PREFS_DEFAULT_STORAGE_KEY: &str = "euv.ui.prefs.v1";
 /// Compile-time lookup table of all 17 schemes x 2 modes (`(scheme_idx << 1) | dark_idx`) semantic palettes.
 pub(crate) const THEME_PALETTE_LUT: [ThemePalette; 34] = ThemeTokens::build_palette_lut();
 
+/// Compile-time 256-entry sRGB 8-bit channel to WCAG 2.1 linear-light lookup table.
+pub(crate) const SRGB_TO_LINEAR_LUT: [f32; 256] = build_srgb_to_linear_lut();
+
 /// Schema format version written into serialized `UiPersistedPrefs` payloads.
 pub(crate) const UI_PREFS_FORMAT_VERSION: u32 = 1;
 

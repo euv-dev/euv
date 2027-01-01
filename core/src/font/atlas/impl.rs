@@ -2065,16 +2065,27 @@ impl GlyphAtlas {
         let Self {
             packed_rgba_cache, ..
         } = self;
+        let mut cached_dims_hint: Option<(usize, u32, u32)> = None;
         if let Ok(guard) = packed_rgba_cache.inner.try_read()
             && let Some(cached) = guard.as_ref()
-            && cached.packed.get_revision() == rev
-            && cached.packed_entry_count == glyph_count
         {
-            return cached.packed.clone();
+            if cached.packed.get_revision() == rev && cached.packed_entry_count == glyph_count {
+                return cached.packed.clone();
+            }
+            if cached.packed_entry_count > 0 && glyph_count > cached.packed_entry_count {
+                cached_dims_hint = Some((
+                    cached.packed_entry_count,
+                    cached.total_row_w,
+                    cached.max_glyph_w,
+                ));
+            }
         }
-        let mut total_row_w: u32 = 1;
-        let mut max_glyph_w: u32 = 0;
-        for (_, glyph) in entries.iter() {
+        let (mut total_row_w, mut max_glyph_w, scan_start): (u32, u32, usize) =
+            match cached_dims_hint {
+                Some((prev_n, prev_row_w, prev_max_w)) => (prev_row_w, prev_max_w, prev_n),
+                None => (1, 0, 0),
+            };
+        for (_, glyph) in entries[scan_start..].iter() {
             let gw: u32 = glyph.get_width();
             total_row_w = total_row_w.saturating_add(gw.saturating_add(1));
             if gw > max_glyph_w {
@@ -2121,7 +2132,14 @@ impl GlyphAtlas {
                 let regions_mut: &mut HashMap<GlyphKey, (u32, u32, u32, u32)> =
                     Arc::make_mut(&mut regions_arc);
                 regions_mut.reserve(delta_count);
-                let mut delta_placements: Vec<(usize, u32, u32)> = Vec::with_capacity(delta_count);
+                let use_stack_delta: bool = delta_count <= ATLAS_STACK_PLACEMENTS;
+                let mut stack_delta: [(usize, u32, u32); ATLAS_STACK_PLACEMENTS] =
+                    [(0, 0, 0); ATLAS_STACK_PLACEMENTS];
+                let mut heap_delta: Vec<(usize, u32, u32)> = if use_stack_delta {
+                    Vec::new()
+                } else {
+                    Vec::with_capacity(delta_count)
+                };
                 for (offset, (key, glyph)) in entries[prev_count..].iter().enumerate() {
                     let gw: u32 = glyph.get_width();
                     let gh: u32 = glyph.get_height();
@@ -2132,7 +2150,11 @@ impl GlyphAtlas {
                     }
                     let _: Option<(u32, u32, u32, u32)> =
                         regions_mut.insert(*key, (cursor_x, cursor_y, gw, gh));
-                    delta_placements.push((prev_count + offset, cursor_x, cursor_y));
+                    if use_stack_delta {
+                        stack_delta[offset] = (prev_count + offset, cursor_x, cursor_y);
+                    } else {
+                        heap_delta.push((prev_count + offset, cursor_x, cursor_y));
+                    }
                     cursor_x += gw + 1;
                     shelf_h = shelf_h.max(gh);
                 }
@@ -2143,7 +2165,12 @@ impl GlyphAtlas {
                 if pixels_mut.len() < target_len {
                     pixels_mut.resize(target_len, 0);
                 }
-                for &(entry_idx, rx, ry) in delta_placements.iter() {
+                let delta_slice: &[(usize, u32, u32)] = if use_stack_delta {
+                    &stack_delta[..delta_count]
+                } else {
+                    heap_delta.as_slice()
+                };
+                for &(entry_idx, rx, ry) in delta_slice.iter() {
                     Self::blit_glyph_to_rgba(
                         &entries[entry_idx].1,
                         pixels_mut,
@@ -2160,6 +2187,8 @@ impl GlyphAtlas {
                     cursor_x,
                     cursor_y,
                     shelf_h,
+                    total_row_w,
+                    max_glyph_w,
                 });
                 return packed;
             }
@@ -2215,6 +2244,8 @@ impl GlyphAtlas {
                 cursor_x,
                 cursor_y,
                 shelf_h,
+                total_row_w,
+                max_glyph_w,
             });
         }
         packed

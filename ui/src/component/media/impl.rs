@@ -1840,7 +1840,7 @@ impl EuvPdfViewer {
                             kids.push(tree.create_text(block, st));
                         }
                         kids.push(tree.create_text(author_str, footer_style));
-                        tree.replace_children(page_surface, kids);
+                        tree.replace_children(page_surface, &kids);
                     },
                     (),
                 );

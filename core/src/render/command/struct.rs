@@ -16,13 +16,19 @@ pub(crate) struct DisplayListFrameArena {
     /// Persistent scratch buffer of ancestor handles leading to live `Portal` / `Position::Fixed` nodes across frames.
     pub(crate) portal_ancestors_scratch: Vec<NodeId>,
     /// Monotonic version counter bumped only when the base scene slice `[0..portal_split_index]` changes.
-    pub(crate) base_layer_version: u64,
-    /// Previous frame's streaming digest over the base scene slice for O(1) portal backdrop cache matching.
-    pub(crate) prev_base_digest: u64,
-    /// Current frame's incrementally folded digest over the base scene slice.
-    pub(crate) cur_base_digest: u64,
-    /// Current frame's incrementally folded fast digest over all emitted commands.
-    pub(crate) running_fast_hash: u64,
+    pub(crate) base_layer_version: Cell<u64>,
+    /// Previous frame's digest over the base scene slice for O(1) portal backdrop cache matching.
+    pub(crate) prev_base_digest: Cell<u64>,
+    /// Current frame's lazily computed digest over the base scene slice.
+    pub(crate) cur_base_digest: Cell<u64>,
+    /// Seed FNV-1a digest initialized from viewport dimensions and scale factor.
+    pub(crate) seed_hash: u64,
+    /// Lazily computed fast digest over all emitted commands.
+    pub(crate) running_fast_hash: Cell<u64>,
+    /// Whether `running_fast_hash` reflects the current `commands` buffer.
+    pub(crate) fast_hash_valid: Cell<bool>,
+    /// Whether `cur_base_digest` and `base_layer_version` have been computed for the current finalized base slice.
+    pub(crate) base_digest_valid: Cell<bool>,
     /// True once `portal_split_index` has been finalized for the current frame.
     pub(crate) base_layer_finalized: bool,
 }
@@ -69,6 +75,16 @@ pub(crate) struct RetainedPaintFragment {
     pub(crate) opacity_bits: u32,
     /// Physical displacement `(offset_x_phys, offset_y_phys)` at capture time.
     pub(crate) offset_phys: Point,
+    /// Address of the owning `SceneTree` instance guarding against cross-tree slot aliasing.
+    pub(crate) tree_ptr: usize,
+    /// Monotonic `SceneTree::subtree_paint_epoch` at capture time for O(1) clean-subtree cache hits.
+    pub(crate) subtree_paint_epoch: u64,
+    /// Unscrolled container `LayoutBox::bounds` at capture time.
+    pub(crate) raw_bounds: Rect,
+    /// Container `LayoutBox::scroll_offset` at capture time.
+    pub(crate) node_scroll: Point,
+    /// Whether this fragment's container clipped descendants (`Overflow::Hidden`), making it invariant to `cull_rect`.
+    pub(crate) clipped_at_capture: bool,
     /// Deterministic fingerprint of container and descendant layout geometry.
     pub(crate) geom_hash: u64,
     /// Deterministic fingerprint of container and descendant paint/text styles and content.

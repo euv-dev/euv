@@ -649,6 +649,8 @@ impl LiquidFluidSolver {
                 corr_y,
                 neighbor_indices,
                 neighbor_counts,
+                neighbor_w,
+                neighbor_gf,
                 buoyant_bodies,
                 buoyant_body_count,
                 ..
@@ -662,22 +664,31 @@ impl LiquidFluidSolver {
                 let mut grad_ix: f32 = 0.0;
                 let mut grad_iy: f32 = 0.0;
                 let mut sum_grad_sq: f32 = 0.0;
-                for &raw_j in &neighbor_indices[base..(base + cnt)] {
-                    let col_index: usize = raw_j as usize;
+                for local_n in 0..cnt {
+                    let slot: usize = base + local_n;
+                    let col_index: usize = neighbor_indices[slot] as usize;
                     let dx: f32 = xi - pred_x[col_index];
                     let dy: f32 = yi - pred_y[col_index];
                     let r2: f32 = dx * dx + dy * dy;
                     if r2 < h2 {
-                        rho += m_p * poly6_2d(r2, h2, poly6_c);
+                        let w_val: f32 = poly6_2d(r2, h2, poly6_c);
+                        neighbor_w[slot] = w_val;
+                        rho += m_p * w_val;
                         if r2 > 1.0e-12 {
                             let red_val: f32 = r2.sqrt();
                             let gf: f32 = a_p * spiky_grad_factor_2d(red_val, height_val, spiky_c);
+                            neighbor_gf[slot] = gf;
                             let gx_ij: f32 = gf * dx;
                             let gy_ij: f32 = gf * dy;
                             grad_ix += gx_ij;
                             grad_iy += gy_ij;
                             sum_grad_sq += gx_ij * gx_ij + gy_ij * gy_ij;
+                        } else {
+                            neighbor_gf[slot] = 0.0;
                         }
+                    } else {
+                        neighbor_w[slot] = 0.0;
+                        neighbor_gf[slot] = 0.0;
                     }
                 }
                 density[outer_index] = rho;
@@ -698,18 +709,16 @@ impl LiquidFluidSolver {
                 let cnt: usize = neighbor_counts[step_index] as usize;
                 let mut dpx: f32 = 0.0;
                 let mut dpy: f32 = 0.0;
-                for &raw_j in &neighbor_indices[base..(base + cnt)] {
-                    let sub_index: usize = raw_j as usize;
-                    let dx: f32 = xi - pred_x[sub_index];
-                    let dy: f32 = yi - pred_y[sub_index];
-                    let r2: f32 = dx * dx + dy * dy;
-                    if r2 < h2 && r2 > 1.0e-12 {
-                        let radius_val: f32 = r2.sqrt();
-                        let w_r: f32 = poly6_2d(r2, h2, poly6_c);
-                        let ratio: f32 = w_r * inv_w_dq;
+                for local_n in 0..cnt {
+                    let slot: usize = base + local_n;
+                    let gf: f32 = neighbor_gf[slot];
+                    if gf != 0.0 {
+                        let sub_index: usize = neighbor_indices[slot] as usize;
+                        let dx: f32 = xi - pred_x[sub_index];
+                        let dy: f32 = yi - pred_y[sub_index];
+                        let ratio: f32 = neighbor_w[slot] * inv_w_dq;
                         let ratio2: f32 = ratio * ratio;
                         let s_corr: f32 = scorr_scale * ratio2 * ratio2;
-                        let gf: f32 = a_p * spiky_grad_factor_2d(radius_val, height_val, spiky_c);
                         let pressure_mag: f32 = (lam_i + lambda[sub_index] + s_corr) * gf;
                         dpx += pressure_mag * dx;
                         dpy += pressure_mag * dy;

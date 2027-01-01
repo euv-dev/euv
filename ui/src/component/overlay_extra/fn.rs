@@ -88,19 +88,19 @@ pub(crate) fn attach_floating_portal_close_keys(
 ///
 /// # Returns
 ///
-/// - `f32` - Initial vertical slide-in offset (`-6.0` when opening below the trigger, `6.0` when flipped above).
+/// - `(f32, bool, bool)` - Initial vertical slide-in offset (`-6.0` below trigger, `6.0` flipped above), whether any layout geometry field changed, and whether width/height constraints changed.
 #[must_use]
 pub(crate) fn position_floating_portal(
     tree: &mut SceneTree,
     anchor: FloatingPortalAnchor,
     viewport: Size,
     safe: SafeAreaInsets,
-) -> f32 {
+) -> (f32, bool, bool) {
     let Some(trigger_rect) = tree.node_screen_bounds(anchor.get_trigger()) else {
-        return -6.0;
+        return (-6.0, false, false);
     };
     if trigger_rect.get_width() <= 4.0 || trigger_rect.get_height() <= 4.0 {
-        return -6.0;
+        return (-6.0, false, false);
     }
     let root_size: Size = tree
         .get_node(tree.get_root())
@@ -168,8 +168,19 @@ pub(crate) fn position_floating_portal(
         let above_top: f32 = (trigger_rect.get_y() - FLOATING_PORTAL_GAP - eff_h).max(min_top);
         (above_top, avail_above.max(FLOATING_PORTAL_MIN_HEIGHT), 6.0)
     };
+    let mut geom_changed: bool = false;
+    let mut size_changed: bool = false;
     if let Some(popup_node) = tree.get_node_mut(anchor.get_popup()) {
         let lay: &mut LayoutStyle = popup_node.get_mut_style().get_mut_layout();
+        let prev_pos: Position = lay.get_position();
+        let prev_left: Option<f32> = lay.left_offset();
+        let prev_top: Option<f32> = lay.top_offset();
+        let prev_right: Option<f32> = lay.right_offset();
+        let prev_bottom: Option<f32> = lay.bottom_offset();
+        let prev_w: Length = lay.get_width();
+        let prev_min_w: Length = lay.get_min_width();
+        let prev_max_w: Length = lay.get_max_width();
+        let prev_max_h: Length = lay.get_max_height();
         let _: &mut LayoutStyle = lay
             .set_position(Position::Fixed)
             .set_left(Some(left))
@@ -190,8 +201,18 @@ pub(crate) fn position_floating_portal(
             let eff_max_h: f32 = max_h_cap.min(avail_h).max(FLOATING_PORTAL_MIN_HEIGHT);
             let _: &mut LayoutStyle = lay.set_max_height(Length::Number(eff_max_h));
         }
+        size_changed = lay.get_width() != prev_w
+            || lay.get_min_width() != prev_min_w
+            || lay.get_max_width() != prev_max_w
+            || lay.get_max_height() != prev_max_h;
+        geom_changed = size_changed
+            || lay.get_position() != prev_pos
+            || lay.left_offset() != prev_left
+            || lay.top_offset() != prev_top
+            || lay.right_offset() != prev_right
+            || lay.bottom_offset() != prev_bottom;
     }
-    slide_y
+    (slide_y, geom_changed, size_changed)
 }
 
 /// Synchronizes a floating top-layer portal popup and its optional backdrop across open/close transitions with zero in-flow layout shift.
@@ -218,7 +239,8 @@ pub(crate) fn sync_floating_portal_open(
         let (cur_op, _, cur_ty, _): (f32, f32, f32, f32) =
             read_node_paint_state(tree, popup_id, (0.15, 0.0, -6.0, 1.0));
         tree.cancel_subtree_transitions(popup_id);
-        let slide_y: f32 = position_floating_portal(tree, anchor, viewport, safe);
+        let (slide_y, _, _): (f32, bool, bool) =
+            position_floating_portal(tree, anchor, viewport, safe);
         let dur: f32 = motion_duration(MOTION_STANDARD_SECS);
         let start_ty: f32 = if was_hidden { slide_y } else { cur_ty };
         let start_op: f32 = if was_hidden { 1.0 } else { cur_op.max(1.0) };
@@ -341,12 +363,20 @@ pub(crate) fn bind_floating_portal_effect(
         }
         if prev_open.replace(is_open) == is_open {
             if is_open && viewport_changed {
-                let repos_write = move |tree: &mut SceneTree| {
-                    let _: f32 = position_floating_portal(tree, anchor, vp, safe);
-                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                    tree.mark_dirty(anchor.get_popup(), dirty_l | DIRTY_PAINT);
+                let repos_write = move |tree: &mut SceneTree| -> bool {
+                    let (_, geom_changed, size_changed): (f32, bool, bool) =
+                        position_floating_portal(tree, anchor, vp, safe);
+                    if geom_changed {
+                        let dirty: u16 = if size_changed {
+                            (DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT) | DIRTY_PAINT
+                        } else {
+                            DIRTY_LAYOUT | DIRTY_PAINT
+                        };
+                        tree.mark_dirty(anchor.get_popup(), dirty);
+                    }
+                    geom_changed
                 };
-                handle.with_write(repos_write, ());
+                let _: bool = handle.with_write(repos_write, false);
                 let retry_ctx: Context = ctx.clone();
                 let retry_handle: SceneHandle = handle.clone();
                 let retry_anchor: FloatingPortalAnchor = anchor;
@@ -354,9 +384,16 @@ pub(crate) fn bind_floating_portal_effect(
                 let retry_cb = move || {
                     retry_slot.set(0);
                     let inner_write = move |tree: &mut SceneTree| {
-                        let _: f32 = position_floating_portal(tree, retry_anchor, vp, safe);
-                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        tree.mark_dirty(retry_anchor.get_popup(), dirty_l | DIRTY_PAINT);
+                        let (_, geom_changed, size_changed): (f32, bool, bool) =
+                            position_floating_portal(tree, retry_anchor, vp, safe);
+                        if geom_changed {
+                            let dirty: u16 = if size_changed {
+                                (DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT) | DIRTY_PAINT
+                            } else {
+                                DIRTY_LAYOUT | DIRTY_PAINT
+                            };
+                            tree.mark_dirty(retry_anchor.get_popup(), dirty);
+                        }
                     };
                     retry_handle.with_write(inner_write, ());
                     let settle_ctx: Context = retry_ctx.clone();
@@ -365,9 +402,16 @@ pub(crate) fn bind_floating_portal_effect(
                     let settle_cb = move || {
                         settle_slot.set(0);
                         let settle_write = move |tree: &mut SceneTree| {
-                            let _: f32 = position_floating_portal(tree, retry_anchor, vp, safe);
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(retry_anchor.get_popup(), dirty_l | DIRTY_PAINT);
+                            let (_, geom_changed, size_changed): (f32, bool, bool) =
+                                position_floating_portal(tree, retry_anchor, vp, safe);
+                            if geom_changed {
+                                let dirty: u16 = if size_changed {
+                                    (DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT) | DIRTY_PAINT
+                                } else {
+                                    DIRTY_LAYOUT | DIRTY_PAINT
+                                };
+                                tree.mark_dirty(retry_anchor.get_popup(), dirty);
+                            }
                         };
                         settle_handle.with_write(settle_write, ());
                     };
@@ -379,20 +423,36 @@ pub(crate) fn bind_floating_portal_effect(
             }
             return;
         }
-        let open_write = move |tree: &mut SceneTree| {
+        let open_write = move |tree: &mut SceneTree| -> bool {
             sync_floating_portal_open(tree, anchor, is_open, vp, safe);
+            let trig_ready: bool = tree
+                .get_node(anchor.get_trigger())
+                .map(|n: &SceneNode| n.get_layout_box().get_bounds().get_width() > 1.0)
+                .unwrap_or(false);
+            let pop_ready: bool = tree
+                .get_node(anchor.get_popup())
+                .map(|n: &SceneNode| n.get_layout_box().get_bounds().get_height() > 10.0)
+                .unwrap_or(false);
+            trig_ready && pop_ready
         };
-        handle.with_write(open_write, ());
-        if is_open {
+        let bounds_ready: bool = handle.with_write(open_write, false);
+        if is_open && !bounds_ready {
             let reclamp_handle: SceneHandle = handle.clone();
             let reclamp_anchor: FloatingPortalAnchor = anchor;
             let reclamp_slot: Rc<Cell<u64>> = Rc::clone(&pending_retry);
             let reclamp_cb = move || {
                 reclamp_slot.set(0);
                 let reclamp_write = move |tree: &mut SceneTree| {
-                    let _: f32 = position_floating_portal(tree, reclamp_anchor, vp, safe);
-                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                    tree.mark_dirty(reclamp_anchor.get_popup(), dirty_l | DIRTY_PAINT);
+                    let (_, geom_changed, size_changed): (f32, bool, bool) =
+                        position_floating_portal(tree, reclamp_anchor, vp, safe);
+                    if geom_changed {
+                        let dirty: u16 = if size_changed {
+                            (DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT) | DIRTY_PAINT
+                        } else {
+                            DIRTY_LAYOUT | DIRTY_PAINT
+                        };
+                        tree.mark_dirty(reclamp_anchor.get_popup(), dirty);
+                    }
                 };
                 reclamp_handle.with_write(reclamp_write, ());
             };

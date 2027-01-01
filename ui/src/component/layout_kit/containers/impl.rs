@@ -895,51 +895,50 @@ impl EuvSplitPane {
         let _: bool = ratio_sig.set_if_changed(init_ratio);
         let hovered: Signal<bool> = Signal::new(false);
         let dragging_sig: Signal<bool> = Signal::new(false);
-        let root_style = move || -> Style {
-            let live: ThemeTokens = use_live_tokens(base_tokens);
-            let pal: ThemePalette = live.get_palette();
-            let geo: ThemeGeometry = live.get_geometry();
-            let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
-            let mut st: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Flex::AlignItems(AlignItems::Stretch)
-                Paint::Background(card_s.get_bg())
-                Paint::Border(Border::new(geo.get_border_width(), card_s.get_border()))
-                Paint::Radius(Length::Number(geo.get_radius_md()))
-                Layout::Overflow(Overflow::Hidden)
-            };
-            let _: &mut LayoutStyle = if is_horizontal {
-                st.get_mut_layout().set_flex_direction(FlexDirection::Row)
-            } else {
-                st.get_mut_layout()
-                    .set_flex_direction(FlexDirection::Column)
-                    .set_min_height(Length::Number(SPLIT_PANE_DEFAULT_MIN_HEIGHT))
-            };
-            st.with_overrides(opt_style)
+        let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+        let init_pal: ThemePalette = init_tok.get_palette();
+        let init_geo: ThemeGeometry = init_tok.get_geometry();
+        let init_card_s: SurfaceColors = init_pal.surface(SurfaceRole::Card);
+        let mut init_root_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Stretch)
+            Paint::Background(init_card_s.get_bg())
+            Paint::Border(Border::new(init_geo.get_border_width(), init_card_s.get_border()))
+            Paint::Radius(Length::Number(init_geo.get_radius_md()))
+            Layout::Overflow(Overflow::Hidden)
         };
-        let first_pane_style = move || -> Style {
-            let pct: f32 = Self::clamp_ratio(ratio_sig.get(), min_r, max_r) * 100.0;
-            let mut st: Style = style! {
-                Flex::Direction(FlexDirection::Column)
-                Space::Padding(Edges::all(SPACE_SM))
-                Width::Min(Length::Number(0.0))
-                Height::Min(Length::Number(0.0))
-                Flex::Shrink(FlexFactor::None)
-                Layout::Overflow(Overflow::Hidden)
-            };
-            if is_horizontal {
-                let _: &mut LayoutStyle = st
-                    .get_mut_layout()
-                    .set_width(Length::Percent(pct))
-                    .set_align_self(AlignSelf::Stretch);
-            } else {
-                let _: &mut LayoutStyle = st
-                    .get_mut_layout()
-                    .set_width(Length::Percent(100.0))
-                    .set_height(Length::Percent(pct));
-            }
-            st.with_overrides(panel_ov)
+        let _: &mut LayoutStyle = if is_horizontal {
+            init_root_style
+                .get_mut_layout()
+                .set_flex_direction(FlexDirection::Row)
+        } else {
+            init_root_style
+                .get_mut_layout()
+                .set_flex_direction(FlexDirection::Column)
+                .set_min_height(Length::Number(SPLIT_PANE_DEFAULT_MIN_HEIGHT))
         };
+        init_root_style = init_root_style.with_overrides(opt_style);
+        let mut init_first_style: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Space::Padding(Edges::all(SPACE_SM))
+            Width::Min(Length::Number(0.0))
+            Height::Min(Length::Number(0.0))
+            Flex::Shrink(FlexFactor::None)
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let init_pct: f32 = init_ratio * 100.0;
+        if is_horizontal {
+            let _: &mut LayoutStyle = init_first_style
+                .get_mut_layout()
+                .set_width(Length::Percent(init_pct))
+                .set_align_self(AlignSelf::Stretch);
+        } else {
+            let _: &mut LayoutStyle = init_first_style
+                .get_mut_layout()
+                .set_width(Length::Percent(100.0))
+                .set_height(Length::Percent(init_pct));
+        }
+        init_first_style = init_first_style.with_overrides(panel_ov);
         let second_pane_style: Style = style! {
             Flex::Direction(FlexDirection::Column)
             Space::Padding(Edges::all(SPACE_SM))
@@ -951,52 +950,49 @@ impl EuvSplitPane {
             Layout::Overflow(Overflow::Hidden)
         }
         .with_overrides(panel_ov);
-        let gutter_style = move || -> Style {
-            let live: ThemeTokens = use_live_tokens(base_tokens);
-            let (gutter_bg, _): (Color, Color) =
-                Self::gutter_colors(live.get_palette(), hovered.get(), dragging_sig.get());
-            let mut st: Style = style! {
-                Flex::Direction(FlexDirection::Row)
-                Flex::Shrink(FlexFactor::None)
-                Flex::JustifyContent(JustifyContent::Center)
-                Flex::AlignItems(AlignItems::Center)
-                Paint::Background(gutter_bg)
-                Interact::StopScroll(Toggle::On)
-                Interact::StopEvent(Toggle::On)
-            };
-            if is_horizontal {
-                let _: &mut LayoutStyle = st
-                    .get_mut_layout()
-                    .set_width(Length::Number(SPLIT_PANE_GUTTER_SIZE));
-                let _: &mut PaintStyle = st.get_mut_paint().set_cursor(CursorIcon::EwResize);
-            } else {
-                let _: &mut LayoutStyle = st
-                    .get_mut_layout()
-                    .set_width(Length::Percent(100.0))
-                    .set_height(Length::Number(SPLIT_PANE_GUTTER_SIZE));
-                let _: &mut PaintStyle = st.get_mut_paint().set_cursor(CursorIcon::NsResize);
-            }
-            st.with_overrides(handle_ov)
+        let (init_gutter_bg, init_grip_col): (Color, Color) =
+            Self::gutter_colors(init_pal, false, false);
+        let mut init_gutter_style: Style = style! {
+            Flex::Direction(FlexDirection::Row)
+            Flex::Shrink(FlexFactor::None)
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
+            Paint::Background(init_gutter_bg)
+            Interact::StopScroll(Toggle::On)
+            Interact::StopEvent(Toggle::On)
         };
-        let grip_style = move || -> Style {
-            let live: ThemeTokens = use_live_tokens(base_tokens);
-            let (_, grip_col): (Color, Color) =
-                Self::gutter_colors(live.get_palette(), hovered.get(), dragging_sig.get());
-            let (w, h): (f32, f32) = if is_horizontal {
-                (SPLIT_PANE_GRIP_THICKNESS, SPLIT_PANE_GRIP_LENGTH)
-            } else {
-                (SPLIT_PANE_GRIP_LENGTH, SPLIT_PANE_GRIP_THICKNESS)
-            };
-            style! {
-                Width::Size(Length::Number(w))
-                Height::Size(Length::Number(h))
-                Paint::Radius(Length::Number(RADIUS_PILL))
-                Paint::Background(grip_col)
-            }
-            .with_overrides(indicator_ov)
+        if is_horizontal {
+            let _: &mut LayoutStyle = init_gutter_style
+                .get_mut_layout()
+                .set_width(Length::Number(SPLIT_PANE_GUTTER_SIZE));
+            let _: &mut PaintStyle = init_gutter_style
+                .get_mut_paint()
+                .set_cursor(CursorIcon::EwResize);
+        } else {
+            let _: &mut LayoutStyle = init_gutter_style
+                .get_mut_layout()
+                .set_width(Length::Percent(100.0))
+                .set_height(Length::Number(SPLIT_PANE_GUTTER_SIZE));
+            let _: &mut PaintStyle = init_gutter_style
+                .get_mut_paint()
+                .set_cursor(CursorIcon::NsResize);
+        }
+        init_gutter_style = init_gutter_style.with_overrides(handle_ov);
+        let (grip_w, grip_h): (f32, f32) = if is_horizontal {
+            (SPLIT_PANE_GRIP_THICKNESS, SPLIT_PANE_GRIP_LENGTH)
+        } else {
+            (SPLIT_PANE_GRIP_LENGTH, SPLIT_PANE_GRIP_THICKNESS)
         };
+        let init_grip_style: Style = style! {
+            Width::Size(Length::Number(grip_w))
+            Height::Size(Length::Number(grip_h))
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Paint::Background(init_grip_col)
+        }
+        .with_overrides(indicator_ov);
         let mut first_pane: NodeId = NodeId::default();
         let mut gutter_node: NodeId = NodeId::default();
+        let mut grip_node: NodeId = NodeId::default();
         let mut second_pane: NodeId = NodeId::default();
         let on_enter = move |_: &Event| {
             let _: bool = hovered.set_if_changed(true);
@@ -1006,23 +1002,24 @@ impl EuvSplitPane {
         };
         let container: NodeId = view! {
             view {
-                bind_style: root_style
+                style: init_root_style
                 role: A11yRole::Group
                 a11y_label: SPLIT_PANE_A11Y_LABEL.to_string()
                 column {
                     node_ref: first_pane
-                    bind_style: first_pane_style
+                    style: init_first_style
                     { first_node }
                 }
                 row {
                     node_ref: gutter_node
-                    bind_style: gutter_style
+                    style: init_gutter_style
                     role: A11yRole::Slider
                     a11y_label: SPLIT_PANE_GUTTER_A11Y_LABEL.to_string()
                     on_pointer_enter: on_enter
                     on_pointer_leave: on_leave
                     view {
-                        bind_style: grip_style
+                        node_ref: grip_node
+                        style: init_grip_style
                     }
                 }
                 column {
@@ -1139,7 +1136,77 @@ impl EuvSplitPane {
             });
         }
         let app_state_sig: Signal<AppState> = ctx.get_app_state();
+        let handle_ratio: SceneHandle = ctx.get_scene().clone();
+        let handle_visual: SceneHandle = ctx.get_scene().clone();
+        let prev_ratio: Cell<f32> = Cell::new(init_ratio);
+        let prev_vis: Cell<(bool, bool, ThemeKey)> = Cell::new((false, false, init_tok.key()));
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect = Effect::new(move || {
+                let next_r: f32 = Self::clamp_ratio(ratio_sig.get(), min_r, max_r);
+                if (prev_ratio.replace(next_r) - next_r).abs() <= f32::EPSILON {
+                    return;
+                }
+                let pct: f32 = next_r * 100.0;
+                handle_ratio.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(pane) = tree.get_node_mut(first_pane) {
+                            let lay: &mut LayoutStyle = pane.get_mut_style().get_mut_layout();
+                            if is_horizontal {
+                                let _: &mut LayoutStyle = lay.set_width(Length::Percent(pct));
+                            } else {
+                                let _: &mut LayoutStyle = lay.set_height(Length::Percent(pct));
+                            }
+                            tree.mark_dirty(first_pane, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            });
+            let _: Effect = Effect::new(move || {
+                let is_hov: bool = hovered.get();
+                let is_drag: bool = dragging_sig.get();
+                let live: ThemeTokens = use_live_tokens(base_tokens);
+                let (old_hov, old_drag, old_key): (bool, bool, ThemeKey) =
+                    prev_vis.replace((is_hov, is_drag, live.key()));
+                if old_hov == is_hov && old_drag == is_drag && old_key == live.key() {
+                    return;
+                }
+                let theme_changed: bool = old_key != live.key();
+                handle_visual.with_write(
+                    |tree: &mut SceneTree| {
+                        let pal: ThemePalette = live.get_palette();
+                        let geo: ThemeGeometry = live.get_geometry();
+                        if theme_changed && let Some(root_n) = tree.get_node_mut(container) {
+                            let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
+                            let paint: &mut PaintStyle = root_n.get_mut_style().get_mut_paint();
+                            let _: &mut PaintStyle = paint
+                                .set_background(Some(card_s.get_bg()))
+                                .set_border(Border::new(
+                                    geo.get_border_width(),
+                                    card_s.get_border(),
+                                ))
+                                .set_radius(CornerRadius::all(geo.get_radius_md()));
+                            EuvPartStyles::reapply_paint_overrides(paint, opt_style);
+                            tree.mark_dirty(container, DIRTY_PAINT);
+                        }
+                        let (gutter_bg, grip_col): (Color, Color) =
+                            Self::gutter_colors(pal, is_hov, is_drag);
+                        if let Some(gn) = tree.get_node_mut(gutter_node) {
+                            let paint: &mut PaintStyle = gn.get_mut_style().get_mut_paint();
+                            let _: &mut PaintStyle = paint.set_background(Some(gutter_bg));
+                            EuvPartStyles::reapply_paint_overrides(paint, handle_ov);
+                            tree.mark_dirty(gutter_node, DIRTY_PAINT);
+                        }
+                        if let Some(grn) = tree.get_node_mut(grip_node) {
+                            let paint: &mut PaintStyle = grn.get_mut_style().get_mut_paint();
+                            let _: &mut PaintStyle = paint.set_background(Some(grip_col));
+                            EuvPartStyles::reapply_paint_overrides(paint, indicator_ov);
+                            tree.mark_dirty(grip_node, DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            });
             Effect::new(move || {
                 if app_state_sig.get() != AppState::Active {
                     dragging.set(false);
@@ -1149,6 +1216,7 @@ impl EuvSplitPane {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
+                mark_theme_owned(tree, &[container, gutter_node, grip_node]);
                 tree.attach_scope(container, scope);
             },
             (),

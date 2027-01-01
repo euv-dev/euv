@@ -45,7 +45,9 @@ use platform::{
 #[cfg(target_arch = "aarch64")]
 use std::arch::aarch64::{
     float32x4_t, uint32x4_t, vaddq_f32, vaddvq_f32, vaddvq_u32, vandq_u32, vcgeq_f32, vcleq_f32,
-    vdupq_n_f32, vld1q_f32, vld1q_u32, vmlaq_f32, vorrq_u32, vst1q_f32,
+    vcvtq_u32_f32, vdupq_n_f32, vdupq_n_u32, vld1q_f32, vld1q_u32, vmaxq_f32, vminq_f32, vmlaq_f32,
+    vmulq_f32, vorrq_u32, vreinterpretq_u8_u32, vrndmq_f32, vshlq_n_u32, vst1q_f32, vst1q_u8,
+    vsubq_f32,
 };
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 use std::arch::wasm32::{

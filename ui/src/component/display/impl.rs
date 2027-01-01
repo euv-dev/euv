@@ -968,22 +968,24 @@ impl EuvVirtualList {
                 let build_ok: bool = if prefix_len > 0 || suffix_len > 0 {
                     ReactiveRuntime::untracked(|| {
                         Context::with(ctx_for_rows.clone(), || {
-                            match builder_for_effect.try_borrow_mut() {
-                                Ok(mut build_row) => {
-                                    for idx in prefix_start..prefix_end {
-                                        let (row_scope, row_node): (Scope, NodeId) =
-                                            Scope::run(|_: Scope| build_row(idx));
-                                        built_rows.push((idx, row_scope, row_node));
+                            scene_for_rows.with_mount_batch(|| {
+                                match builder_for_effect.try_borrow_mut() {
+                                    Ok(mut build_row) => {
+                                        for idx in prefix_start..prefix_end {
+                                            let (row_scope, row_node): (Scope, NodeId) =
+                                                Scope::run(|_: Scope| build_row(idx));
+                                            built_rows.push((idx, row_scope, row_node));
+                                        }
+                                        for idx in suffix_start..suffix_end {
+                                            let (row_scope, row_node): (Scope, NodeId) =
+                                                Scope::run(|_: Scope| build_row(idx));
+                                            built_rows.push((idx, row_scope, row_node));
+                                        }
+                                        true
                                     }
-                                    for idx in suffix_start..suffix_end {
-                                        let (row_scope, row_node): (Scope, NodeId) =
-                                            Scope::run(|_: Scope| build_row(idx));
-                                        built_rows.push((idx, row_scope, row_node));
-                                    }
-                                    true
+                                    Err(_) => false,
                                 }
-                                Err(_) => false,
-                            }
+                            })
                         })
                     })
                 } else {
@@ -1062,9 +1064,8 @@ impl EuvVirtualList {
                         } else {
                             dispose_virtual_list_nodes(tree, &mut retired_nodes);
                         }
-                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         let dirty_c: u16 = DIRTY_CHILDREN | DIRTY_PAINT;
-                        tree.mark_dirty(rows_host, dirty_l | dirty_c);
+                        tree.mark_dirty(rows_host, DIRTY_LAYOUT | dirty_c);
                         tree.set_virtual_scroll(container, cur_scroll, total_h);
                         tree.set_scroll_offset(container, Point::new(0.0, local_scroll_y));
                         true
@@ -1240,11 +1241,13 @@ impl EuvVirtualList {
             Rc::new(RefCell::new(Vec::with_capacity(max_pool_slots)));
         ReactiveRuntime::untracked(|| {
             Context::with(ctx.clone(), || {
-                if let Ok(mut pool_guard) = spare_pool_rc.try_borrow_mut() {
-                    for _ in 0..max_pool_slots {
-                        pool_guard.push(create_row());
+                ctx.get_scene().with_mount_batch(|| {
+                    if let Ok(mut pool_guard) = spare_pool_rc.try_borrow_mut() {
+                        for _ in 0..max_pool_slots {
+                            pool_guard.push(create_row());
+                        }
                     }
-                }
+                });
             });
         });
         let scene_for_rows: SceneHandle = ctx.get_scene().clone();
@@ -1277,15 +1280,12 @@ impl EuvVirtualList {
             Effect::new(move || {
                 let raw_scroll: f32 = scroll_sig.get();
                 let cur_scroll: f32 = raw_scroll.clamp(0.0, max_scroll);
-                let (new_start, new_end): (usize, usize) = if total_items == 0 {
-                    (0, 0)
-                } else {
-                    let clamped_for_range: f32 = raw_scroll.clamp(0.0, max_scroll_range);
-                    let first_vis: usize = (clamped_for_range / item_h).floor() as usize;
-                    let start: usize = first_vis.min(total_items.saturating_sub(max_pool_slots));
-                    let end: usize = start.saturating_add(max_pool_slots).min(total_items);
-                    (start, end)
-                };
+                if total_items == 0 {
+                    return;
+                }
+                let clamped_for_range: f32 = raw_scroll.clamp(0.0, max_scroll_range);
+                let new_start: usize = (clamped_for_range / item_h).floor() as usize;
+                let new_end: usize = new_start.saturating_add(max_pool_slots).min(total_items);
                 let local_scroll_y: f32 = (cur_scroll - (new_start as f32) * item_h).max(0.0);
                 if initialized && (new_start, new_end) == current_range {
                     scene_for_rows.with_write(
@@ -1297,9 +1297,8 @@ impl EuvVirtualList {
                     );
                     return;
                 }
-                let (old_start, old_end): (usize, usize) = current_range;
                 let new_len: usize = new_end.saturating_sub(new_start);
-                if initialized && new_len == active_window.len() {
+                if initialized && new_len == active_window.len() && new_len > 0 {
                     current_range = (new_start, new_end);
                     scene_for_rows.with_write(
                         |tree: &mut SceneTree| {
@@ -1316,6 +1315,7 @@ impl EuvVirtualList {
                     );
                     return;
                 }
+                let (old_start, old_end): (usize, usize) = current_range;
                 let has_overlap: bool = initialized
                     && old_start < old_end
                     && new_start < new_end
@@ -1383,9 +1383,8 @@ impl EuvVirtualList {
                         }
                         let _: bool =
                             tree.set_children_detached(rows_host, next_children.as_slice());
-                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         let dirty_c: u16 = DIRTY_CHILDREN | DIRTY_PAINT;
-                        tree.mark_dirty(rows_host, dirty_l | dirty_c);
+                        tree.mark_dirty(rows_host, DIRTY_LAYOUT | dirty_c);
                         tree.set_virtual_scroll(container, cur_scroll, total_h);
                         tree.set_scroll_offset(container, Point::new(0.0, local_scroll_y));
                     },
@@ -2203,8 +2202,7 @@ impl EuvTable {
                                                 return false;
                                             }
                                             blend_factor.cancel_subtree_transitions(fs_portal);
-                                            blend_factor
-                                                .replace_children(fs_portal, vec![modal_card]);
+                                            blend_factor.replace_children(fs_portal, &[modal_card]);
                                             if let Some(node_entry) =
                                                 blend_factor.get_node_mut(fs_portal)
                                             {

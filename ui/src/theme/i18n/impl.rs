@@ -2,70 +2,81 @@ use super::*;
 
 /// English canonical defaults for `UiI18nStrings`.
 impl Default for UiI18nStrings {
-    /// Creates the default English `UiI18nStrings` table matching built-in component labels.
+    /// Creates the default English `UiI18nStrings` table matching built-in component labels with zero heap allocation.
     ///
     /// # Returns
     ///
     /// - `Self` - Default English UI string table.
+    #[inline]
     fn default() -> Self {
-        Self {
-            copy: UI_I18N_COPY.to_string(),
-            copied: UI_I18N_COPIED.to_string(),
-            regenerate: UI_I18N_REGENERATE.to_string(),
-            helpful: UI_I18N_HELPFUL.to_string(),
-            unhelpful: UI_I18N_UNHELPFUL.to_string(),
-            send: UI_I18N_SEND.to_string(),
-            stop: UI_I18N_STOP.to_string(),
-            attach: UI_I18N_ATTACH.to_string(),
-            jump_to_latest: UI_I18N_JUMP_LATEST.to_string(),
-            status_pending: UI_I18N_STATUS_PENDING.to_string(),
-            status_running: UI_I18N_STATUS_RUNNING.to_string(),
-            status_done: UI_I18N_STATUS_DONE.to_string(),
-            status_failed: UI_I18N_STATUS_FAILED.to_string(),
-            expand: UI_I18N_EXPAND.to_string(),
-            collapse: UI_I18N_COLLAPSE.to_string(),
-            preview: UI_I18N_PREVIEW.to_string(),
-            code: UI_I18N_CODE.to_string(),
-            fullscreen: UI_I18N_FULLSCREEN.to_string(),
-            exit_fullscreen: UI_I18N_EXIT_FULLSCREEN.to_string(),
-            close: UI_I18N_CLOSE.to_string(),
-            diff_unified: UI_I18N_DIFF_UNIFIED.to_string(),
-            diff_side_by_side: UI_I18N_DIFF_SIDE_BY_SIDE.to_string(),
-            diff_identical: UI_I18N_DIFF_IDENTICAL.to_string(),
-            log_title: UI_I18N_LOG_TITLE.to_string(),
-            log_filter: UI_I18N_LOG_FILTER.to_string(),
-            log_following: UI_I18N_LOG_FOLLOWING.to_string(),
-            log_paused: UI_I18N_LOG_PAUSED.to_string(),
-            log_clear: UI_I18N_LOG_CLEAR.to_string(),
-            kanban_empty: UI_I18N_KANBAN_EMPTY.to_string(),
-            kanban_prev: UI_I18N_KANBAN_PREV.to_string(),
-            kanban_next: UI_I18N_KANBAN_NEXT.to_string(),
-            kanban_low: UI_I18N_KANBAN_LOW.to_string(),
-            kanban_high: UI_I18N_KANBAN_HIGH.to_string(),
-            kanban_urgent: UI_I18N_KANBAN_URGENT.to_string(),
-            error_title: UI_I18N_ERR_TITLE.to_string(),
-            error_retry: UI_I18N_ERR_RETRY.to_string(),
-            error_reset: UI_I18N_ERR_RESET.to_string(),
-            error_details: UI_I18N_ERR_DETAILS.to_string(),
-            show_password: UI_I18N_SHOW_PASSWORD.to_string(),
-            hide_password: UI_I18N_HIDE_PASSWORD.to_string(),
-            text_actions: UI_I18N_TEXT_ACTIONS.to_string(),
-            a11y_chat_thread: UI_I18N_A11Y_CHAT_THREAD.to_string(),
-            a11y_chat_composer: UI_I18N_A11Y_CHAT_COMPOSER.to_string(),
-            find_placeholder: UI_I18N_FIND_PLACEHOLDER.to_string(),
-            find_no_results: UI_I18N_FIND_NO_RESULTS.to_string(),
-            find_match_case: UI_I18N_FIND_MATCH_CASE.to_string(),
-            find_whole_word: UI_I18N_FIND_WHOLE_WORD.to_string(),
-            find_regex: UI_I18N_FIND_REGEX.to_string(),
-            find_prev: UI_I18N_FIND_PREV.to_string(),
-            find_next: UI_I18N_FIND_NEXT.to_string(),
-            find_of_sep: UI_I18N_FIND_OF_SEP.to_string(),
-        }
+        Self::default_english()
     }
 }
 
 /// Global thread-local reactive localization table helpers for `UiI18nStrings`.
 impl UiI18nStrings {
+    /// Constructs the canonical English `UiI18nStrings` table backed by static borrowed slices with zero heap allocation.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default English UI string table.
+    #[must_use]
+    pub const fn default_english() -> Self {
+        Self {
+            copy: Cow::Borrowed(UI_I18N_COPY),
+            copied: Cow::Borrowed(UI_I18N_COPIED),
+            regenerate: Cow::Borrowed(UI_I18N_REGENERATE),
+            helpful: Cow::Borrowed(UI_I18N_HELPFUL),
+            unhelpful: Cow::Borrowed(UI_I18N_UNHELPFUL),
+            send: Cow::Borrowed(UI_I18N_SEND),
+            stop: Cow::Borrowed(UI_I18N_STOP),
+            attach: Cow::Borrowed(UI_I18N_ATTACH),
+            jump_to_latest: Cow::Borrowed(UI_I18N_JUMP_LATEST),
+            status_pending: Cow::Borrowed(UI_I18N_STATUS_PENDING),
+            status_running: Cow::Borrowed(UI_I18N_STATUS_RUNNING),
+            status_done: Cow::Borrowed(UI_I18N_STATUS_DONE),
+            status_failed: Cow::Borrowed(UI_I18N_STATUS_FAILED),
+            expand: Cow::Borrowed(UI_I18N_EXPAND),
+            collapse: Cow::Borrowed(UI_I18N_COLLAPSE),
+            preview: Cow::Borrowed(UI_I18N_PREVIEW),
+            code: Cow::Borrowed(UI_I18N_CODE),
+            fullscreen: Cow::Borrowed(UI_I18N_FULLSCREEN),
+            exit_fullscreen: Cow::Borrowed(UI_I18N_EXIT_FULLSCREEN),
+            close: Cow::Borrowed(UI_I18N_CLOSE),
+            diff_unified: Cow::Borrowed(UI_I18N_DIFF_UNIFIED),
+            diff_side_by_side: Cow::Borrowed(UI_I18N_DIFF_SIDE_BY_SIDE),
+            diff_identical: Cow::Borrowed(UI_I18N_DIFF_IDENTICAL),
+            log_title: Cow::Borrowed(UI_I18N_LOG_TITLE),
+            log_filter: Cow::Borrowed(UI_I18N_LOG_FILTER),
+            log_following: Cow::Borrowed(UI_I18N_LOG_FOLLOWING),
+            log_paused: Cow::Borrowed(UI_I18N_LOG_PAUSED),
+            log_clear: Cow::Borrowed(UI_I18N_LOG_CLEAR),
+            kanban_empty: Cow::Borrowed(UI_I18N_KANBAN_EMPTY),
+            kanban_prev: Cow::Borrowed(UI_I18N_KANBAN_PREV),
+            kanban_next: Cow::Borrowed(UI_I18N_KANBAN_NEXT),
+            kanban_low: Cow::Borrowed(UI_I18N_KANBAN_LOW),
+            kanban_high: Cow::Borrowed(UI_I18N_KANBAN_HIGH),
+            kanban_urgent: Cow::Borrowed(UI_I18N_KANBAN_URGENT),
+            error_title: Cow::Borrowed(UI_I18N_ERR_TITLE),
+            error_retry: Cow::Borrowed(UI_I18N_ERR_RETRY),
+            error_reset: Cow::Borrowed(UI_I18N_ERR_RESET),
+            error_details: Cow::Borrowed(UI_I18N_ERR_DETAILS),
+            show_password: Cow::Borrowed(UI_I18N_SHOW_PASSWORD),
+            hide_password: Cow::Borrowed(UI_I18N_HIDE_PASSWORD),
+            text_actions: Cow::Borrowed(UI_I18N_TEXT_ACTIONS),
+            a11y_chat_thread: Cow::Borrowed(UI_I18N_A11Y_CHAT_THREAD),
+            a11y_chat_composer: Cow::Borrowed(UI_I18N_A11Y_CHAT_COMPOSER),
+            find_placeholder: Cow::Borrowed(UI_I18N_FIND_PLACEHOLDER),
+            find_no_results: Cow::Borrowed(UI_I18N_FIND_NO_RESULTS),
+            find_match_case: Cow::Borrowed(UI_I18N_FIND_MATCH_CASE),
+            find_whole_word: Cow::Borrowed(UI_I18N_FIND_WHOLE_WORD),
+            find_regex: Cow::Borrowed(UI_I18N_FIND_REGEX),
+            find_prev: Cow::Borrowed(UI_I18N_FIND_PREV),
+            find_next: Cow::Borrowed(UI_I18N_FIND_NEXT),
+            find_of_sep: Cow::Borrowed(UI_I18N_FIND_OF_SEP),
+        }
+    }
+
     /// Returns the shared reactive `Signal<UiI18nStrings>` for the active UI thread.
     ///
     /// # Returns
@@ -80,7 +91,7 @@ impl UiI18nStrings {
             {
                 return sig;
             }
-            let fresh: Signal<UiI18nStrings> = Signal::new(Self::default());
+            let fresh: Signal<UiI18nStrings> = Signal::new(Self::default_english());
             if let Ok(mut guard) = slot.try_borrow_mut() {
                 *guard = Some(fresh);
             }
@@ -92,7 +103,7 @@ impl UiI18nStrings {
     ///
     /// # Returns
     ///
-    /// - `Self` - Current UI localization string table (English defaults if unset).
+    /// - `Self` - Current UI localization string table (zero-allocation English defaults if unset).
     #[must_use]
     pub fn current() -> Self {
         UI_I18N_SIG.with(|slot: &RefCell<Option<Signal<UiI18nStrings>>>| {
@@ -100,9 +111,11 @@ impl UiI18nStrings {
                 .try_borrow()
                 .ok()
                 .and_then(|guard: Ref<'_, Option<Signal<UiI18nStrings>>>| *guard);
-            current_sig
-                .and_then(|sig: Signal<UiI18nStrings>| ReactiveRuntime::untracked(|| sig.try_get()))
-                .unwrap_or_default()
+            match current_sig {
+                Some(sig) => ReactiveRuntime::untracked(|| sig.try_get())
+                    .unwrap_or_else(Self::default_english),
+                None => Self::default_english(),
+            }
         })
     }
 
@@ -117,6 +130,6 @@ impl UiI18nStrings {
 
     /// Resets the global UI localization table back to canonical English defaults.
     pub fn reset_default() {
-        Self::set_global(Self::default());
+        Self::set_global(Self::default_english());
     }
 }

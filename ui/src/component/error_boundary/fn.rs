@@ -62,7 +62,7 @@ pub(crate) fn render_default_error_boundary_fallback(
     let title_text: String = if is_tripped {
         ERROR_BOUNDARY_TITLE_TRIPPED.to_string()
     } else {
-        i18n_err.get_error_title().clone()
+        i18n_err.get_error_title().to_string()
     };
     let subtitle_text: &'static str = if is_tripped {
         ERROR_BOUNDARY_SUBTITLE_TRIPPED
@@ -70,9 +70,9 @@ pub(crate) fn render_default_error_boundary_fallback(
         ERROR_BOUNDARY_SUBTITLE_ISOLATED
     };
     let action_label: String = if is_tripped {
-        i18n_err.get_error_reset().clone()
+        i18n_err.get_error_reset().to_string()
     } else {
-        i18n_err.get_error_retry().clone()
+        i18n_err.get_error_retry().to_string()
     };
     let a11y_label: String = format!(
         "{ERROR_BOUNDARY_A11Y_PREFIX}{} ({origin_text})",

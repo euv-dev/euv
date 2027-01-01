@@ -2029,7 +2029,7 @@ impl Component for DynamicComponentSlot {
             let first_opt: Option<NodeId> = children.first().copied();
             ctx_for_build
                 .get_scene()
-                .replace_children_safe(host, children);
+                .replace_children_safe(host, &children);
             if let Some(first) = first_opt {
                 if owner_tag.is_some() || cleanup_opt.is_some() {
                     ctx_for_build
@@ -2127,7 +2127,7 @@ impl Component for DynamicPageSlot {
                 });
             ctx_for_build
                 .get_scene()
-                .replace_children_safe(host, vec![page_node]);
+                .replace_children_safe(host, &[page_node]);
             if owner_tag.is_some() || cleanup_opt.is_some() {
                 ctx_for_build
                     .get_scene()
@@ -2227,7 +2227,7 @@ impl Component for DynamicPageOutlet {
             };
             ctx_for_build
                 .get_scene()
-                .replace_children_safe(host, vec![page_node]);
+                .replace_children_safe(host, &[page_node]);
             if owner_tag.is_some() || cleanup_opt.is_some() {
                 ctx_for_build
                     .get_scene()

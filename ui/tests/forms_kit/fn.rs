@@ -2439,3 +2439,67 @@ fn autocomplete_mention_backdrop_and_scroll_containers_enforce_scroll_containmen
     assert!(page_y_after_vlist.abs() <= 0.01);
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn transfer_select_all_and_bidirectional_move_handlers_cover_disabled_and_empty_paths() {
+    ReactiveRuntime::reset();
+    let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let target_keys: Signal<Vec<String>> = Signal::new(vec!["k3".to_string()]);
+    let mut app: App = headless_test_app();
+    let root_id: NodeId = app.mount(move || {
+        view! {
+            EuvTransfer {
+                items: vec![
+                    EuvTransferItem::new("k1".to_string(), "Alpha".to_string()),
+                    EuvTransferItem::new("k2".to_string(), "Beta".to_string()),
+                    EuvTransferItem::new("k3".to_string(), "Gamma".to_string()),
+                    EuvTransferItem::new("k4".to_string(), "Locked".to_string()).disabled(true),
+                ]
+                target_keys: target_keys
+                source_title: "SourcePane".to_string()
+                target_title: "TargetPane".to_string()
+                tokens: tok
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let src_all: NodeId = find_node_by_a11y_label(&app, "SourcePane");
+    let tgt_all: NodeId = find_node_by_a11y_label(&app, "TargetPane");
+    let (move_right, move_left): (NodeId, NodeId) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let cols: Vec<NodeId> = tree.children_vec(root_id);
+            let btns: Vec<NodeId> = tree.children_vec(cols[1]);
+            (btns[0], btns[1])
+        },
+        (NodeId::default(), NodeId::default()),
+    );
+    assert_ne!(src_all, NodeId::default());
+    assert_ne!(tgt_all, NodeId::default());
+    assert_ne!(move_right, NodeId::default());
+    assert_ne!(move_left, NodeId::default());
+    trigger_click_on(&app, src_all);
+    let _: FrameStats = app.step_frame().unwrap();
+    trigger_click_on(&app, src_all);
+    let _: FrameStats = app.step_frame().unwrap();
+    trigger_click_on(&app, src_all);
+    trigger_click_on(&app, move_right);
+    let _: FrameStats = app.step_frame().unwrap();
+    let after_right: Vec<String> = target_keys.get_untracked();
+    assert!(after_right.contains(&"k1".to_string()));
+    assert!(after_right.contains(&"k2".to_string()));
+    assert!(after_right.contains(&"k3".to_string()));
+    assert!(!after_right.contains(&"k4".to_string()));
+    trigger_click_on(&app, src_all);
+    let _: FrameStats = app.step_frame().unwrap();
+    trigger_click_on(&app, tgt_all);
+    let _: FrameStats = app.step_frame().unwrap();
+    trigger_click_on(&app, tgt_all);
+    let _: FrameStats = app.step_frame().unwrap();
+    trigger_click_on(&app, tgt_all);
+    trigger_click_on(&app, move_left);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(target_keys.get_untracked().is_empty());
+    trigger_click_on(&app, tgt_all);
+    let _: FrameStats = app.step_frame().unwrap();
+    ReactiveRuntime::reset();
+}

@@ -102,6 +102,7 @@ impl MacScratch2D {
         let cells: usize = nx * ny;
         let u_len: usize = (nx + 1) * ny;
         let v_len: usize = nx * (ny + 1);
+        let max_len: usize = u_len.max(v_len).max(cells);
         Self {
             u_scratch: vec![0.0; u_len],
             u_aux: vec![0.0; u_len],
@@ -109,6 +110,8 @@ impl MacScratch2D {
             v_aux: vec![0.0; v_len],
             scalar_scratch: vec![0.0; cells],
             scalar_aux: vec![0.0; cells],
+            clamp_lo: vec![0.0; max_len],
+            clamp_hi: vec![0.0; max_len],
             curl: vec![0.0; cells],
             cg_r: vec![0.0; cells],
             cg_p: vec![0.0; cells],
@@ -417,6 +420,8 @@ impl MacFluidGrid2D {
         let mut v_aux: Vec<f32> = take(scratch.get_mut_v_aux());
         let mut s_scratch: Vec<f32> = take(scratch.get_mut_scalar_scratch());
         let mut s_aux: Vec<f32> = take(scratch.get_mut_scalar_aux());
+        let mut clamp_lo: Vec<f32> = take(scratch.get_mut_clamp_lo());
+        let mut clamp_hi: Vec<f32> = take(scratch.get_mut_clamp_hi());
         let mut curl: Vec<f32> = take(scratch.get_mut_curl());
         mac_advect_field_2d(
             dims,
@@ -425,7 +430,7 @@ impl MacFluidGrid2D {
             (nx + 1, ny, 0.0, 0.5),
             (&u, &v),
             &u,
-            (&mut u_scratch, &mut u_aux),
+            (&mut u_scratch, &mut u_aux, &mut clamp_lo, &mut clamp_hi),
         );
         mac_advect_field_2d(
             dims,
@@ -434,7 +439,7 @@ impl MacFluidGrid2D {
             (nx, ny + 1, 0.5, 0.0),
             (&u, &v),
             &v,
-            (&mut v_scratch, &mut v_aux),
+            (&mut v_scratch, &mut v_aux, &mut clamp_lo, &mut clamp_hi),
         );
         mac_advect_field_2d(
             dims,
@@ -443,7 +448,7 @@ impl MacFluidGrid2D {
             (nx, ny, 0.5, 0.5),
             (&u, &v),
             &dye,
-            (&mut s_scratch, &mut s_aux),
+            (&mut s_scratch, &mut s_aux, &mut clamp_lo, &mut clamp_hi),
         );
         swap(&mut dye, &mut s_scratch);
         mac_advect_field_2d(
@@ -453,7 +458,7 @@ impl MacFluidGrid2D {
             (nx, ny, 0.5, 0.5),
             (&u, &v),
             &temp,
-            (&mut s_scratch, &mut s_aux),
+            (&mut s_scratch, &mut s_aux, &mut clamp_lo, &mut clamp_hi),
         );
         swap(&mut temp, &mut s_scratch);
         swap(&mut u, &mut u_scratch);
@@ -542,6 +547,8 @@ impl MacFluidGrid2D {
         scratch.set_v_aux(v_aux);
         scratch.set_scalar_scratch(s_scratch);
         scratch.set_scalar_aux(s_aux);
+        scratch.set_clamp_lo(clamp_lo);
+        scratch.set_clamp_hi(clamp_hi);
         scratch.set_curl(curl);
         mac_project_2d(
             dims,

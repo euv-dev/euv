@@ -1,5 +1,74 @@
 use super::*;
 
+/// Fast 64-bit FxHash implementation for keyed child reconciliation maps.
+impl Hasher for KeyedFxHasher {
+    /// Finalizes and returns the accumulated 64-bit hash state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hasher reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Final 64-bit hash value.
+    #[inline(always)]
+    fn finish(&self) -> u64 {
+        let Self { state } = *self;
+        state
+    }
+
+    /// Mixes an arbitrary byte slice into the FxHash accumulator in 8-byte words.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable hasher reference.
+    /// - `&[u8]` - Input byte slice.
+    #[inline]
+    fn write(&mut self, mut bytes: &[u8]) {
+        const FX_SEED_K: u64 = 0x517c_c1b7_2722_0a95;
+        let Self { state } = self;
+        while bytes.len() >= 8 {
+            let word: u64 = u64::from_ne_bytes([
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            ]);
+            *state = (state.rotate_left(5) ^ word).wrapping_mul(FX_SEED_K);
+            bytes = &bytes[8..];
+        }
+        if bytes.len() >= 4 {
+            let word: u64 = u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as u64;
+            *state = (state.rotate_left(5) ^ word).wrapping_mul(FX_SEED_K);
+            bytes = &bytes[4..];
+        }
+        for &byte in bytes {
+            *state = (state.rotate_left(5) ^ (byte as u64)).wrapping_mul(FX_SEED_K);
+        }
+    }
+
+    /// Mixes a 64-bit unsigned integer directly into the FxHash accumulator.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable hasher reference.
+    /// - `u64` - Input word.
+    #[inline(always)]
+    fn write_u64(&mut self, value: u64) {
+        const FX_SEED_K: u64 = 0x517c_c1b7_2722_0a95;
+        let Self { state } = self;
+        *state = (state.rotate_left(5) ^ value).wrapping_mul(FX_SEED_K);
+    }
+
+    /// Mixes a pointer-sized unsigned integer directly into the FxHash accumulator.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable hasher reference.
+    /// - `usize` - Input index.
+    #[inline(always)]
+    fn write_usize(&mut self, value: usize) {
+        self.write_u64(value as u64);
+    }
+}
+
 /// Empty lazy signal table constructor and epoch reset helpers for `ContextReactiveSignals`.
 impl ContextReactiveSignals {
     /// Creates an empty `ContextReactiveSignals` bound to `epoch`.
@@ -1141,17 +1210,19 @@ impl ReactiveContextExt for Context {
         CallbackFn: FnMut() -> String + 'static,
     {
         ReactiveBridge::ensure_installed();
-        let node_id: NodeId = self.text(String::new(), style);
         let handle: SceneHandle = self.get_scene().clone();
-        let (scope, _): (Scope, Effect) =
-            Scope::run(|_: Scope| handle.bind_text(node_id, producer));
-        self.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                tree.attach_scope(node_id, scope);
-            },
-            (),
-        );
-        node_id
+        handle.with_mount_batch(|| {
+            let node_id: NodeId = self.text(String::new(), style);
+            let (scope, _): (Scope, Effect) =
+                Scope::run(|_: Scope| handle.bind_text(node_id, producer));
+            handle.with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(node_id, scope);
+                },
+                (),
+            );
+            node_id
+        })
     }
 
     /// Binds a reactive `Style` closure to `node_id` and attaches its disposal `Scope` automatically.
@@ -1167,14 +1238,16 @@ impl ReactiveContextExt for Context {
     {
         ReactiveBridge::ensure_installed();
         let handle: SceneHandle = self.get_scene().clone();
-        let (scope, _): (Scope, Effect) =
-            Scope::run(|_: Scope| handle.bind_style(node_id, producer));
-        self.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                tree.attach_scope(node_id, scope);
-            },
-            (),
-        );
+        handle.with_mount_batch(|| {
+            let (scope, _): (Scope, Effect) =
+                Scope::run(|_: Scope| handle.bind_style(node_id, producer));
+            handle.with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(node_id, scope);
+                },
+                (),
+            );
+        });
     }
 
     /// Binds a reactive child-list builder closure to `host` with automatic disposal of prior subtrees.
@@ -1196,7 +1269,7 @@ impl ReactiveContextExt for Context {
                 let (child_scope, children): (Scope, Vec<NodeId>) =
                     Scope::run(|_: Scope| Context::with(ctx_clone.clone(), &mut builder));
                 let first_opt: Option<NodeId> = children.first().copied();
-                handle.replace_children_safe(host, children);
+                handle.replace_children_safe(host, &children);
                 if let Some(first) = first_opt {
                     handle.mutate(move |tree: &mut SceneTree| {
                         tree.attach_scope(first, child_scope);
@@ -1237,39 +1310,46 @@ impl ReactiveContextExt for Context {
         let ctx_clone: Self = self.clone();
         let handle: SceneHandle = self.get_scene().clone();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            let mut live_nodes: HashMap<KeyType, NodeId> = HashMap::new();
-            let mut next_map: HashMap<KeyType, NodeId> = HashMap::new();
+            let mut live_nodes: HashMap<KeyType, (NodeId, u64), BuildHasherDefault<KeyedFxHasher>> =
+                HashMap::default();
             let mut prev_children: Vec<NodeId> = Vec::new();
+            let mut next_children: Vec<NodeId> = Vec::new();
+            let mut new_scopes: Vec<(NodeId, Scope)> = Vec::new();
+            let mut epoch: u64 = 0;
             Effect::new(move || {
                 let next_items: Vec<ValueType> = items_fn();
-                next_map.clear();
-                next_map.reserve(next_items.len());
-                let mut next_children: Vec<NodeId> = Vec::with_capacity(next_items.len());
-                let mut new_scopes: Vec<(NodeId, Scope)> = Vec::new();
+                epoch = epoch.wrapping_add(1).max(1);
+                next_children.clear();
+                next_children.reserve(next_items.len().saturating_sub(next_children.capacity()));
+                new_scopes.clear();
                 for item in next_items.into_iter() {
                     let key: KeyType = key_fn(&item);
-                    if let Some(existing_id) = live_nodes.remove(&key) {
-                        next_children.push(existing_id);
-                        let _: Option<NodeId> = next_map.insert(key, existing_id);
+                    if let Some((existing_id, seen_epoch)) = live_nodes.get_mut(&key) {
+                        let reused_id: NodeId = *existing_id;
+                        *seen_epoch = epoch;
+                        next_children.push(reused_id);
                     } else {
                         let (item_scope, mounted_id): (Scope, NodeId) = Scope::run(|_: Scope| {
                             Context::with(ctx_clone.clone(), || render_fn(item))
                         });
                         new_scopes.push((mounted_id, item_scope));
                         next_children.push(mounted_id);
-                        let _: &mut NodeId = next_map.entry(key).or_insert(mounted_id);
+                        let _: Option<(NodeId, u64)> = live_nodes.insert(key, (mounted_id, epoch));
                     }
                 }
-                swap(&mut live_nodes, &mut next_map);
-                next_map.clear();
+                if live_nodes.len() > next_children.len() {
+                    live_nodes
+                        .retain(|_: &KeyType, (_id, seen): &mut (NodeId, u64)| *seen == epoch);
+                }
                 let order_changed: bool = next_children != prev_children;
                 if order_changed {
-                    prev_children = next_children.clone();
-                    handle.replace_children_safe(host, next_children);
+                    swap(&mut prev_children, &mut next_children);
+                    handle.replace_children_safe(host, &prev_children);
                 }
                 if !new_scopes.is_empty() {
+                    let attached_scopes: Vec<(NodeId, Scope)> = take(&mut new_scopes);
                     handle.mutate(move |tree: &mut SceneTree| {
-                        for (nid, item_scope) in new_scopes.into_iter() {
+                        for (nid, item_scope) in attached_scopes.into_iter() {
                             tree.attach_scope(nid, item_scope);
                         }
                     });
@@ -1438,7 +1518,7 @@ impl ReactiveContextExt for Context {
                                 });
                                 Some(sync_fault)
                             } else {
-                                eff_handle.replace_children_safe(host, vec![child_id]);
+                                eff_handle.replace_children_safe(host, &[child_id]);
                                 eff_handle.mutate(move |tree: &mut SceneTree| {
                                     tree.attach_scope(child_id, child_scope);
                                 });
@@ -1494,7 +1574,7 @@ impl ReactiveContextExt for Context {
                         });
                     match fb_res {
                         Ok(fb_id) => {
-                            eff_handle.replace_children_safe(host, vec![fb_id]);
+                            eff_handle.replace_children_safe(host, &[fb_id]);
                             eff_handle.mutate(move |tree: &mut SceneTree| {
                                 tree.attach_scope(fb_id, fb_scope);
                             });
@@ -1513,7 +1593,7 @@ impl ReactiveContextExt for Context {
                                 NodeId::default(),
                             );
                             if emergency_id != NodeId::default() {
-                                eff_handle.replace_children_safe(host, vec![emergency_id]);
+                                eff_handle.replace_children_safe(host, &[emergency_id]);
                             }
                         }
                     }

@@ -1019,8 +1019,7 @@ fn keyboard_avoidance_overlay_lift_is_idempotent_without_steady_state_jitter() {
         .get_mut_layout()
         .set_width(Length::Number(360.0))
         .set_height(Length::Number(44.0));
-    let input_id: NodeId =
-        tree.create_node(NodeKind::Input(InputNodeState::default()), input_style);
+    let input_id: NodeId = tree.create_node(NodeKind::Input(Box::default()), input_style);
     tree.append_child(portal_id, input_id);
     tree.append_child(root, portal_id);
     let mut layout_engine: LayoutEngine = LayoutEngine::default();
@@ -1129,7 +1128,7 @@ fn pointer_click_survives_mid_tap_node_rebuild_within_slop() {
             if let Some(node) = tree.get_node_mut(next_btn) {
                 node.get_mut_handlers().set_on_click(Some(handler));
             }
-            tree.replace_children(host_cell.get(), vec![next_btn]);
+            tree.replace_children(host_cell.get(), &[next_btn]);
             next_btn
         },
         NodeId::default(),
@@ -1871,7 +1870,7 @@ fn mobile_keyboard_dismiss_never_reopens_and_universal_dynamic_input_avoidance()
             .height(Length::Number(170.0)),
     );
     let scrim_input: NodeId = scrim_tree.create_node(
-        NodeKind::Input(InputNodeState::default()),
+        NodeKind::Input(Box::default()),
         Style::default()
             .width(Length::Number(350.0))
             .height(Length::Number(44.0)),
@@ -1939,7 +1938,7 @@ fn mobile_keyboard_dismiss_never_reopens_and_universal_dynamic_input_avoidance()
         .set_left(Some(0.0));
     let abs_sheet: NodeId = abs_tree.create_view(sheet_st);
     let abs_input: NodeId = abs_tree.create_node(
-        NodeKind::Input(InputNodeState::default()),
+        NodeKind::Input(Box::default()),
         Style::default()
             .width(Length::Number(350.0))
             .height(Length::Number(44.0)),
@@ -1978,7 +1977,7 @@ fn mobile_keyboard_dismiss_never_reopens_and_universal_dynamic_input_avoidance()
             .height(Length::Number(40.0)),
     );
     let top_input: NodeId = root_tree.create_node(
-        NodeKind::Input(InputNodeState::default()),
+        NodeKind::Input(Box::default()),
         Style::default()
             .width(Length::Number(350.0))
             .height(Length::Number(44.0)),
@@ -1989,7 +1988,7 @@ fn mobile_keyboard_dismiss_never_reopens_and_universal_dynamic_input_avoidance()
             .height(Length::Number(620.0)),
     );
     let bot_input: NodeId = root_tree.create_node(
-        NodeKind::Input(InputNodeState::default()),
+        NodeKind::Input(Box::default()),
         Style::default()
             .width(Length::Number(350.0))
             .height(Length::Number(44.0)),
@@ -2049,8 +2048,7 @@ fn mobile_keyboard_dismiss_never_reopens_and_universal_dynamic_input_avoidance()
         .width(Length::Number(350.0))
         .height(Length::Number(44.0));
     let _: &mut LayoutStyle = sh_in_st.get_mut_layout().set_flex_shrink(0.0);
-    let sh_input: NodeId =
-        shrunk_tree.create_node(NodeKind::Input(InputNodeState::default()), sh_in_st);
+    let sh_input: NodeId = shrunk_tree.create_node(NodeKind::Input(Box::default()), sh_in_st);
     let mut sh_tail_st: Style = Style::default()
         .width(Length::Number(390.0))
         .height(Length::Number(48.0));
@@ -2085,7 +2083,7 @@ fn replace_children_and_safe_cover_small_large_empty_and_stale_handles() {
     for _ in 0..12usize {
         small_nodes.push(tree.create_view(Style::default()));
     }
-    tree.replace_children(parent, small_nodes[..8].to_vec());
+    tree.replace_children(parent, &small_nodes[..8]);
     assert_eq!(tree.children_vec(parent), small_nodes[..8].to_vec());
     let small_next: Vec<NodeId> = vec![
         small_nodes[2],
@@ -2095,7 +2093,7 @@ fn replace_children_and_safe_cover_small_large_empty_and_stale_handles() {
         small_nodes[10],
         small_nodes[11],
     ];
-    tree.replace_children(parent, small_next.clone());
+    tree.replace_children(parent, &small_next.clone());
     assert_eq!(tree.children_vec(parent), small_next);
     assert!(tree.get_node(small_nodes[0]).is_none());
     assert!(tree.get_node(small_nodes[1]).is_none());
@@ -2105,14 +2103,14 @@ fn replace_children_and_safe_cover_small_large_empty_and_stale_handles() {
     for _ in 0..72usize {
         large_nodes.push(tree.create_view(Style::default()));
     }
-    tree.replace_children(parent, large_nodes[..64].to_vec());
+    tree.replace_children(parent, &large_nodes[..64]);
     assert_eq!(tree.children_vec(parent).len(), 64);
     let stale_handle: NodeId = small_nodes[0];
     let mut rotated: Vec<NodeId> = large_nodes[8..64].to_vec();
     rotated.extend_from_slice(&large_nodes[64..72]);
     let mut rotated_with_stale: Vec<NodeId> = rotated.clone();
     rotated_with_stale.push(stale_handle);
-    tree.replace_children(parent, rotated_with_stale);
+    tree.replace_children(parent, &rotated_with_stale);
     assert_eq!(tree.children_vec(parent), rotated);
     for &gone in large_nodes[..8].iter() {
         assert!(tree.get_node(gone).is_none());
@@ -2120,7 +2118,7 @@ fn replace_children_and_safe_cover_small_large_empty_and_stale_handles() {
     for &kept in large_nodes[8..72].iter() {
         assert!(tree.get_node(kept).is_some());
     }
-    tree.replace_children(parent, Vec::new());
+    tree.replace_children(parent, &Vec::new());
     assert!(tree.children_vec(parent).is_empty());
     let handle: SceneHandle = SceneHandle::new_tree();
     let disposed_count: Rc<Cell<usize>> = Rc::new(Cell::new(0));
@@ -2147,18 +2145,18 @@ fn replace_children_and_safe_cover_small_large_empty_and_stale_handles() {
         );
         safe_rows.push(row_id);
     }
-    handle.replace_children_safe(safe_parent, safe_rows[..64].to_vec());
+    handle.replace_children_safe(safe_parent, &safe_rows[..64]);
     assert_eq!(disposed_count.get(), 0);
     let mut safe_rotated: Vec<NodeId> = safe_rows[8..64].to_vec();
     safe_rotated.extend_from_slice(&safe_rows[64..72]);
-    handle.replace_children_safe(safe_parent, safe_rotated.clone());
+    handle.replace_children_safe(safe_parent, &safe_rotated.clone());
     assert_eq!(disposed_count.get(), 8);
     let kept_children: Vec<NodeId> =
         handle.with_read(|sc: &SceneTree| sc.children_vec(safe_parent), Vec::new());
     assert_eq!(kept_children, safe_rotated);
-    handle.replace_children_safe(safe_parent, safe_rotated[..10].to_vec());
+    handle.replace_children_safe(safe_parent, &safe_rotated[..10]);
     assert_eq!(disposed_count.get(), 62);
-    handle.replace_children_safe(safe_parent, Vec::new());
+    handle.replace_children_safe(safe_parent, &Vec::new());
     assert_eq!(disposed_count.get(), 72);
 }
 

@@ -138,6 +138,12 @@ impl DeterministicTextMeasurer {
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[must_use]
     fn cluster_is_kinsoku_line_start(cluster: &str) -> bool {
+        let Some(&b0) = cluster.as_bytes().first() else {
+            return false;
+        };
+        if b0 != 0xE2 && b0 != 0xE3 && b0 != 0xEF {
+            return false;
+        }
         cluster
             .chars()
             .next()
@@ -193,6 +199,12 @@ impl DeterministicTextMeasurer {
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[must_use]
     fn cluster_is_kinsoku_line_end(cluster: &str) -> bool {
+        let Some(&b0) = cluster.as_bytes().first() else {
+            return false;
+        };
+        if b0 != 0xC2 && b0 != 0xE2 && b0 != 0xE3 && b0 != 0xEF {
+            return false;
+        }
         cluster
             .chars()
             .next()
@@ -224,6 +236,13 @@ impl DeterministicTextMeasurer {
         style: TextStyle,
         native_ascii: Option<&[f32; 128]>,
     ) -> f32 {
+        if start_byte >= bytes.len() {
+            return 0.0;
+        }
+        let b_start: u8 = bytes[start_byte];
+        if !cur_is_line_end_forbidden && b_start != 0xE2 && b_start != 0xE3 && b_start != 0xEF {
+            return 0.0;
+        }
         let mut cur: usize = start_byte;
         let mut total_w: f32 = 0.0;
         if cur_is_line_end_forbidden {
@@ -246,6 +265,10 @@ impl DeterministicTextMeasurer {
         }
         let mut count: usize = 0;
         while cur < bytes.len() && count < 2 {
+            let b_cur: u8 = bytes[cur];
+            if b_cur != 0xE2 && b_cur != 0xE3 && b_cur != 0xEF {
+                break;
+            }
             let (next_end, next_w, _, _): (usize, f32, bool, bool) =
                 Self::next_cluster_metrics(raw_line, bytes, cur, metrics, style, native_ascii);
             if !Self::cluster_is_kinsoku_line_start(&raw_line[cur..next_end]) {
@@ -328,6 +351,45 @@ impl DeterministicTextMeasurer {
         } else {
             wide_w
         }
+    }
+
+    /// Invokes `callback` with either `native_ascii` or a thread-local cached deterministic `[f32; 128]` ASCII advance LUT.
+    ///
+    /// # Arguments
+    ///
+    /// - `(bool, f32, f32, f32, f32, f32, f32, f32)` - Precomputed style metrics tuple.
+    /// - `Option<&[f32; 128]>` - Optional cached native ASCII logical advance table.
+    /// - `CallbackFn` - Closure consuming the active `&[f32; 128]` advance LUT.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    fn with_ascii_advance_table<CallbackFn>(
+        metrics: (bool, f32, f32, f32, f32, f32, f32, f32),
+        native_ascii: Option<&[f32; 128]>,
+        callback: CallbackFn,
+    ) where
+        CallbackFn: FnOnce(&[f32; 128]),
+    {
+        if let Some(table) = native_ascii {
+            callback(table);
+            return;
+        }
+        let key: AsciiLutCacheKey = (
+            metrics.0,
+            metrics.1.to_bits(),
+            metrics.2.to_bits(),
+            metrics.3.to_bits(),
+        );
+        DET_ASCII_LUT_CACHE.with(|cell: &RefCell<AsciiLutCacheEntry>| {
+            if let Ok(mut guard) = cell.try_borrow_mut() {
+                if guard.0 != key {
+                    guard.0 = key;
+                    guard.1 = Self::build_ascii_advance_table(metrics);
+                }
+                callback(&guard.1);
+            } else {
+                let table: [f32; 128] = Self::build_ascii_advance_table(metrics);
+                callback(&table);
+            }
+        });
     }
 
     /// Builds a stack-resident `[f32; 128]` logical advance LUT for deterministic ASCII wrapping loops, eliminating per-byte style branching and float multiplies.
@@ -947,63 +1009,72 @@ impl DeterministicTextMeasurer {
         let mut word_end: usize = 0;
         let mut word_w: f32 = 0.0;
         if raw_line.is_ascii() {
-            let det_table: [f32; 128];
-            let ascii_lut: &[f32; 128] = match native_ascii {
-                Some(table) => table,
-                None => {
-                    det_table = Self::build_ascii_advance_table(metrics);
-                    &det_table
-                }
-            };
-            for (byte_idx, &blue_val) in raw_line.as_bytes().iter().enumerate() {
-                let ch_w: f32 = ascii_lut[blue_val as usize];
-                let ch_end: usize = byte_idx + 1;
-                if blue_val == b' ' {
-                    if cur_state.0 && cur_state.4 + word_w > limit {
-                        Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, true);
-                    }
-                    if word_has_chars {
-                        Self::append_wrapped_segment(
-                            raw_line,
-                            &mut cur_state,
-                            (word_start, word_end, word_w),
-                            false,
-                        );
-                        word_has_chars = false;
-                        word_w = 0.0;
-                    }
-                    if cur_state.0 {
-                        if cur_state.4 + ch_w <= limit {
+            Self::with_ascii_advance_table(metrics, native_ascii, |ascii_lut: &[f32; 128]| {
+                for (byte_idx, &blue_val) in raw_line.as_bytes().iter().enumerate() {
+                    let ch_w: f32 = ascii_lut[blue_val as usize];
+                    let ch_end: usize = byte_idx + 1;
+                    if blue_val == b' ' {
+                        if cur_state.0 && cur_state.4 + word_w > limit {
+                            Self::flush_wrapped_line(
+                                raw_line,
+                                space_w,
+                                &mut cur_state,
+                                lines,
+                                true,
+                            );
+                        }
+                        if word_has_chars {
                             Self::append_wrapped_segment(
                                 raw_line,
                                 &mut cur_state,
-                                (byte_idx, ch_end, ch_w),
+                                (word_start, word_end, word_w),
+                                false,
+                            );
+                            word_has_chars = false;
+                            word_w = 0.0;
+                        }
+                        if cur_state.0 {
+                            if cur_state.4 + ch_w <= limit {
+                                Self::append_wrapped_segment(
+                                    raw_line,
+                                    &mut cur_state,
+                                    (byte_idx, ch_end, ch_w),
+                                    true,
+                                );
+                            } else {
+                                cur_state.6 = true;
+                            }
+                        }
+                    } else {
+                        if cur_state.0
+                            && cur_state.4 + word_w + ch_w > limit
+                            && word_w + ch_w > limit
+                        {
+                            Self::flush_wrapped_line(
+                                raw_line,
+                                space_w,
+                                &mut cur_state,
+                                lines,
                                 true,
                             );
-                        } else {
-                            cur_state.6 = true;
                         }
+                        if word_has_chars && !cur_state.0 && word_w + ch_w > limit {
+                            lines.push(TextLine::new(
+                                raw_line[word_start..word_end].to_string(),
+                                word_w,
+                            ));
+                            word_has_chars = false;
+                            word_w = 0.0;
+                        }
+                        if !word_has_chars {
+                            word_start = byte_idx;
+                            word_has_chars = true;
+                        }
+                        word_end = ch_end;
+                        word_w += ch_w;
                     }
-                } else {
-                    if cur_state.0 && cur_state.4 + word_w + ch_w > limit && word_w + ch_w > limit {
-                        Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, true);
-                    }
-                    if word_has_chars && !cur_state.0 && word_w + ch_w > limit {
-                        lines.push(TextLine::new(
-                            raw_line[word_start..word_end].to_string(),
-                            word_w,
-                        ));
-                        word_has_chars = false;
-                        word_w = 0.0;
-                    }
-                    if !word_has_chars {
-                        word_start = byte_idx;
-                        word_has_chars = true;
-                    }
-                    word_end = ch_end;
-                    word_w += ch_w;
                 }
-            }
+            });
         } else if text_has_bidi_or_complex(raw_line) {
             let shaped_clusters: Vec<(usize, usize, f32, bool, bool)> =
                 Self::collect_shaped_complex_clusters(raw_line, style);
@@ -1070,16 +1141,30 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    let cur_no_end: bool =
-                        Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
-                    let tail_w: f32 = Self::shaped_kinsoku_tail_width(
-                        raw_line,
-                        &shaped_clusters,
-                        idx + 1,
-                        cur_no_end,
-                    );
-                    if cur_state.0 && cur_state.4 + char_width + tail_w > limit {
-                        Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, false);
+                    if cur_state.0 {
+                        let needs_flush: bool =
+                            if metrics.3 >= 0.0 && cur_state.4 + char_width > limit {
+                                true
+                            } else {
+                                let cur_no_end: bool =
+                                    Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
+                                let tail_w: f32 = Self::shaped_kinsoku_tail_width(
+                                    raw_line,
+                                    &shaped_clusters,
+                                    idx + 1,
+                                    cur_no_end,
+                                );
+                                cur_state.4 + char_width + tail_w > limit
+                            };
+                        if needs_flush {
+                            Self::flush_wrapped_line(
+                                raw_line,
+                                space_w,
+                                &mut cur_state,
+                                lines,
+                                false,
+                            );
+                        }
                     }
                     Self::append_wrapped_segment(
                         raw_line,
@@ -1183,19 +1268,33 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    let cur_no_end: bool =
-                        Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
-                    let tail_w: f32 = Self::peek_kinsoku_tail_width(
-                        raw_line,
-                        bytes,
-                        ch_end,
-                        cur_no_end,
-                        metrics,
-                        style,
-                        native_ascii,
-                    );
-                    if cur_state.0 && cur_state.4 + char_width + tail_w > limit {
-                        Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, false);
+                    if cur_state.0 {
+                        let needs_flush: bool =
+                            if metrics.3 >= 0.0 && cur_state.4 + char_width > limit {
+                                true
+                            } else {
+                                let cur_no_end: bool =
+                                    Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
+                                let tail_w: f32 = Self::peek_kinsoku_tail_width(
+                                    raw_line,
+                                    bytes,
+                                    ch_end,
+                                    cur_no_end,
+                                    metrics,
+                                    style,
+                                    native_ascii,
+                                );
+                                cur_state.4 + char_width + tail_w > limit
+                            };
+                        if needs_flush {
+                            Self::flush_wrapped_line(
+                                raw_line,
+                                space_w,
+                                &mut cur_state,
+                                lines,
+                                false,
+                            );
+                        }
                     }
                     Self::append_wrapped_segment(
                         raw_line,
@@ -1269,58 +1368,55 @@ impl DeterministicTextMeasurer {
         let mut word_has_chars: bool = false;
         let mut word_w: f32 = 0.0;
         if raw_line.is_ascii() {
-            let det_table: [f32; 128];
-            let ascii_lut: &[f32; 128] = match native_ascii {
-                Some(table) => table,
-                None => {
-                    det_table = Self::build_ascii_advance_table(metrics);
-                    &det_table
-                }
-            };
-            for &blue_val in raw_line.as_bytes().iter() {
-                let ch_w: f32 = ascii_lut[blue_val as usize];
-                if blue_val == b' ' {
-                    if cur_state.0 && cur_state.1 + word_w > limit {
-                        Self::flush_wrapped_size(
-                            space_w,
-                            &mut cur_state,
-                            line_count,
-                            max_line_w,
-                            true,
-                        );
-                    }
-                    if word_has_chars {
-                        cur_state.0 = true;
-                        cur_state.1 += word_w;
-                        cur_state.2 = 0;
-                        word_has_chars = false;
-                        word_w = 0.0;
-                    }
-                    if cur_state.0 && cur_state.1 + ch_w <= limit {
-                        cur_state.1 += ch_w;
-                        cur_state.2 += 1;
-                    }
-                } else {
-                    if cur_state.0 && cur_state.1 + word_w + ch_w > limit && word_w + ch_w > limit {
-                        Self::flush_wrapped_size(
-                            space_w,
-                            &mut cur_state,
-                            line_count,
-                            max_line_w,
-                            true,
-                        );
-                    }
-                    if word_has_chars && !cur_state.0 && word_w + ch_w > limit {
-                        if word_w > *max_line_w {
-                            *max_line_w = word_w;
+            Self::with_ascii_advance_table(metrics, native_ascii, |ascii_lut: &[f32; 128]| {
+                for &blue_val in raw_line.as_bytes().iter() {
+                    let ch_w: f32 = ascii_lut[blue_val as usize];
+                    if blue_val == b' ' {
+                        if cur_state.0 && cur_state.1 + word_w > limit {
+                            Self::flush_wrapped_size(
+                                space_w,
+                                &mut cur_state,
+                                line_count,
+                                max_line_w,
+                                true,
+                            );
                         }
-                        *line_count += 1;
-                        word_w = 0.0;
+                        if word_has_chars {
+                            cur_state.0 = true;
+                            cur_state.1 += word_w;
+                            cur_state.2 = 0;
+                            word_has_chars = false;
+                            word_w = 0.0;
+                        }
+                        if cur_state.0 && cur_state.1 + ch_w <= limit {
+                            cur_state.1 += ch_w;
+                            cur_state.2 += 1;
+                        }
+                    } else {
+                        if cur_state.0
+                            && cur_state.1 + word_w + ch_w > limit
+                            && word_w + ch_w > limit
+                        {
+                            Self::flush_wrapped_size(
+                                space_w,
+                                &mut cur_state,
+                                line_count,
+                                max_line_w,
+                                true,
+                            );
+                        }
+                        if word_has_chars && !cur_state.0 && word_w + ch_w > limit {
+                            if word_w > *max_line_w {
+                                *max_line_w = word_w;
+                            }
+                            *line_count += 1;
+                            word_w = 0.0;
+                        }
+                        word_has_chars = true;
+                        word_w += ch_w;
                     }
-                    word_has_chars = true;
-                    word_w += ch_w;
                 }
-            }
+            });
         } else if text_has_bidi_or_complex(raw_line) {
             let shaped_clusters: Vec<(usize, usize, f32, bool, bool)> =
                 Self::collect_shaped_complex_clusters(raw_line, style);
@@ -1375,22 +1471,30 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    let cur_no_end: bool =
-                        Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
-                    let tail_w: f32 = Self::shaped_kinsoku_tail_width(
-                        raw_line,
-                        &shaped_clusters,
-                        idx + 1,
-                        cur_no_end,
-                    );
-                    if cur_state.0 && cur_state.1 + char_width + tail_w > limit {
-                        Self::flush_wrapped_size(
-                            space_w,
-                            &mut cur_state,
-                            line_count,
-                            max_line_w,
-                            false,
-                        );
+                    if cur_state.0 {
+                        let needs_flush: bool =
+                            if metrics.3 >= 0.0 && cur_state.1 + char_width > limit {
+                                true
+                            } else {
+                                let cur_no_end: bool =
+                                    Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
+                                let tail_w: f32 = Self::shaped_kinsoku_tail_width(
+                                    raw_line,
+                                    &shaped_clusters,
+                                    idx + 1,
+                                    cur_no_end,
+                                );
+                                cur_state.1 + char_width + tail_w > limit
+                            };
+                        if needs_flush {
+                            Self::flush_wrapped_size(
+                                space_w,
+                                &mut cur_state,
+                                line_count,
+                                max_line_w,
+                                false,
+                            );
+                        }
                     }
                     cur_state.0 = true;
                     cur_state.1 += char_width;
@@ -1480,25 +1584,33 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    let cur_no_end: bool =
-                        Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
-                    let tail_w: f32 = Self::peek_kinsoku_tail_width(
-                        raw_line,
-                        bytes,
-                        ch_end,
-                        cur_no_end,
-                        metrics,
-                        style,
-                        native_ascii,
-                    );
-                    if cur_state.0 && cur_state.1 + char_width + tail_w > limit {
-                        Self::flush_wrapped_size(
-                            space_w,
-                            &mut cur_state,
-                            line_count,
-                            max_line_w,
-                            false,
-                        );
+                    if cur_state.0 {
+                        let needs_flush: bool =
+                            if metrics.3 >= 0.0 && cur_state.1 + char_width > limit {
+                                true
+                            } else {
+                                let cur_no_end: bool =
+                                    Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
+                                let tail_w: f32 = Self::peek_kinsoku_tail_width(
+                                    raw_line,
+                                    bytes,
+                                    ch_end,
+                                    cur_no_end,
+                                    metrics,
+                                    style,
+                                    native_ascii,
+                                );
+                                cur_state.1 + char_width + tail_w > limit
+                            };
+                        if needs_flush {
+                            Self::flush_wrapped_size(
+                                space_w,
+                                &mut cur_state,
+                                line_count,
+                                max_line_w,
+                                false,
+                            );
+                        }
                     }
                     cur_state.0 = true;
                     cur_state.1 += char_width;
@@ -1786,72 +1898,69 @@ impl DeterministicTextMeasurer {
         let mut word_end: usize = 0;
         let mut word_w: f32 = 0.0;
         if raw_line.is_ascii() {
-            let det_table: [f32; 128];
-            let ascii_lut: &[f32; 128] = match native_ascii {
-                Some(table) => table,
-                None => {
-                    det_table = Self::build_ascii_advance_table(metrics);
-                    &det_table
-                }
-            };
-            for (byte_idx, &blue_val) in raw_line.as_bytes().iter().enumerate() {
-                let ch_w: f32 = ascii_lut[blue_val as usize];
-                let ch_end: usize = byte_idx + 1;
-                if blue_val == b' ' {
-                    if cur_state.0 && cur_state.4 + word_w > limit {
-                        Self::flush_wrapped_line_visit(
-                            raw_line,
-                            space_w,
-                            &mut cur_state,
-                            true,
-                            visit,
-                        );
-                    }
-                    if word_has_chars {
-                        Self::append_wrapped_segment(
-                            raw_line,
-                            &mut cur_state,
-                            (word_start, word_end, word_w),
-                            false,
-                        );
-                        word_has_chars = false;
-                        word_w = 0.0;
-                    }
-                    if cur_state.0 {
-                        if cur_state.4 + ch_w <= limit {
+            Self::with_ascii_advance_table(metrics, native_ascii, |ascii_lut: &[f32; 128]| {
+                for (byte_idx, &blue_val) in raw_line.as_bytes().iter().enumerate() {
+                    let ch_w: f32 = ascii_lut[blue_val as usize];
+                    let ch_end: usize = byte_idx + 1;
+                    if blue_val == b' ' {
+                        if cur_state.0 && cur_state.4 + word_w > limit {
+                            Self::flush_wrapped_line_visit(
+                                raw_line,
+                                space_w,
+                                &mut cur_state,
+                                true,
+                                visit,
+                            );
+                        }
+                        if word_has_chars {
                             Self::append_wrapped_segment(
                                 raw_line,
                                 &mut cur_state,
-                                (byte_idx, ch_end, ch_w),
-                                true,
+                                (word_start, word_end, word_w),
+                                false,
                             );
-                        } else {
-                            cur_state.6 = true;
+                            word_has_chars = false;
+                            word_w = 0.0;
                         }
+                        if cur_state.0 {
+                            if cur_state.4 + ch_w <= limit {
+                                Self::append_wrapped_segment(
+                                    raw_line,
+                                    &mut cur_state,
+                                    (byte_idx, ch_end, ch_w),
+                                    true,
+                                );
+                            } else {
+                                cur_state.6 = true;
+                            }
+                        }
+                    } else {
+                        if cur_state.0
+                            && cur_state.4 + word_w + ch_w > limit
+                            && word_w + ch_w > limit
+                        {
+                            Self::flush_wrapped_line_visit(
+                                raw_line,
+                                space_w,
+                                &mut cur_state,
+                                true,
+                                visit,
+                            );
+                        }
+                        if word_has_chars && !cur_state.0 && word_w + ch_w > limit {
+                            visit(&raw_line[word_start..word_end]);
+                            word_has_chars = false;
+                            word_w = 0.0;
+                        }
+                        if !word_has_chars {
+                            word_start = byte_idx;
+                            word_has_chars = true;
+                        }
+                        word_end = ch_end;
+                        word_w += ch_w;
                     }
-                } else {
-                    if cur_state.0 && cur_state.4 + word_w + ch_w > limit && word_w + ch_w > limit {
-                        Self::flush_wrapped_line_visit(
-                            raw_line,
-                            space_w,
-                            &mut cur_state,
-                            true,
-                            visit,
-                        );
-                    }
-                    if word_has_chars && !cur_state.0 && word_w + ch_w > limit {
-                        visit(&raw_line[word_start..word_end]);
-                        word_has_chars = false;
-                        word_w = 0.0;
-                    }
-                    if !word_has_chars {
-                        word_start = byte_idx;
-                        word_has_chars = true;
-                    }
-                    word_end = ch_end;
-                    word_w += ch_w;
                 }
-            }
+            });
         } else if text_has_bidi_or_complex(raw_line) {
             let shaped_clusters: Vec<(usize, usize, f32, bool, bool)> =
                 Self::collect_shaped_complex_clusters(raw_line, style);
@@ -1924,22 +2033,30 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    let cur_no_end: bool =
-                        Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
-                    let tail_w: f32 = Self::shaped_kinsoku_tail_width(
-                        raw_line,
-                        &shaped_clusters,
-                        idx + 1,
-                        cur_no_end,
-                    );
-                    if cur_state.0 && cur_state.4 + char_width + tail_w > limit {
-                        Self::flush_wrapped_line_visit(
-                            raw_line,
-                            space_w,
-                            &mut cur_state,
-                            false,
-                            visit,
-                        );
+                    if cur_state.0 {
+                        let needs_flush: bool =
+                            if metrics.3 >= 0.0 && cur_state.4 + char_width > limit {
+                                true
+                            } else {
+                                let cur_no_end: bool =
+                                    Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
+                                let tail_w: f32 = Self::shaped_kinsoku_tail_width(
+                                    raw_line,
+                                    &shaped_clusters,
+                                    idx + 1,
+                                    cur_no_end,
+                                );
+                                cur_state.4 + char_width + tail_w > limit
+                            };
+                        if needs_flush {
+                            Self::flush_wrapped_line_visit(
+                                raw_line,
+                                space_w,
+                                &mut cur_state,
+                                false,
+                                visit,
+                            );
+                        }
                     }
                     Self::append_wrapped_segment(
                         raw_line,
@@ -2052,25 +2169,33 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    let cur_no_end: bool =
-                        Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
-                    let tail_w: f32 = Self::peek_kinsoku_tail_width(
-                        raw_line,
-                        bytes,
-                        ch_end,
-                        cur_no_end,
-                        metrics,
-                        style,
-                        native_ascii,
-                    );
-                    if cur_state.0 && cur_state.4 + char_width + tail_w > limit {
-                        Self::flush_wrapped_line_visit(
-                            raw_line,
-                            space_w,
-                            &mut cur_state,
-                            false,
-                            visit,
-                        );
+                    if cur_state.0 {
+                        let needs_flush: bool =
+                            if metrics.3 >= 0.0 && cur_state.4 + char_width > limit {
+                                true
+                            } else {
+                                let cur_no_end: bool =
+                                    Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
+                                let tail_w: f32 = Self::peek_kinsoku_tail_width(
+                                    raw_line,
+                                    bytes,
+                                    ch_end,
+                                    cur_no_end,
+                                    metrics,
+                                    style,
+                                    native_ascii,
+                                );
+                                cur_state.4 + char_width + tail_w > limit
+                            };
+                        if needs_flush {
+                            Self::flush_wrapped_line_visit(
+                                raw_line,
+                                space_w,
+                                &mut cur_state,
+                                false,
+                                visit,
+                            );
+                        }
                     }
                     Self::append_wrapped_segment(
                         raw_line,
@@ -2361,66 +2486,67 @@ impl DeterministicTextMeasurer {
         let mut word_end: usize = 0;
         let mut word_w: f32 = 0.0;
         if raw_line.is_ascii() {
-            let det_table: [f32; 128];
-            let ascii_lut: &[f32; 128] = match native_ascii {
-                Some(table) => table,
-                None => {
-                    det_table = Self::build_ascii_advance_table(metrics);
-                    &det_table
+            Self::with_ascii_advance_table(metrics, native_ascii, |ascii_lut: &[f32; 128]| {
+                for (byte_idx, &blue_val) in raw_line.as_bytes().iter().enumerate() {
+                    let ch_w: f32 = ascii_lut[blue_val as usize];
+                    let ch_end: usize = byte_idx + 1;
+                    if blue_val == b' ' {
+                        if cur_state.0 && cur_state.3 + word_w > limit {
+                            Self::flush_wrapped_span(
+                                base_offset,
+                                space_w,
+                                &mut cur_state,
+                                out_spans,
+                                true,
+                            );
+                        }
+                        if word_has_chars {
+                            Self::append_wrapped_span(
+                                &mut cur_state,
+                                (word_start, word_end, word_w),
+                                false,
+                            );
+                            word_has_chars = false;
+                            word_w = 0.0;
+                        }
+                        if cur_state.0 && cur_state.3 + ch_w <= limit {
+                            Self::append_wrapped_span(
+                                &mut cur_state,
+                                (byte_idx, ch_end, ch_w),
+                                true,
+                            );
+                        }
+                    } else {
+                        if cur_state.0
+                            && cur_state.3 + word_w + ch_w > limit
+                            && word_w + ch_w > limit
+                        {
+                            Self::flush_wrapped_span(
+                                base_offset,
+                                space_w,
+                                &mut cur_state,
+                                out_spans,
+                                true,
+                            );
+                        }
+                        if word_has_chars && !cur_state.0 && word_w + ch_w > limit {
+                            out_spans.push(TextLineSpan::new(
+                                (base_offset + word_start) as u32,
+                                (base_offset + word_end) as u32,
+                                word_w,
+                            ));
+                            word_has_chars = false;
+                            word_w = 0.0;
+                        }
+                        if !word_has_chars {
+                            word_start = byte_idx;
+                            word_has_chars = true;
+                        }
+                        word_end = ch_end;
+                        word_w += ch_w;
+                    }
                 }
-            };
-            for (byte_idx, &blue_val) in raw_line.as_bytes().iter().enumerate() {
-                let ch_w: f32 = ascii_lut[blue_val as usize];
-                let ch_end: usize = byte_idx + 1;
-                if blue_val == b' ' {
-                    if cur_state.0 && cur_state.3 + word_w > limit {
-                        Self::flush_wrapped_span(
-                            base_offset,
-                            space_w,
-                            &mut cur_state,
-                            out_spans,
-                            true,
-                        );
-                    }
-                    if word_has_chars {
-                        Self::append_wrapped_span(
-                            &mut cur_state,
-                            (word_start, word_end, word_w),
-                            false,
-                        );
-                        word_has_chars = false;
-                        word_w = 0.0;
-                    }
-                    if cur_state.0 && cur_state.3 + ch_w <= limit {
-                        Self::append_wrapped_span(&mut cur_state, (byte_idx, ch_end, ch_w), true);
-                    }
-                } else {
-                    if cur_state.0 && cur_state.3 + word_w + ch_w > limit && word_w + ch_w > limit {
-                        Self::flush_wrapped_span(
-                            base_offset,
-                            space_w,
-                            &mut cur_state,
-                            out_spans,
-                            true,
-                        );
-                    }
-                    if word_has_chars && !cur_state.0 && word_w + ch_w > limit {
-                        out_spans.push(TextLineSpan::new(
-                            (base_offset + word_start) as u32,
-                            (base_offset + word_end) as u32,
-                            word_w,
-                        ));
-                        word_has_chars = false;
-                        word_w = 0.0;
-                    }
-                    if !word_has_chars {
-                        word_start = byte_idx;
-                        word_has_chars = true;
-                    }
-                    word_end = ch_end;
-                    word_w += ch_w;
-                }
-            }
+            });
         } else if text_has_bidi_or_complex(raw_line) {
             let shaped_clusters: Vec<(usize, usize, f32, bool, bool)> =
                 Self::collect_shaped_complex_clusters(raw_line, style);
@@ -2485,22 +2611,30 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    let cur_no_end: bool =
-                        Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
-                    let tail_w: f32 = Self::shaped_kinsoku_tail_width(
-                        raw_line,
-                        &shaped_clusters,
-                        idx + 1,
-                        cur_no_end,
-                    );
-                    if cur_state.0 && cur_state.3 + char_width + tail_w > limit {
-                        Self::flush_wrapped_span(
-                            base_offset,
-                            space_w,
-                            &mut cur_state,
-                            out_spans,
-                            false,
-                        );
+                    if cur_state.0 {
+                        let needs_flush: bool =
+                            if metrics.3 >= 0.0 && cur_state.3 + char_width > limit {
+                                true
+                            } else {
+                                let cur_no_end: bool =
+                                    Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
+                                let tail_w: f32 = Self::shaped_kinsoku_tail_width(
+                                    raw_line,
+                                    &shaped_clusters,
+                                    idx + 1,
+                                    cur_no_end,
+                                );
+                                cur_state.3 + char_width + tail_w > limit
+                            };
+                        if needs_flush {
+                            Self::flush_wrapped_span(
+                                base_offset,
+                                space_w,
+                                &mut cur_state,
+                                out_spans,
+                                false,
+                            );
+                        }
                     }
                     Self::append_wrapped_span(
                         &mut cur_state,
@@ -2608,25 +2742,33 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    let cur_no_end: bool =
-                        Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
-                    let tail_w: f32 = Self::peek_kinsoku_tail_width(
-                        raw_line,
-                        bytes,
-                        ch_end,
-                        cur_no_end,
-                        metrics,
-                        style,
-                        native_ascii,
-                    );
-                    if cur_state.0 && cur_state.3 + char_width + tail_w > limit {
-                        Self::flush_wrapped_span(
-                            base_offset,
-                            space_w,
-                            &mut cur_state,
-                            out_spans,
-                            false,
-                        );
+                    if cur_state.0 {
+                        let needs_flush: bool =
+                            if metrics.3 >= 0.0 && cur_state.3 + char_width > limit {
+                                true
+                            } else {
+                                let cur_no_end: bool =
+                                    Self::cluster_is_kinsoku_line_end(&raw_line[byte_idx..ch_end]);
+                                let tail_w: f32 = Self::peek_kinsoku_tail_width(
+                                    raw_line,
+                                    bytes,
+                                    ch_end,
+                                    cur_no_end,
+                                    metrics,
+                                    style,
+                                    native_ascii,
+                                );
+                                cur_state.3 + char_width + tail_w > limit
+                            };
+                        if needs_flush {
+                            Self::flush_wrapped_span(
+                                base_offset,
+                                space_w,
+                                &mut cur_state,
+                                out_spans,
+                                false,
+                            );
+                        }
                     }
                     Self::append_wrapped_span(
                         &mut cur_state,

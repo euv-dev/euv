@@ -101,11 +101,11 @@ pub struct ParticleSystem {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) vel_y: Vec<f32>,
-    /// Hot SoA elapsed particle ages in seconds compacted in `[0..active_count)`.
+    /// Hot SoA absolute expiration timestamps in seconds compacted in `[0..active_count)`.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) age: Vec<f32>,
+    pub(crate) expire_time: Vec<f32>,
     /// Hot SoA total particle lifetimes in seconds compacted in `[0..active_count)`.
     #[get(skip)]
     #[get_mut(skip)]
@@ -136,11 +136,16 @@ pub struct ParticleSystem {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) end_color: Vec<Color>,
-    /// Conservative lower bound on remaining lifetime across active particles enabling branchless updates.
+    /// Monotonic simulation clock in seconds enabling O(1) timestamp-based particle aging without per-particle age writes.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) min_remaining_life: f32,
+    pub(crate) sim_time: f32,
+    /// Conservative minimum expiration timestamp across active particles enabling branchless SIMD fast updates.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) min_expire_time: f32,
     /// Next circular overwrite cursor used when `active_count == capacity`.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]

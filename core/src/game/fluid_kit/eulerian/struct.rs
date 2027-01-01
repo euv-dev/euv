@@ -53,6 +53,10 @@ pub(crate) struct MacScratch2D {
     pub(crate) scalar_scratch: Vec<f32>,
     /// Secondary cell-centered MacCormack scratch for dye/temperature advection.
     pub(crate) scalar_aux: Vec<f32>,
+    /// Pre-allocated MacCormack local minimum clamp cache eliminating the second RK2 backtrace pass.
+    pub(crate) clamp_lo: Vec<f32>,
+    /// Pre-allocated MacCormack local maximum clamp cache eliminating the second RK2 backtrace pass.
+    pub(crate) clamp_hi: Vec<f32>,
     /// Cell-centered 2D scalar curl buffer for vorticity confinement.
     pub(crate) curl: Vec<f32>,
     /// Conjugate Gradient residual vector `r`.

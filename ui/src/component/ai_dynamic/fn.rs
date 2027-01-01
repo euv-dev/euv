@@ -2164,7 +2164,7 @@ pub(crate) fn mount_ai_dynamic_slot(
             }
             if !child_ids.is_empty() {
                 ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-                    tree.replace_children(host_id, child_ids);
+                    tree.replace_children(host_id, &child_ids);
                 });
             }
             if animate_entrance {
@@ -2276,7 +2276,7 @@ pub(crate) fn reconcile_ai_dynamic_slot(
         if next_ids != old_child_ids {
             let ctx: Context = Context::current();
             ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-                tree.replace_children(host_id, next_ids);
+                tree.replace_children(host_id, &next_ids);
             });
         }
         prev.key = next_key;
@@ -2356,13 +2356,25 @@ where
             }
             let rt_title: Signal<AiDynamicStateMap> = shared_state;
             let rt_sub: Signal<AiDynamicStateMap> = shared_state;
+            let has_title_text: bool = !title_tpl.is_empty();
+            let has_sub_text: bool = !sub_tpl.is_empty();
+            let title_has_tpl: bool = title_tpl.contains("{{");
+            let sub_has_tpl: bool = sub_tpl.contains("{{");
             let title_text = move || -> String {
-                let st: AiDynamicStateMap = rt_title.get();
-                interpolate_ai_dynamic_template(&title_tpl, &st, &AiDynamicEvalScope::default())
+                if !title_has_tpl {
+                    return title_tpl.clone();
+                }
+                rt_title.with_ref(|st: &AiDynamicStateMap| {
+                    interpolate_ai_dynamic_template(&title_tpl, st, &AiDynamicEvalScope::default())
+                })
             };
             let sub_text = move || -> String {
-                let st: AiDynamicStateMap = rt_sub.get();
-                interpolate_ai_dynamic_template(&sub_tpl, &st, &AiDynamicEvalScope::default())
+                if !sub_has_tpl {
+                    return sub_tpl.clone();
+                }
+                rt_sub.with_ref(|st: &AiDynamicStateMap| {
+                    interpolate_ai_dynamic_template(&sub_tpl, st, &AiDynamicEvalScope::default())
+                })
             };
             let head_row_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
@@ -2394,7 +2406,7 @@ where
                 }
             };
             let mut head_items: Vec<NodeId> = Vec::new();
-            if !title_sig.get_untracked().is_empty() {
+            if has_title_text {
                 head_items.push(view! {
                     text {
                         bind_style: title_style
@@ -2402,7 +2414,7 @@ where
                     }
                 });
             }
-            if !subtitle_sig.get_untracked().is_empty() {
+            if has_sub_text {
                 head_items.push(view! {
                     text {
                         bind_style: sub_style
@@ -2611,7 +2623,8 @@ where
         Rc::new(RefCell::new(AiDynamicReconcileState {
             root_slot: None,
             fallback_scope: None,
-            handlers: BTreeMap::new(),
+            handlers: Rc::new(BTreeMap::new()),
+            initial_state: Rc::new(AiDynamicStateMap::new()),
             tokens: None,
             stats: AiDynamicReconcileStats::default(),
         }));
@@ -2660,7 +2673,7 @@ where
                         state_ref.fallback_scope = Some(fb_scope);
                         state_ref.tokens = Some(live);
                         eff_ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-                            tree.replace_children(content_host_id, vec![empty_node]);
+                            tree.replace_children(content_host_id, &[empty_node]);
                         });
                     }
                     Some(Err(err_msg)) => {
@@ -2687,7 +2700,7 @@ where
                         state_ref.fallback_scope = Some(fb_scope);
                         state_ref.tokens = Some(live);
                         eff_ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-                            tree.replace_children(content_host_id, vec![alert_node]);
+                            tree.replace_children(content_host_id, &[alert_node]);
                         });
                     }
                     Some(Ok((spec, is_streaming))) => {
@@ -2697,20 +2710,44 @@ where
                         if let Some(prev_fb) = state_ref.fallback_scope.take() {
                             prev_fb.dispose();
                         }
-                        let cur_snap: AiDynamicStateSnapshot = capture_ai_dynamic_state_snapshot(
-                            spec.get_version(),
-                            0,
-                            &shared_state.get_untracked(),
-                        );
-                        let merged_state: AiDynamicStateMap =
-                            migrate_ai_dynamic_state_snapshot(&cur_snap, spec.get_initial_state());
-                        if merged_state != *cur_snap.get_state() {
+                        let needs_state_merge: bool =
+                            shared_state.with_ref_untracked(|cur_map: &AiDynamicStateMap| {
+                                spec.get_initial_state()
+                                    .keys()
+                                    .any(|key: &String| !cur_map.contains_key(key))
+                            });
+                        if needs_state_merge {
+                            let merged_state: AiDynamicStateMap =
+                                shared_state.with_ref_untracked(|cur_map: &AiDynamicStateMap| {
+                                    let cur_snap: AiDynamicStateSnapshot =
+                                        capture_ai_dynamic_state_snapshot(
+                                            spec.get_version(),
+                                            0,
+                                            cur_map,
+                                        );
+                                    migrate_ai_dynamic_state_snapshot(
+                                        &cur_snap,
+                                        spec.get_initial_state(),
+                                    )
+                                });
                             let _: bool = shared_state.set(merged_state);
                         }
+                        let same_handlers: bool = *state_ref.handlers == *spec.get_handlers();
+                        let handlers_rc: Rc<BTreeMap<String, Vec<AiDynamicOp>>> = if same_handlers {
+                            Rc::clone(&state_ref.handlers)
+                        } else {
+                            Rc::new(spec.get_handlers().clone())
+                        };
+                        let initial_rc: Rc<AiDynamicStateMap> =
+                            if *state_ref.initial_state == *spec.get_initial_state() {
+                                Rc::clone(&state_ref.initial_state)
+                            } else {
+                                Rc::new(spec.get_initial_state().clone())
+                            };
                         let mut runtime: AiDynamicRuntime = base_runtime.clone();
                         let _: &mut AiDynamicRuntime = runtime
-                            .set_initial_state(Rc::new(spec.get_initial_state().clone()))
-                            .set_handlers(Rc::new(spec.get_handlers().clone()));
+                            .set_initial_state(Rc::clone(&initial_rc))
+                            .set_handlers(Rc::clone(&handlers_rc));
                         if !is_streaming {
                             if !spec.get_on_mount().is_empty() && !mounted_on_complete.get() {
                                 mounted_on_complete.set(true);
@@ -2722,8 +2759,7 @@ where
                         } else {
                             mounted_on_complete.set(false);
                         }
-                        let same_env: bool = state_ref.handlers == *spec.get_handlers()
-                            && state_ref.tokens == Some(live);
+                        let same_env: bool = same_handlers && state_ref.tokens == Some(live);
                         let root_key: String = ai_dynamic_node_stable_key(spec.get_root(), 0);
                         let prev_root_id: Option<NodeId> = state_ref
                             .root_slot
@@ -2736,33 +2772,40 @@ where
                             same_env,
                             animate_new: is_streaming,
                         };
+                        let prev_slot_opt: Option<AiDynamicMountedSlot> =
+                            state_ref.root_slot.take();
                         let next_slot: AiDynamicMountedSlot =
-                            if let Some(prev_slot) = state_ref.root_slot.take() {
-                                reconcile_ai_dynamic_slot(
-                                    prev_slot,
-                                    spec.get_root(),
-                                    root_key,
-                                    &rctx,
-                                    &mut state_ref.stats,
-                                )
-                            } else {
-                                mount_ai_dynamic_slot(
-                                    spec.get_root(),
-                                    root_key,
-                                    rctx.runtime,
-                                    rctx.scope,
-                                    rctx.depth,
-                                    rctx.animate_new,
-                                    &mut state_ref.stats,
-                                )
-                            };
+                            eff_ctx.get_scene().with_mount_batch(|| {
+                                if let Some(prev_slot) = prev_slot_opt {
+                                    reconcile_ai_dynamic_slot(
+                                        prev_slot,
+                                        spec.get_root(),
+                                        root_key,
+                                        &rctx,
+                                        &mut state_ref.stats,
+                                    )
+                                } else {
+                                    mount_ai_dynamic_slot(
+                                        spec.get_root(),
+                                        root_key,
+                                        rctx.runtime,
+                                        rctx.scope,
+                                        rctx.depth,
+                                        rctx.animate_new,
+                                        &mut state_ref.stats,
+                                    )
+                                }
+                            });
                         let next_root_id: NodeId = next_slot.node_id;
                         state_ref.root_slot = Some(next_slot);
-                        state_ref.handlers = spec.get_handlers().clone();
+                        if !same_handlers {
+                            state_ref.handlers = handlers_rc;
+                        }
+                        state_ref.initial_state = initial_rc;
                         state_ref.tokens = Some(live);
                         if prev_root_id != Some(next_root_id) {
                             eff_ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-                                tree.replace_children(content_host_id, vec![next_root_id]);
+                                tree.replace_children(content_host_id, &[next_root_id]);
                             });
                         }
                     }

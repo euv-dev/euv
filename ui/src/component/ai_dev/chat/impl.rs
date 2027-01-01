@@ -504,17 +504,32 @@ impl EuvChatMessage {
             let h_txt: SceneHandle = ctx.get_scene().clone();
             let (txt_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 Effect::new(move || {
-                    let latest: String = content_sig.get();
-                    h_txt.with_write(
-                        |tree: &mut SceneTree| {
-                            if let Some(n) = tree.get_node_mut(txt_node) {
-                                let _: &mut SceneNode = n.set_kind(NodeKind::Text(latest));
-                                let dirty_text_layout: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
-                                tree.mark_dirty(txt_node, dirty_text_layout | DIRTY_PAINT);
-                            }
-                        },
-                        (),
-                    );
+                    content_sig.with_ref(|latest: &String| {
+                        h_txt.with_write(
+                            |tree: &mut SceneTree| {
+                                if let Some(n) = tree.get_node_mut(txt_node) {
+                                    let changed: bool =
+                                        if let NodeKind::Text(cur) = n.get_mut_kind() {
+                                            if cur != latest {
+                                                cur.clone_from(latest);
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        } else {
+                                            let _: &mut SceneNode =
+                                                n.set_kind(NodeKind::Text(latest.clone()));
+                                            true
+                                        };
+                                    if changed {
+                                        let dirty_text_layout: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
+                                        tree.mark_dirty(txt_node, dirty_text_layout | DIRTY_PAINT);
+                                    }
+                                }
+                            },
+                            (),
+                        );
+                    });
                 })
             });
             ctx.get_scene().with_write(
@@ -556,7 +571,7 @@ impl EuvChatMessage {
         let on_copy_btn: Option<MarkdownStrCallback> = on_copy.as_ref().map(Rc::clone);
         let i18n_chat: UiI18nStrings = UiI18nStrings::current();
         let copy_btn: NodeId = mount_chat_action_icon_btn(
-            i18n_chat.get_copy().as_str(),
+            i18n_chat.get_copy().as_ref(),
             base_tokens,
             move |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
                 let lp: ThemePalette = live_tok.get_palette();
@@ -588,7 +603,7 @@ impl EuvChatMessage {
         let msg_id_regen: String = message_id.clone();
         let on_regen_opt: Option<ChatMessageIdCallback> = on_regenerate.as_ref().map(Rc::clone);
         let regen_btn: NodeId = mount_chat_action_icon_btn(
-            i18n_chat.get_regenerate().as_str(),
+            i18n_chat.get_regenerate().as_ref(),
             base_tokens,
             move |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
                 let color: Color = live_tok.get_palette().get_muted_foreground();
@@ -603,7 +618,7 @@ impl EuvChatMessage {
         let msg_id_good: String = message_id.clone();
         let on_fb_good: Option<ChatFeedbackCallback> = on_feedback.as_ref().map(Rc::clone);
         let good_btn: NodeId = mount_chat_action_icon_btn(
-            i18n_chat.get_helpful().as_str(),
+            i18n_chat.get_helpful().as_ref(),
             base_tokens,
             move |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
                 let lp: ThemePalette = live_tok.get_palette();
@@ -625,7 +640,7 @@ impl EuvChatMessage {
         let msg_id_bad: String = message_id.clone();
         let on_fb_bad: Option<ChatFeedbackCallback> = on_feedback.as_ref().map(Rc::clone);
         let bad_btn: NodeId = mount_chat_action_icon_btn(
-            i18n_chat.get_unhelpful().as_str(),
+            i18n_chat.get_unhelpful().as_ref(),
             base_tokens,
             move |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
                 let lp: ThemePalette = live_tok.get_palette();
@@ -876,9 +891,9 @@ impl EuvChatMessage {
                         if let Some(node) = tree.get_node_mut(copy_btn) {
                             let cur_i18n: UiI18nStrings = UiI18nStrings::current();
                             let next_a11y: String = if is_copied {
-                                cur_i18n.get_copied().clone()
+                                cur_i18n.get_copied().to_string()
                             } else {
-                                cur_i18n.get_copy().clone()
+                                cur_i18n.get_copy().to_string()
                             };
                             if let Some(a11y) = node.get_mut_a11y() {
                                 let _: &mut A11yProps = a11y.set_label(next_a11y);
@@ -1484,7 +1499,7 @@ impl EuvChatThread {
                         })
                         .collect()
                 });
-                handle_list.replace_children_safe(list_host, built);
+                handle_list.replace_children_safe(list_host, &built);
                 if sticky_bottom.get_untracked() {
                     handle_list.with_write(
                         |tree: &mut SceneTree| {
@@ -2259,7 +2274,7 @@ impl EuvChatComposer {
                     }
                     out
                 });
-                handle_btn.replace_children_safe(action_host, btn_nodes);
+                handle_btn.replace_children_safe(action_host, &btn_nodes);
             });
             let _: Effect = Effect::new(move || {
                 if !has_models {

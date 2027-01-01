@@ -988,7 +988,7 @@ pub(crate) fn animate_fullscreen_portal_exit(
                     false,
                 );
                 if is_still_hidden {
-                    cleanup_scene.replace_children_safe(portal, Vec::new());
+                    cleanup_scene.replace_children_safe(portal, &Vec::new());
                 }
             });
         }

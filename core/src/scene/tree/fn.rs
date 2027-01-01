@@ -79,6 +79,87 @@ where
     }
 }
 
+/// Executes `operation` against the active ambient `SceneTree` without cloning `Context` and with zero `RefCell` overhead inside `with_mount_batch`.
+///
+/// # Arguments
+///
+/// - `CallbackFn` - Scene mutation closure receiving `&mut SceneTree`.
+/// - `ReturnValue` - Fallback value when the active tree is re-entrantly borrowed.
+///
+/// # Returns
+///
+/// - `ReturnValue` - Closure result or `fallback`.
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+pub(crate) fn with_active_scene_write<CallbackFn, ReturnValue>(
+    operation: CallbackFn,
+    fallback: ReturnValue,
+) -> ReturnValue
+where
+    CallbackFn: FnOnce(&mut SceneTree) -> ReturnValue,
+{
+    let batch_entry: Option<(usize, NonNull<SceneTree>)> =
+        ACTIVE_MOUNT_TREE.with(|slot: &Cell<Option<(usize, NonNull<SceneTree>)>>| slot.take());
+    if let Some((inner_addr, mut tree_ptr)) = batch_entry {
+        let _restore: MountBatchRestoreGuard = MountBatchRestoreGuard {
+            saved: Some((inner_addr, tree_ptr)),
+        };
+        let tree_mut: &mut SceneTree = unsafe { tree_ptr.as_mut() };
+        return operation(tree_mut);
+    }
+    let active_scene: Option<SceneHandle> =
+        ACTIVE_CONTEXT.with(|slot: &RefCell<Option<Context>>| {
+            slot.try_borrow()
+                .ok()
+                .and_then(|borrowed: Ref<'_, Option<Context>>| {
+                    borrowed
+                        .as_ref()
+                        .map(|ctx: &Context| ctx.get_scene().clone())
+                })
+        });
+    if let Some(scene) = active_scene {
+        scene.with_write(operation, fallback)
+    } else {
+        let fallback_scene: SceneHandle = SceneHandle::new_tree();
+        fallback_scene.with_write(operation, fallback)
+    }
+}
+
+/// Runs `operation` inside a single outer `SceneTree` write borrow when an ambient `Context` is active and not yet batched.
+///
+/// # Arguments
+///
+/// - `CallbackFn` - Mount closure whose nested `with_active_scene_write` calls share one outer borrow.
+///
+/// # Returns
+///
+/// - `ReturnValue` - Value produced by `operation`.
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+pub(crate) fn with_active_mount_batch<CallbackFn, ReturnValue>(operation: CallbackFn) -> ReturnValue
+where
+    CallbackFn: FnOnce() -> ReturnValue,
+{
+    let already_batched: bool = ACTIVE_MOUNT_TREE
+        .with(|slot: &Cell<Option<(usize, NonNull<SceneTree>)>>| slot.get().is_some());
+    if already_batched {
+        return operation();
+    }
+    let active_scene: Option<SceneHandle> =
+        ACTIVE_CONTEXT.with(|slot: &RefCell<Option<Context>>| {
+            slot.try_borrow()
+                .ok()
+                .and_then(|borrowed: Ref<'_, Option<Context>>| {
+                    borrowed
+                        .as_ref()
+                        .map(|ctx: &Context| ctx.get_scene().clone())
+                })
+        });
+    if let Some(scene) = active_scene {
+        scene.with_mount_batch(operation)
+    } else {
+        operation()
+    }
+}
+
 /// Returns a cloned handle to the active ambient `Context`.
 ///
 /// # Returns

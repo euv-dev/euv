@@ -396,7 +396,6 @@ impl EuvEChart {
                 return;
             }
             let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-            let cur_state: EuvChartState = state_sig.get_untracked();
             let hover_pos: Option<Point> = hover_pos_sig.get_untracked();
             let cur_rev: u64 = paint_opt_rev.get();
             let sc_node: NodeId = inline_scroll_paint.get();
@@ -423,98 +422,157 @@ impl EuvEChart {
             }
             let scale_factor: f32 = display_list.get_scale_factor().max(0.5);
             let scale_bits: u32 = scale_factor.to_bits();
-            let base_state: EuvChartState = if cur_state.hover_pos_opt().is_some() {
-                cur_state.without_hover()
-            } else {
-                cur_state
-            };
-            if let Ok(guard) = inline_cache.try_borrow()
-                && let Some(cached) = guard.as_ref()
-                && cached.get_bounds() == bounds
-                && cached.get_visible_viewport() == vis_vp
-                && cached.get_tokens() == live_tok
-                && cached.get_base_state() == &base_state
-                && cached.get_rev() == cur_rev
-                && cached.get_scale_bits() == scale_bits
-            {
-                display_list.extend_commands(cached.get_base_commands().as_slice());
-                let matched: Vec<EuvChartDatumHit> = if hover_pos.is_some() {
-                    let mut hover_state: EuvChartState = base_state;
-                    hover_state.set_hover_pos(hover_pos);
-                    match opt_sig_opt {
-                        Some(sig) => {
-                            let live_opt: EuvChartOption = sig.get_untracked();
-                            render_echart_hover_overlay(
-                                &live_opt,
-                                &hover_state,
-                                cached.get_base_result(),
-                                vis_vp,
-                                live_tok,
-                                display_list,
-                            )
+            let origin: Point = Point::new(bounds.get_x(), bounds.get_y());
+            let local_bounds: Rect = Rect::new(0.0, 0.0, bounds.get_width(), bounds.get_height());
+            let local_vis: Rect = Rect::new(
+                vis_vp.get_x() - origin.get_x(),
+                vis_vp.get_y() - origin.get_y(),
+                vis_vp.get_width(),
+                vis_vp.get_height(),
+            );
+            let cache_hit: bool = state_sig.with_ref_untracked(|cur_state: &EuvChartState| {
+                if let Ok(mut guard) = inline_cache.try_borrow_mut()
+                    && let Some(cached) = guard.as_mut()
+                    && cached.get_local_bounds() == local_bounds
+                    && cached.get_local_visible_viewport() == local_vis
+                    && cached.get_tokens() == live_tok
+                    && cached.get_base_state().matches_without_hover(cur_state)
+                    && cached.get_rev() == cur_rev
+                    && cached.get_scale_bits() == scale_bits
+                {
+                    display_list.extend_commands_translated(
+                        cached.get_base_commands().as_slice(),
+                        origin.get_x(),
+                        origin.get_y(),
+                    );
+                    if cached.get_last_origin() != origin {
+                        let _: &mut ChartPaintCache = cached.set_last_origin(origin);
+                        if let Ok(mut r_guard) = paint_res.try_borrow_mut() {
+                            *r_guard = cached
+                                .get_base_result()
+                                .translated(origin.get_x(), origin.get_y());
                         }
-                        None => paint_opt_rc.with_resolved(|live_opt: &EuvChartOption| {
-                            render_echart_hover_overlay(
-                                live_opt,
-                                &hover_state,
-                                cached.get_base_result(),
-                                vis_vp,
-                                live_tok,
-                                display_list,
-                            )
-                        }),
                     }
-                } else {
-                    Vec::new()
-                };
-                if let Ok(mut r_guard) = paint_res.try_borrow_mut() {
-                    r_guard.set_active_tooltip_hits(matched);
+                    let matched: Vec<EuvChartDatumHit> = if hover_pos.is_some() {
+                        if let Ok(r_guard) = paint_res.try_borrow() {
+                            match opt_sig_opt {
+                                Some(sig) => sig.with_ref_untracked(|live_opt: &EuvChartOption| {
+                                    render_echart_hover_overlay(
+                                        live_opt,
+                                        hover_pos,
+                                        &r_guard,
+                                        vis_vp,
+                                        live_tok,
+                                        display_list,
+                                    )
+                                }),
+                                None => paint_opt_rc.with_resolved(|live_opt: &EuvChartOption| {
+                                    render_echart_hover_overlay(
+                                        live_opt,
+                                        hover_pos,
+                                        &r_guard,
+                                        vis_vp,
+                                        live_tok,
+                                        display_list,
+                                    )
+                                }),
+                            }
+                        } else {
+                            Vec::new()
+                        }
+                    } else {
+                        Vec::new()
+                    };
+                    if let Ok(mut r_guard) = paint_res.try_borrow_mut() {
+                        let _: &mut EuvChartRenderResult = r_guard.set_active_tooltip_hits(matched);
+                    }
+                    return true;
                 }
+                false
+            });
+            if cache_hit {
                 return;
             }
             record_chart_paint_build();
-            let opt_snapshot: EuvChartOption = match opt_sig_opt {
-                Some(sig) => sig.get_untracked(),
-                None => paint_opt_rc.resolve_clone(),
-            };
-            let canvas_opt: EuvChartOption = opt_snapshot.without_title();
+            let base_state: EuvChartState =
+                state_sig.with_ref_untracked(|cur_state: &EuvChartState| {
+                    if cur_state.hover_pos_opt().is_some() {
+                        cur_state.without_hover()
+                    } else {
+                        cur_state.clone()
+                    }
+                });
             let mut scratch: DisplayList = DisplayList::default();
             scratch.reset(display_list.get_viewport(), scale_factor);
-            let base_res: EuvChartRenderResult = render_echart_in_viewport(
-                &canvas_opt,
-                &base_state,
-                bounds,
-                vis_vp,
-                live_tok,
-                &mut scratch,
-            );
+            let base_res: EuvChartRenderResult = match opt_sig_opt {
+                Some(sig) => sig.with_ref_untracked(|live_opt: &EuvChartOption| {
+                    render_echart_in_viewport_opts(
+                        live_opt,
+                        &base_state,
+                        local_bounds,
+                        local_vis,
+                        live_tok,
+                        true,
+                        &mut scratch,
+                    )
+                }),
+                None => paint_opt_rc.with_resolved(|live_opt: &EuvChartOption| {
+                    render_echart_in_viewport_opts(
+                        live_opt,
+                        &base_state,
+                        local_bounds,
+                        local_vis,
+                        live_tok,
+                        true,
+                        &mut scratch,
+                    )
+                }),
+            };
             let base_cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
-            display_list.extend_commands(base_cmds.as_slice());
+            display_list.extend_commands_translated(
+                base_cmds.as_slice(),
+                origin.get_x(),
+                origin.get_y(),
+            );
+            let mut full_res: EuvChartRenderResult =
+                base_res.translated(origin.get_x(), origin.get_y());
             let matched: Vec<EuvChartDatumHit> = if hover_pos.is_some() {
-                let mut hover_state: EuvChartState = base_state.clone();
-                hover_state.set_hover_pos(hover_pos);
-                render_echart_hover_overlay(
-                    &canvas_opt,
-                    &hover_state,
-                    &base_res,
-                    vis_vp,
-                    live_tok,
-                    display_list,
-                )
+                match opt_sig_opt {
+                    Some(sig) => sig.with_ref_untracked(|live_opt: &EuvChartOption| {
+                        render_echart_hover_overlay(
+                            live_opt,
+                            hover_pos,
+                            &full_res,
+                            vis_vp,
+                            live_tok,
+                            display_list,
+                        )
+                    }),
+                    None => paint_opt_rc.with_resolved(|live_opt: &EuvChartOption| {
+                        render_echart_hover_overlay(
+                            live_opt,
+                            hover_pos,
+                            &full_res,
+                            vis_vp,
+                            live_tok,
+                            display_list,
+                        )
+                    }),
+                }
             } else {
                 Vec::new()
             };
-            let mut full_res: EuvChartRenderResult = base_res.clone();
             if !matched.is_empty() {
-                full_res.set_active_tooltip_hits(matched);
+                let _: &mut EuvChartRenderResult = full_res.set_active_tooltip_hits(matched);
             }
             if let Ok(mut r_guard) = paint_res.try_borrow_mut() {
                 *r_guard = full_res;
             }
             if let Ok(mut guard) = inline_cache.try_borrow_mut() {
                 *guard = Some(ChartPaintCache {
-                    bounds,
-                    visible_viewport: vis_vp,
+                    local_bounds,
+                    local_visible_viewport: local_vis,
+                    last_origin: origin,
                     tokens: live_tok,
                     base_state,
                     rev: cur_rev,
@@ -871,95 +929,142 @@ impl EuvEChart {
                 }
                 let scale_factor: f32 = draw_commands.get_scale_factor().max(0.5);
                 let scale_bits: u32 = scale_factor.to_bits();
+                let origin: Point = Point::new(bounds.get_x(), bounds.get_y());
+                let local_bounds: Rect =
+                    Rect::new(0.0, 0.0, bounds.get_width(), bounds.get_height());
+                let local_vis: Rect = Rect::new(
+                    vis_vp.get_x() - origin.get_x(),
+                    vis_vp.get_y() - origin.get_y(),
+                    vis_vp.get_width(),
+                    vis_vp.get_height(),
+                );
                 let base_state: EuvChartState = if cur_st.hover_pos_opt().is_some() {
                     cur_st.without_hover()
                 } else {
                     cur_st
                 };
-                if let Ok(guard) = modal_cache.try_borrow()
-                    && let Some(cached) = guard.as_ref()
-                    && cached.get_bounds() == bounds
-                    && cached.get_visible_viewport() == vis_vp
+                if let Ok(mut guard) = modal_cache.try_borrow_mut()
+                    && let Some(cached) = guard.as_mut()
+                    && cached.get_local_bounds() == local_bounds
+                    && cached.get_local_visible_viewport() == local_vis
                     && cached.get_tokens() == cur_tok
                     && cached.get_base_state() == &base_state
                     && cached.get_rev() == cur_rev
                     && cached.get_scale_bits() == scale_bits
                 {
-                    draw_commands.extend_commands(cached.get_base_commands().as_slice());
+                    draw_commands.extend_commands_translated(
+                        cached.get_base_commands().as_slice(),
+                        origin.get_x(),
+                        origin.get_y(),
+                    );
+                    if cached.get_last_origin() != origin {
+                        let _: &mut ChartPaintCache = cached.set_last_origin(origin);
+                        if let Ok(mut r_guard) = modal_render_paint.try_borrow_mut() {
+                            *r_guard = cached
+                                .get_base_result()
+                                .translated(origin.get_x(), origin.get_y());
+                        }
+                    }
                     let matched: Vec<EuvChartDatumHit> = if hover_pos.is_some() {
-                        let mut hover_state: EuvChartState = base_state;
-                        hover_state.set_hover_pos(hover_pos);
-                        match opt_sig_opt {
-                            Some(sig) => {
-                                let live_opt: EuvChartOption = sig.get_untracked();
-                                render_echart_hover_overlay(
-                                    &live_opt,
-                                    &hover_state,
-                                    cached.get_base_result(),
+                        if let Ok(r_guard) = modal_render_paint.try_borrow() {
+                            match opt_sig_opt {
+                                Some(sig) => sig.with_ref_untracked(|live_opt: &EuvChartOption| {
+                                    render_echart_hover_overlay(
+                                        live_opt,
+                                        hover_pos,
+                                        &r_guard,
+                                        vis_vp,
+                                        cur_tok,
+                                        draw_commands,
+                                    )
+                                }),
+                                None => render_echart_hover_overlay(
+                                    modal_opt_rc.as_ref(),
+                                    hover_pos,
+                                    &r_guard,
                                     vis_vp,
                                     cur_tok,
                                     draw_commands,
-                                )
+                                ),
                             }
-                            None => render_echart_hover_overlay(
-                                modal_opt_rc.as_ref(),
-                                &hover_state,
-                                cached.get_base_result(),
-                                vis_vp,
-                                cur_tok,
-                                draw_commands,
-                            ),
+                        } else {
+                            Vec::new()
                         }
                     } else {
                         Vec::new()
                     };
                     if let Ok(mut r_guard) = modal_render_paint.try_borrow_mut() {
-                        r_guard.set_active_tooltip_hits(matched);
+                        let _: &mut EuvChartRenderResult = r_guard.set_active_tooltip_hits(matched);
                     }
                     return;
                 }
-                let live_opt: EuvChartOption = match opt_sig_opt {
-                    Some(sig) => sig.get_untracked(),
-                    None => (*modal_opt_rc).clone(),
-                };
-                let modal_canvas_opt: EuvChartOption = live_opt.without_title();
                 let mut scratch: DisplayList = DisplayList::default();
                 scratch.reset(draw_commands.get_viewport(), scale_factor);
-                let base_res: EuvChartRenderResult = render_echart_in_viewport(
-                    &modal_canvas_opt,
-                    &base_state,
-                    bounds,
-                    vis_vp,
-                    cur_tok,
-                    &mut scratch,
-                );
-                let base_cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
-                draw_commands.extend_commands(base_cmds.as_slice());
-                let matched: Vec<EuvChartDatumHit> = if hover_pos.is_some() {
-                    let mut hover_state: EuvChartState = base_state.clone();
-                    hover_state.set_hover_pos(hover_pos);
-                    render_echart_hover_overlay(
-                        &modal_canvas_opt,
-                        &hover_state,
-                        &base_res,
-                        vis_vp,
+                let base_res: EuvChartRenderResult = match opt_sig_opt {
+                    Some(sig) => sig.with_ref_untracked(|live_opt: &EuvChartOption| {
+                        render_echart_in_viewport_opts(
+                            live_opt,
+                            &base_state,
+                            local_bounds,
+                            local_vis,
+                            cur_tok,
+                            true,
+                            &mut scratch,
+                        )
+                    }),
+                    None => render_echart_in_viewport_opts(
+                        modal_opt_rc.as_ref(),
+                        &base_state,
+                        local_bounds,
+                        local_vis,
                         cur_tok,
-                        draw_commands,
-                    )
+                        true,
+                        &mut scratch,
+                    ),
+                };
+                let base_cmds: Vec<DrawCommand> = take(scratch.get_mut_commands());
+                draw_commands.extend_commands_translated(
+                    base_cmds.as_slice(),
+                    origin.get_x(),
+                    origin.get_y(),
+                );
+                let mut full_res: EuvChartRenderResult =
+                    base_res.translated(origin.get_x(), origin.get_y());
+                let matched: Vec<EuvChartDatumHit> = if hover_pos.is_some() {
+                    match opt_sig_opt {
+                        Some(sig) => sig.with_ref_untracked(|live_opt: &EuvChartOption| {
+                            render_echart_hover_overlay(
+                                live_opt,
+                                hover_pos,
+                                &full_res,
+                                vis_vp,
+                                cur_tok,
+                                draw_commands,
+                            )
+                        }),
+                        None => render_echart_hover_overlay(
+                            modal_opt_rc.as_ref(),
+                            hover_pos,
+                            &full_res,
+                            vis_vp,
+                            cur_tok,
+                            draw_commands,
+                        ),
+                    }
                 } else {
                     Vec::new()
                 };
-                let mut full_res: EuvChartRenderResult = base_res.clone();
                 if !matched.is_empty() {
-                    full_res.set_active_tooltip_hits(matched);
+                    let _: &mut EuvChartRenderResult = full_res.set_active_tooltip_hits(matched);
                 }
                 if let Ok(mut r_guard) = modal_render_paint.try_borrow_mut() {
                     *r_guard = full_res;
                 }
                 if let Ok(mut guard) = modal_cache.try_borrow_mut() {
                     *guard = Some(ChartPaintCache {
-                        bounds,
-                        visible_viewport: vis_vp,
+                        local_bounds,
+                        local_visible_viewport: local_vis,
+                        last_origin: origin,
                         tokens: cur_tok,
                         base_state,
                         rev: cur_rev,
@@ -1835,7 +1940,7 @@ impl EuvEChart {
                                     return false;
                                 }
                                 tree.cancel_subtree_transitions(fs_portal);
-                                tree.replace_children(fs_portal, vec![panel]);
+                                tree.replace_children(fs_portal, &[panel]);
                                 if let Some(item_count_2) = tree.get_node_mut(fs_portal) {
                                     let computed_style_next: &mut Style =
                                         item_count_2.get_mut_style();

@@ -199,6 +199,20 @@ pub trait PlatformBackend: WindowController {
     /// - `Result<(), PlatformError>` - Clipboard write status.
     fn write_clipboard(&mut self, text: &str) -> Result<(), PlatformError>;
 
+    /// Returns whether an active assistive-technology consumer (OS screen reader, DOM ARIA mirror, or test harness) currently observes accessibility updates.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Backend reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when accessibility snapshots should be synchronized after rendered frames.
+    #[must_use]
+    fn a11y_consumer_active(&self) -> bool {
+        false
+    }
+
     /// Synchronizes the compiled accessibility tree and incremental diff to the host OS screen reader or DOM ARIA mirror.
     ///
     /// # Arguments

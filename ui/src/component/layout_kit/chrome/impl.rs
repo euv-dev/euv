@@ -536,41 +536,34 @@ impl EuvBackToTop {
                 );
             }
         };
-        let btn_style = move || -> Style {
-            let live: ThemeTokens = use_live_tokens(base_tokens);
-            let geo: ThemeGeometry = live.get_geometry();
-            let visible: bool = Self::should_show(scroll_sig.get(), threshold_val);
-            let surface: SurfaceColors =
-                Self::button_colors(live.get_palette(), hovered.get(), pressed.get());
-            let st: Style = style! {
-                Layout::Position(Position::Fixed)
-                Space::Inset(Inset::new(None, Some(BACK_TO_TOP_EDGE_OFFSET), Some(BACK_TO_TOP_EDGE_OFFSET), None))
-                Flex::Direction(FlexDirection::Row)
-                Height::Size(Length::Number(geo.get_control_md()))
-                Space::Padding(Edges::symmetric(0.0, SPACE_MD))
-                Flex::AlignItems(AlignItems::Center)
-                Flex::JustifyContent(JustifyContent::Center)
-                Space::Gap(Length::Number(SPACE_XS))
-                Paint::Radius(Length::Number(RADIUS_PILL))
-                Paint::Background(surface.get_bg())
-                Paint::Border(Border::new(geo.get_border_width(), surface.get_border()))
-                Interact::Cursor(CursorIcon::Pointer)
-                Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME))
-                Layout::Display(if visible { Display::Flex } else { Display::None })
-                Interact::PointerEvents(if visible { PointerEvents::Auto } else { PointerEvents::None })
-            };
-            st.with_overrides(opt_style)
-        };
-        let lbl_style = move || -> Style {
-            let live: ThemeTokens = use_live_tokens(base_tokens);
-            let surface: SurfaceColors = Self::button_colors(live.get_palette(), false, false);
-            style! {
-                Text::Size(Length::Number(12.5))
-                Text::Weight(FontWeight::Medium)
-                Text::Color(surface.get_fg())
-            }
-            .with_overrides(label_ov)
-        };
+        let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+        let init_geo: ThemeGeometry = init_tok.get_geometry();
+        let init_visible: bool = Self::should_show(scroll_sig.get_untracked(), threshold_val);
+        let init_surface: SurfaceColors = Self::button_colors(init_tok.get_palette(), false, false);
+        let init_btn_style: Style = style! {
+            Layout::Position(Position::Fixed)
+            Space::Inset(Inset::new(None, Some(BACK_TO_TOP_EDGE_OFFSET), Some(BACK_TO_TOP_EDGE_OFFSET), None))
+            Flex::Direction(FlexDirection::Row)
+            Height::Size(Length::Number(init_geo.get_control_md()))
+            Space::Padding(Edges::symmetric(0.0, SPACE_MD))
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::Center)
+            Space::Gap(Length::Number(SPACE_XS))
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Paint::Background(init_surface.get_bg())
+            Paint::Border(Border::new(init_geo.get_border_width(), init_surface.get_border()))
+            Interact::Cursor(CursorIcon::Pointer)
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME))
+            Layout::Display(if init_visible { Display::Flex } else { Display::None })
+            Interact::PointerEvents(if init_visible { PointerEvents::Auto } else { PointerEvents::None })
+        }
+        .with_overrides(opt_style);
+        let init_lbl_style: Style = style! {
+            Text::Size(Length::Number(12.5))
+            Text::Weight(FontWeight::Medium)
+            Text::Color(init_surface.get_fg())
+        }
+        .with_overrides(label_ov);
         let paint_up_arrow = move |bounds: Rect, display_list: &mut DisplayList| {
             let live: ThemeTokens = live_tokens_untracked(base_tokens);
             let mut fg: Color = Self::button_colors(live.get_palette(), false, false).get_fg();
@@ -610,9 +603,11 @@ impl EuvBackToTop {
         }
         .with_overrides(icon_ov);
         let a11y_lbl: String = display_label.clone();
-        view! {
+        let mut icon_node: NodeId = NodeId::default();
+        let mut lbl_node: NodeId = NodeId::default();
+        let root_node: NodeId = view! {
             row {
-                bind_style: btn_style
+                style: init_btn_style
                 role: A11yRole::Button
                 a11y_label: a11y_lbl
                 on_pointer_enter: on_enter
@@ -621,15 +616,98 @@ impl EuvBackToTop {
                 on_pointer_up: on_up
                 on_click: on_click
                 canvas {
+                    node_ref: icon_node
                     style: icon_style
                     painter: paint_up_arrow
                 }
                 text {
-                    bind_style: lbl_style
+                    node_ref: lbl_node
+                    style: init_lbl_style
                     { display_label }
                 }
             }
-        }
+        };
+        let handle: SceneHandle = ctx.get_scene().clone();
+        let prev_state: Cell<(bool, bool, bool, ThemeKey)> =
+            Cell::new((init_visible, false, false, init_tok.key()));
+        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let visible: bool = Self::should_show(scroll_sig.get(), threshold_val);
+                let is_hov: bool = hovered.get();
+                let is_press: bool = pressed.get();
+                let live: ThemeTokens = use_live_tokens(base_tokens);
+                let (old_vis, old_hov, old_press, old_key): (bool, bool, bool, ThemeKey) =
+                    prev_state.replace((visible, is_hov, is_press, live.key()));
+                if old_vis == visible
+                    && old_hov == is_hov
+                    && old_press == is_press
+                    && old_key == live.key()
+                {
+                    return;
+                }
+                let vis_changed: bool = old_vis != visible;
+                let theme_changed: bool = old_key != live.key();
+                handle.with_write(
+                    |tree: &mut SceneTree| {
+                        let geo: ThemeGeometry = live.get_geometry();
+                        let surf: SurfaceColors =
+                            Self::button_colors(live.get_palette(), is_hov, is_press);
+                        if let Some(btn_n) = tree.get_node_mut(root_node) {
+                            let st: &mut Style = btn_n.get_mut_style();
+                            if vis_changed {
+                                let _: &mut LayoutStyle =
+                                    st.get_mut_layout().set_display(if visible {
+                                        Display::Flex
+                                    } else {
+                                        Display::None
+                                    });
+                            }
+                            let _: &mut PaintStyle = st
+                                .get_mut_paint()
+                                .set_background(Some(surf.get_bg()))
+                                .set_border(Border::new(geo.get_border_width(), surf.get_border()))
+                                .set_pointer_events(if visible {
+                                    PointerEvents::Auto
+                                } else {
+                                    PointerEvents::None
+                                });
+                            EuvPartStyles::reapply_visual_overrides(st, opt_style);
+                            let dirty: u16 = if vis_changed {
+                                DIRTY_LAYOUT | DIRTY_PAINT
+                            } else {
+                                DIRTY_PAINT
+                            };
+                            tree.mark_dirty(root_node, dirty);
+                        }
+                        if theme_changed {
+                            let idle_surf: SurfaceColors =
+                                Self::button_colors(live.get_palette(), false, false);
+                            if let Some(ln) = tree.get_node_mut(lbl_node) {
+                                let _: &mut TextStyle = ln
+                                    .get_mut_style()
+                                    .get_mut_text()
+                                    .set_color(idle_surf.get_fg());
+                                EuvPartStyles::reapply_text_overrides(
+                                    ln.get_mut_style().get_mut_text(),
+                                    label_ov,
+                                );
+                                tree.mark_dirty(lbl_node, DIRTY_PAINT);
+                            }
+                            tree.mark_dirty(icon_node, DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                mark_theme_owned(tree, &[root_node, icon_node, lbl_node]);
+                tree.attach_scope(root_node, scope);
+            },
+            (),
+        );
+        root_node
     }
 }
 

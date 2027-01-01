@@ -5523,3 +5523,94 @@ fn ai_dynamic_partitioned_tabs_and_collapsible_scale_beyond_single_partition_bud
         closed_stats.get_layout_nodes()
     );
 }
+
+#[test]
+fn ai_dynamic_vm_borrowed_chain_eval_covers_state_event_local_array_object_and_len_paths() {
+    let mut initial_state: AiDynamicStateMap = AiDynamicStateMap::new();
+    let _: Option<Value> = initial_state.insert(
+        "nested".to_string(),
+        json!({
+            "items": [
+                { "name": "alpha", "score": 12 },
+                { "name": "beta", "score": 34 }
+            ],
+            "title": "hello",
+            "meta": { "flag": true }
+        }),
+    );
+    let mut event_map: AiDynamicStateMap = AiDynamicStateMap::new();
+    let _: Option<Value> = event_map.insert(
+        "payload".to_string(),
+        json!({
+            "tags": ["rust", "ui"],
+            "label": "evt"
+        }),
+    );
+    let script: &str = concat!(
+        "let local_wrap = { arr: [{ label: \"ok\", n: 5 }], text: \"abcde\" };\n",
+        "let s_item = state.nested.items[1].score;\n",
+        "let s_dyn = state[\"nested\"].items[0][\"name\"];\n",
+        "let s_arr_len = state.nested.items.len;\n",
+        "let s_str_len = state.nested.title.length;\n",
+        "let s_miss_root = state.missing_root.deep;\n",
+        "let s_miss_field = state.nested.missing_field.sub;\n",
+        "let s_neg_idx = state.nested.items[-1].name;\n",
+        "let s_oob_idx = state.nested.items[9].name;\n",
+        "let s_bad_field = state.nested.meta.flag.nope;\n",
+        "let e_tag = event.payload.tags[0];\n",
+        "let e_len = event.payload.tags.length;\n",
+        "let e_str = event.payload.label.len;\n",
+        "let e_miss = event.nope.x;\n",
+        "let l_val = local_wrap.arr[0].n;\n",
+        "let l_len = local_wrap.text.len;\n",
+        "let u_chain = unknown_var.a.b;\n",
+        "let sum = 0;\n",
+        "for i in 0..3 {\n",
+        "  let cur = state.nested.items[i % 2].score;\n",
+        "  sum += cur;\n",
+        "}\n",
+        "state.out = {\n",
+        "  s_item: s_item,\n",
+        "  s_dyn: s_dyn,\n",
+        "  s_arr_len: s_arr_len,\n",
+        "  s_str_len: s_str_len,\n",
+        "  s_miss_root: s_miss_root,\n",
+        "  s_miss_field: s_miss_field,\n",
+        "  s_neg_idx: s_neg_idx,\n",
+        "  s_oob_idx: s_oob_idx,\n",
+        "  s_bad_field: s_bad_field,\n",
+        "  e_tag: e_tag,\n",
+        "  e_len: e_len,\n",
+        "  e_str: e_str,\n",
+        "  e_miss: e_miss,\n",
+        "  l_val: l_val,\n",
+        "  l_len: l_len,\n",
+        "  u_chain: u_chain,\n",
+        "  sum: sum\n",
+        "};\n",
+    );
+    let res: AiScriptExecResult =
+        AiDynamicScriptVm::execute(script, &initial_state, &event_map, (320.0, 240.0))
+            .expect("execute borrowed chain script");
+    let out: &Value = res
+        .resolved_state(&initial_state)
+        .get("out")
+        .expect("out summary");
+    assert_eq!(out["s_item"], json!(34));
+    assert_eq!(out["s_dyn"], json!("alpha"));
+    assert_eq!(out["s_arr_len"], json!(2));
+    assert_eq!(out["s_str_len"], json!(5));
+    assert_eq!(out["s_miss_root"], Value::Null);
+    assert_eq!(out["s_miss_field"], Value::Null);
+    assert_eq!(out["s_neg_idx"], Value::Null);
+    assert_eq!(out["s_oob_idx"], Value::Null);
+    assert_eq!(out["s_bad_field"], Value::Null);
+    assert_eq!(out["e_tag"], json!("rust"));
+    assert_eq!(out["e_len"], json!(2));
+    assert_eq!(out["e_str"], json!(3));
+    assert_eq!(out["e_miss"], Value::Null);
+    assert_eq!(out["l_val"], json!(5));
+    assert_eq!(out["l_len"], json!(5));
+    assert_eq!(out["u_chain"], Value::Null);
+    assert_eq!(out["sum"], json!(58));
+}
