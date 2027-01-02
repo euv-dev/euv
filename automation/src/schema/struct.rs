@@ -533,6 +533,17 @@ pub struct AiWindowInfo {
     /// Window focus state.
     #[get(type(copy))]
     pub(crate) focused: bool,
+    /// Whether immersive fullscreen mode is currently active in `Context`.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) immersive_fullscreen: bool,
+    /// Active OS window fullscreen mode label (`"Windowed"`, `"Borderless"`, or `"Exclusive"`).
+    #[serde(default)]
+    pub(crate) window_fullscreen_mode: String,
+    /// Count of currently visible active `Z_INDEX_FULLSCREEN` portal layers in `SceneTree`.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) visible_fullscreen_portals: usize,
 }
 
 /// Serializable rendering and scene performance metrics exported to AI agents.

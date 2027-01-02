@@ -178,3 +178,58 @@ pub(crate) const OCEAN3D_WAVE_SPECTRUM: [[f32; 5]; 5] = [
     [-0.89, -0.45, 1.38, 0.048, 3.10],
     [0.65, -0.76, 2.35, 0.026, 3.85],
 ];
+
+/// Upper cap for initial main `shaded_tris` and `raster_tris_scratch` reservations on WebAssembly builds.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const ENGINE3D_SHADED_RESERVE_CAP: usize = 49_152;
+
+/// Upper cap for initial main `shaded_tris` and `raster_tris_scratch` reservations on native builds.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENGINE3D_NATIVE_SHADED_RESERVE_CAP: usize = 40_960;
+
+/// Upper cap for initial main `smooth_tris` reservation on WebAssembly builds using Principled BSDF or smooth shading.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const ENGINE3D_SMOOTH_RESERVE_CAP: usize = 24_576;
+
+/// Upper cap for initial main `smooth_tris` reservation on native builds using Principled BSDF or smooth shading.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENGINE3D_NATIVE_SMOOTH_RESERVE_CAP: usize = 24_576;
+
+/// Minimum per-chunk triangle scratch reservation for parallel geometry front-end workers.
+pub(crate) const ENGINE3D_CHUNK_TRI_MIN_CAP: usize = 512;
+
+/// Maximum per-chunk triangle scratch reservation on WebAssembly builds.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const ENGINE3D_CHUNK_TRI_MAX_CAP: usize = 8_192;
+
+/// Maximum per-chunk triangle scratch reservation on native builds.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENGINE3D_NATIVE_CHUNK_TRI_MAX_CAP: usize = 16_384;
+
+/// Maximum per-chunk smooth triangle scratch reservation on WebAssembly builds.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const ENGINE3D_CHUNK_SMOOTH_MAX_CAP: usize = 4_096;
+
+/// Maximum per-chunk smooth triangle scratch reservation on native builds.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENGINE3D_NATIVE_CHUNK_SMOOTH_MAX_CAP: usize = 8_192;
+
+/// Maximum per-chunk projected vertex scratch reservation on WebAssembly builds.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const ENGINE3D_CHUNK_VERT_RESERVE_CAP: usize = 4_096;
+
+/// Maximum initial reservation for `tile_tri_indices_scratch` on WebAssembly builds.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const ENGINE3D_TILE_INDICES_RESERVE_CAP: usize = 524_288;
+
+/// Maximum initial reservation for `tile_tri_indices_scratch` on native builds.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENGINE3D_NATIVE_TILE_INDICES_RESERVE_CAP: usize = 1_048_576;
+
+/// Maximum CPU software rasterizer width in pixels when running inside `guest-wasm`.
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+pub(crate) const ENGINE3D_GUEST_WASM_MAX_W: u32 = 320;
+
+/// Maximum CPU software rasterizer height in pixels when running inside `guest-wasm`.
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+pub(crate) const ENGINE3D_GUEST_WASM_MAX_H: u32 = 180;

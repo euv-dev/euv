@@ -353,29 +353,48 @@ impl VscodeExplorerPalette {
     }
 }
 
-/// Parsing helpers for a single tier of a VS Code icon theme manifest.
-impl VscodeIconManifestTier {
-    /// Parses one JSON object tier (either root dark tier or `light` override tier).
+/// Zero-copy SVG lookup helpers on `EmbeddedVscodeIconsBundle`.
+impl EmbeddedVscodeIconsBundle {
+    /// Returns the borrowed raw UTF-8 SVG bytes for `name` directly from `raw_payload` without per-icon allocation.
     ///
     /// # Arguments
     ///
-    /// - `&Map<String, Value>` - JSON object containing VS Code icon mapping keys.
+    /// - `&Self` - Decoded embedded icons bundle.
+    /// - `&str` - SVG basename (e.g. `"file_type_rust.svg"`).
     ///
     /// # Returns
     ///
-    /// - `Self` - Parsed mapping tier with lowercased lookup tables.
-    pub(crate) fn from_json_object(obj: &Map<String, Value>) -> Self {
+    /// - `Option<&[u8]>` - Borrowed SVG slice when present and in bounds.
+    #[must_use]
+    pub fn svg_bytes(&self, name: &str) -> Option<&[u8]> {
+        let &(start, end): &(usize, usize) = self.get_svg_by_name().get(name)?;
+        self.get_raw_payload().get(start..end)
+    }
+}
+
+/// Parsing helpers for a single tier of a VS Code icon theme manifest.
+impl VscodeIconManifestTier {
+    /// Converts a deserialized `RawVscodeIconTier` into a lowercased lookup tier.
+    ///
+    /// # Arguments
+    ///
+    /// - `RawVscodeIconTier` - Typed JSON tier record.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Normalized mapping tier with lowercased lookup tables.
+    pub(crate) fn from_raw_tier(raw: RawVscodeIconTier) -> Self {
         Self {
-            file: read_json_string(obj, VSCODE_KEY_FILE),
-            folder: read_json_string(obj, VSCODE_KEY_FOLDER),
-            folder_expanded: read_json_string(obj, VSCODE_KEY_FOLDER_EXPANDED),
-            root_folder: read_json_string(obj, VSCODE_KEY_ROOT_FOLDER),
-            root_folder_expanded: read_json_string(obj, VSCODE_KEY_ROOT_FOLDER_EXPANDED),
-            folder_names: read_json_string_map(obj, VSCODE_KEY_FOLDER_NAMES),
-            folder_names_expanded: read_json_string_map(obj, VSCODE_KEY_FOLDER_NAMES_EXPANDED),
-            file_extensions: read_json_string_map(obj, VSCODE_KEY_FILE_EXTENSIONS),
-            file_names: read_json_string_map(obj, VSCODE_KEY_FILE_NAMES),
-            language_ids: read_json_string_map(obj, VSCODE_KEY_LANGUAGE_IDS),
+            file: raw.file,
+            folder: raw.folder,
+            folder_expanded: raw.folder_expanded,
+            root_folder: raw.root_folder,
+            root_folder_expanded: raw.root_folder_expanded,
+            folder_names: lowercase_string_map(raw.folder_names),
+            folder_names_expanded: lowercase_string_map(raw.folder_names_expanded),
+            file_extensions: lowercase_string_map(raw.file_extensions),
+            file_names: lowercase_string_map(raw.file_names),
+            language_ids: lowercase_string_map(raw.language_ids),
         }
     }
 }
@@ -396,35 +415,41 @@ impl VscodeIconTheme {
     #[must_use]
     pub fn from_manifest_json(theme_id: &str, manifest_dir: &Path, raw_json: &str) -> Self {
         let mut theme: Self = Self::with_builtin_languages(theme_id);
-        let cleaned: String = strip_jsonc(raw_json);
-        let parsed: Value = match from_str(&cleaned) {
+        let parsed: RawVscodeIconManifest = match from_str::<RawVscodeIconManifest>(raw_json) {
             Ok(val) => val,
-            Err(_) => return theme,
-        };
-        let Some(root_obj): Option<&Map<String, Value>> = parsed.as_object() else {
-            return theme;
-        };
-        if let Some(defs) = root_obj
-            .get(VSCODE_KEY_ICON_DEFS)
-            .and_then(Value::as_object)
-        {
-            for (def_id, def_val) in defs {
-                if let Some(rel_path) = def_val.get(VSCODE_KEY_ICON_PATH).and_then(Value::as_str)
-                    && !rel_path.trim().is_empty()
-                {
-                    let resolved: PathBuf = normalize_rel_path(manifest_dir, rel_path);
-                    let _: Option<PathBuf> = theme
-                        .get_mut_icon_definitions()
-                        .insert(def_id.clone(), resolved);
+            Err(_) => {
+                let cleaned: String = strip_jsonc(raw_json);
+                match from_str::<RawVscodeIconManifest>(&cleaned) {
+                    Ok(val) => val,
+                    Err(_) => return theme,
                 }
             }
+        };
+        let defs_cap: usize = parsed.icon_definitions.len();
+        theme.get_mut_icon_definitions().reserve(defs_cap);
+        for (def_id, def_val) in parsed.icon_definitions.into_iter() {
+            if let Some(rel_path) = def_val.icon_path
+                && !rel_path.trim().is_empty()
+            {
+                let resolved: PathBuf = normalize_rel_path(manifest_dir, &rel_path);
+                let _: Option<PathBuf> = theme.get_mut_icon_definitions().insert(def_id, resolved);
+            }
         }
-        let dark_tier: VscodeIconManifestTier = VscodeIconManifestTier::from_json_object(root_obj);
+        let dark_tier: VscodeIconManifestTier = VscodeIconManifestTier {
+            file: parsed.file,
+            folder: parsed.folder,
+            folder_expanded: parsed.folder_expanded,
+            root_folder: parsed.root_folder,
+            root_folder_expanded: parsed.root_folder_expanded,
+            folder_names: lowercase_string_map(parsed.folder_names),
+            folder_names_expanded: lowercase_string_map(parsed.folder_names_expanded),
+            file_extensions: lowercase_string_map(parsed.file_extensions),
+            file_names: lowercase_string_map(parsed.file_names),
+            language_ids: lowercase_string_map(parsed.language_ids),
+        };
         let _: &mut Self = theme.set_dark(dark_tier);
-        let light_tier: Option<VscodeIconManifestTier> = root_obj
-            .get(VSCODE_KEY_LIGHT)
-            .and_then(Value::as_object)
-            .map(VscodeIconManifestTier::from_json_object);
+        let light_tier: Option<VscodeIconManifestTier> =
+            parsed.light.map(VscodeIconManifestTier::from_raw_tier);
         let _: &mut Self = theme.set_light(light_tier);
         theme
     }
@@ -475,8 +500,10 @@ impl VscodeIconTheme {
         let bundle: EmbeddedVscodeIconsBundle =
             decode_vscode_icons_bundle_bytes_into(bundle_bytes, &virtual_root)?;
         let mut theme: Self = bundle.get_theme().as_ref().clone();
-        for (name, bytes) in bundle.get_svg_by_name().iter() {
-            theme.register_inline_svg(name, bytes.clone());
+        for (name, &(start, end)) in bundle.get_svg_by_name().iter() {
+            if let Some(slice) = bundle.get_raw_payload().get(start..end) {
+                theme.register_inline_svg(name, slice.to_vec());
+            }
         }
         Some(theme)
     }
@@ -646,47 +673,30 @@ impl VscodeIconTheme {
     ///
     /// - `&str` - Raw `package.json` text.
     pub fn ingest_package_languages_json(&mut self, raw_pkg_json: &str) {
-        let parsed: Value = match from_str(raw_pkg_json) {
-            Ok(val) => val,
-            Err(_) => return,
-        };
-        let Some(langs): Option<&Vec<Value>> = parsed
-            .get(VSCODE_KEY_CONTRIBUTES)
-            .and_then(|val: &Value| val.get(VSCODE_KEY_LANGUAGES))
-            .and_then(Value::as_array)
-        else {
+        let Ok(parsed) = from_str::<RawVscodePackageJson>(raw_pkg_json) else {
             return;
         };
-        for lang_val in langs {
-            let Some(lang_id): Option<&str> = lang_val.get(VSCODE_KEY_ID).and_then(Value::as_str)
-            else {
+        let Some(contributes) = parsed.contributes else {
+            return;
+        };
+        for lang_val in contributes.languages.into_iter() {
+            let Some(lang_id) = lang_val.id else {
                 continue;
             };
             let lang_lower: String = lang_id.to_ascii_lowercase();
-            if let Some(exts) = lang_val
-                .get(VSCODE_KEY_EXTENSIONS)
-                .and_then(Value::as_array)
-            {
-                for ext_val in exts {
-                    if let Some(ext_raw) = ext_val.as_str() {
-                        let trimmed: &str = ext_raw.trim_start_matches('.');
-                        if !trimmed.is_empty() {
-                            let _: Option<String> = self
-                                .get_mut_ext_to_language_id()
-                                .insert(trimmed.to_ascii_lowercase(), lang_lower.clone());
-                        }
-                    }
+            for ext_raw in lang_val.extensions.into_iter() {
+                let trimmed: &str = ext_raw.trim_start_matches('.');
+                if !trimmed.is_empty() {
+                    let _: Option<String> = self
+                        .get_mut_ext_to_language_id()
+                        .insert(trimmed.to_ascii_lowercase(), lang_lower.clone());
                 }
             }
-            if let Some(fnames) = lang_val.get(VSCODE_KEY_FILENAMES).and_then(Value::as_array) {
-                for name_val in fnames {
-                    if let Some(name_raw) = name_val.as_str()
-                        && !name_raw.is_empty()
-                    {
-                        let _: Option<String> = self
-                            .get_mut_filename_to_language_id()
-                            .insert(name_raw.to_ascii_lowercase(), lang_lower.clone());
-                    }
+            for name_raw in lang_val.filenames.into_iter() {
+                if !name_raw.is_empty() {
+                    let _: Option<String> = self
+                        .get_mut_filename_to_language_id()
+                        .insert(name_raw.to_ascii_lowercase(), lang_lower.clone());
                 }
             }
         }

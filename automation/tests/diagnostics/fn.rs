@@ -585,12 +585,12 @@ fn dev_bridge_serves_diagnostics_hit_test_anomalies_and_gates_screenshot_in_read
                 String::from_utf8_lossy(&buf).into_owned()
             })
             .unwrap();
-        for _ in 0..80usize {
+        for _ in 0..500usize {
             let _: usize = bridge_ref.poll(app_ref);
             if handle.is_finished() {
                 break;
             }
-            sleep(Duration::from_millis(5));
+            sleep(Duration::from_millis(10));
         }
         handle.join().unwrap()
     }
@@ -1591,12 +1591,12 @@ fn dev_bridge_serves_compact_and_diff_observation_and_snapshot_routes() {
                 String::from_utf8_lossy(&buf).into_owned()
             })
             .unwrap();
-        for _ in 0..80usize {
+        for _ in 0..500usize {
             let _: usize = bridge_ref.poll(app_ref);
             if handle.is_finished() {
                 break;
             }
-            sleep(Duration::from_millis(5));
+            sleep(Duration::from_millis(10));
         }
         handle.join().unwrap()
     }

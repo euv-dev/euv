@@ -1,8 +1,8 @@
 /// Default maximum accepted guest WebAssembly module size in bytes (64 MiB).
 pub const GUEST_DEFAULT_MAX_WASM_BYTES: usize = 64 * 1024 * 1024;
 
-/// Default maximum linear memory growth cap per guest instance in bytes (256 MiB).
-pub const GUEST_DEFAULT_MEMORY_LIMIT_BYTES: usize = 256 * 1024 * 1024;
+/// Default maximum linear memory growth cap per guest instance in bytes (512 MiB).
+pub const GUEST_DEFAULT_MEMORY_LIMIT_BYTES: usize = 512 * 1024 * 1024;
 
 /// Default instruction fuel budget for guest `euv_app_init` and `euv_app_restore_state`.
 pub const GUEST_DEFAULT_INIT_FUEL: u64 = 4_000_000_000;
@@ -73,3 +73,27 @@ pub(crate) const GUEST_MAX_TABLES: usize = 16;
 /// Maximum instance count permitted per sandboxed guest `wasmi` store.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const GUEST_MAX_INSTANCES: usize = 4;
+
+/// Minimum guest `host_log` severity level captured as error or panic diagnostics.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const GUEST_LOG_LEVEL_ERROR: u32 = 4;
+
+/// Maximum UTF-8 byte prefix preserved from a captured guest panic diagnostic line inside `GuestRuntimeError::Trap`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const GUEST_PANIC_DIAG_MAX_BYTES: usize = 2_048;
+
+/// JSON field name for panic message inside fallback panic forensics parsing.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const GUEST_PANIC_JSON_KEY_MESSAGE: &str = "message";
+
+/// JSON field name for panic source file inside fallback panic forensics parsing.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const GUEST_PANIC_JSON_KEY_FILE: &str = "location_file";
+
+/// JSON field name for panic source line inside fallback panic forensics parsing.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const GUEST_PANIC_JSON_KEY_LINE: &str = "location_line";
+
+/// JSON field name for panic source column inside fallback panic forensics parsing.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const GUEST_PANIC_JSON_KEY_COL: &str = "location_col";

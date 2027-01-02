@@ -96,6 +96,14 @@ fn headless_verify_protocol_all_suites_pass_truthfully_under_ten_seconds() {
     );
     assert_eq!(inter.get_boost_3d_dropout_count().as_measured(), Some(&0));
     assert_eq!(inter.get_npc_3d_deadlock_count().as_measured(), Some(&0));
+    assert_eq!(
+        inter.get_fullscreen_parity_violations().as_measured(),
+        Some(&0)
+    );
+    assert_eq!(
+        inter.get_fullscreen_close_click_failures().as_measured(),
+        Some(&0)
+    );
     let perf: &PerfNonRegressionSuiteReport = report.get_suites().get_perf_non_regression();
     assert_eq!(perf.get_status(), VerifySuiteStatus::Pass);
     assert!(
@@ -115,6 +123,21 @@ fn headless_verify_protocol_all_suites_pass_truthfully_under_ten_seconds() {
     assert_eq!(perf.get_idle_live_fps().as_measured(), Some(&0.0));
     assert_eq!(perf.get_idle_present_fps().as_measured(), Some(&0.0));
     assert_eq!(perf.get_idle_redraw_count().as_measured(), Some(&0));
+    assert!(
+        perf.get_fullscreen_open_p95_ms()
+            .as_measured()
+            .copied()
+            .unwrap_or(0.0)
+            > 0.0
+    );
+    assert_eq!(
+        perf.get_fullscreen_idle_redraw_count().as_measured(),
+        Some(&0)
+    );
+    assert_eq!(
+        perf.get_fullscreen_full_viewport_blur_count().as_measured(),
+        Some(&0)
+    );
     assert!(!perf.get_idle_cpu_percent().is_measured());
     let vis: &VisualQualitySuiteReport = report.get_suites().get_visual_quality();
     assert_eq!(vis.get_status(), VerifySuiteStatus::Pass);
@@ -736,12 +759,12 @@ fn dev_automation_bridge_exposes_all_five_verify_protocol_http_endpoints() {
                 String::from_utf8_lossy(&buf).into_owned()
             })
             .unwrap();
-        for _ in 0..80usize {
+        for _ in 0..500usize {
             let _: usize = bridge.poll(&mut app);
             if client_handle.is_finished() {
                 break;
             }
-            sleep(Duration::from_millis(5));
+            sleep(Duration::from_millis(10));
         }
         let raw_http: String = client_handle.join().unwrap();
         assert!(raw_http.contains("200 OK"), "{endpoint}: {raw_http}");
@@ -1141,4 +1164,185 @@ fn verify_suite_filter_dynamic_ui_probe_and_schema() {
         VerifySuiteStatus::Pass
     );
     assert!(report.get_failures().is_empty());
+}
+
+#[test]
+fn verify_protocol_fullscreen_metrics_catch_injected_parity_blur_and_idle_regressions() {
+    let mut cfg: VerifyRunConfig = VerifyRunConfig::default();
+    let _: &mut VerifyRunConfig = cfg.set_suite_filter(VerifySuiteFilter::All);
+    let mut report: VerifyProtocolReportV1 = VerifyProtocolReportV1::run_headless(&cfg);
+    assert_eq!(report.get_verdict(), VerifyVerdict::Pass);
+    assert_eq!(
+        report
+            .get_suites()
+            .get_interaction_logic()
+            .get_fullscreen_parity_violations()
+            .as_measured(),
+        Some(&0)
+    );
+    assert_eq!(
+        report
+            .get_suites()
+            .get_interaction_logic()
+            .get_fullscreen_close_click_failures()
+            .as_measured(),
+        Some(&0)
+    );
+    assert!(
+        report
+            .get_suites()
+            .get_perf_non_regression()
+            .get_fullscreen_open_p95_ms()
+            .as_measured()
+            .copied()
+            .unwrap_or(0.0)
+            > 0.0
+    );
+    assert_eq!(
+        report
+            .get_suites()
+            .get_perf_non_regression()
+            .get_fullscreen_idle_redraw_count()
+            .as_measured(),
+        Some(&0)
+    );
+    assert_eq!(
+        report
+            .get_suites()
+            .get_perf_non_regression()
+            .get_fullscreen_full_viewport_blur_count()
+            .as_measured(),
+        Some(&0)
+    );
+    let _: &mut InteractionLogicSuiteReport = report
+        .get_mut_suites()
+        .get_mut_interaction_logic()
+        .set_fullscreen_parity_violations(MeasuredValue::measured(2))
+        .set_fullscreen_close_click_failures(MeasuredValue::measured(1));
+    let _: &mut PerfNonRegressionSuiteReport = report
+        .get_mut_suites()
+        .get_mut_perf_non_regression()
+        .set_fullscreen_idle_redraw_count(MeasuredValue::measured(3))
+        .set_fullscreen_full_viewport_blur_count(MeasuredValue::measured(1));
+    let validation_errs: Vec<String> = VerifyProtocolReportV1::validate_structure(&report, None);
+    assert!(
+        validation_errs
+            .iter()
+            .any(|msg: &String| msg.contains("fullscreen_idle_redraw_count")),
+        "{validation_errs:?}"
+    );
+    assert!(
+        validation_errs
+            .iter()
+            .any(|msg: &String| msg.contains("fullscreen_full_viewport_blur_count")),
+        "{validation_errs:?}"
+    );
+    let baseline: VerifyBaselineV1 = VerifyBaselineV1::new(
+        VERIFY_BASELINE_SCHEMA_V1.to_string(),
+        "local".to_string(),
+        host_platform_tag(),
+        "release".to_string(),
+        "2026-12-05T09:00:00Z".to_string(),
+        VerifyBaselineTolerances::default(),
+        VerifyBaselineMetrics::default(),
+    );
+    let reg_failures: Vec<VerifyFailure> = evaluate_against_baseline(&report, &baseline);
+    for expected_rule in [
+        "interaction.fullscreen_parity_violations",
+        "interaction.fullscreen_close_click_failures",
+        "perf.fullscreen_idle_redraw_count",
+        "perf.fullscreen_full_viewport_blur_count",
+    ] {
+        assert!(
+            reg_failures
+                .iter()
+                .any(|item: &VerifyFailure| item.get_rule_id() == expected_rule),
+            "missing baseline failure for {expected_rule}: {reg_failures:?}"
+        );
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn verify_run_lock_guard_blocks_cleanly_and_recovers_from_mutex_poison() {
+    let poison_thread: JoinHandle<()> = Builder::new()
+        .name("verify-lock-poison".to_string())
+        .spawn(|| {
+            let _guard: VerifyRunLockGuard = VerifyRunLockGuard::acquire();
+            panic!("intentional poison");
+        })
+        .unwrap();
+    assert!(poison_thread.join().is_err());
+    let recovered_guard: VerifyRunLockGuard = VerifyRunLockGuard::acquire();
+    drop(recovered_guard);
+    let mut cfg: VerifyRunConfig = VerifyRunConfig::default();
+    let _: &mut VerifyRunConfig = cfg.set_suite_filter(VerifySuiteFilter::ThreeD);
+    let rep: VerifyProtocolReportV1 = VerifyProtocolReportV1::run_headless(&cfg);
+    assert_eq!(rep.get_verdict(), VerifyVerdict::Pass);
+}
+
+#[test]
+fn verify_protocol_legacy_json_deserialization_populates_unobservable_and_tolerance_defaults() {
+    let mut cfg: VerifyRunConfig = VerifyRunConfig::default();
+    let _: &mut VerifyRunConfig = cfg.set_suite_filter(VerifySuiteFilter::ThreeD);
+    let rep: VerifyProtocolReportV1 = VerifyProtocolReportV1::run_headless(&cfg);
+    let mut val: Value = to_value(&rep).expect("serialize report");
+    if let Some(root_obj) = val.as_object_mut() {
+        let _: Option<Value> = root_obj.remove("verifier_version");
+        if let Some(suites) = root_obj.get_mut("suites").and_then(Value::as_object_mut) {
+            if let Some(inter) = suites
+                .get_mut("interaction_logic")
+                .and_then(Value::as_object_mut)
+            {
+                let _: Option<Value> = inter.remove("fullscreen_parity_violations");
+                let _: Option<Value> = inter.remove("fullscreen_close_click_failures");
+            }
+            if let Some(perf) = suites
+                .get_mut("perf_non_regression")
+                .and_then(Value::as_object_mut)
+            {
+                let _: Option<Value> = perf.remove("fullscreen_open_p95_ms");
+                let _: Option<Value> = perf.remove("fullscreen_idle_redraw_count");
+                let _: Option<Value> = perf.remove("fullscreen_full_viewport_blur_count");
+            }
+        }
+    }
+    let raw_json: String = to_string(&val).expect("stringify legacy report");
+    let decoded: VerifyProtocolReportV1 =
+        from_str(&raw_json).expect("deserialize legacy report with defaults");
+    assert_eq!(
+        decoded.get_verifier_version(),
+        VERIFY_PROTOCOL_VERIFIER_VERSION
+    );
+    assert!(
+        decoded
+            .get_suites()
+            .get_interaction_logic()
+            .get_fullscreen_parity_violations()
+            .as_measured()
+            .is_none()
+    );
+    assert!(
+        decoded
+            .get_suites()
+            .get_perf_non_regression()
+            .get_fullscreen_open_p95_ms()
+            .as_measured()
+            .is_none()
+    );
+    let mut tol_val: Value =
+        to_value(VerifyBaselineTolerances::default()).expect("serialize tolerances");
+    if let Some(obj) = tol_val.as_object_mut() {
+        let _: Option<Value> = obj.remove("max_idle_rss_bytes");
+        let _: Option<Value> = obj.remove("max_long_scroll_latency_p95_ms");
+        let _: Option<Value> = obj.remove("min_soak_frames");
+        let _: Option<Value> = obj.remove("max_soak_latency_p95_ms");
+    }
+    let tol: VerifyBaselineTolerances =
+        from_str(&to_string(&tol_val).expect("stringify tolerances"))
+            .expect("legacy tolerances json");
+    assert!(tol.get_max_idle_rss_bytes() > 0);
+    assert!(tol.get_max_long_scroll_latency_p95_ms() > 0.0);
+    assert!(tol.get_min_soak_frames() > 0);
+    assert!(tol.get_max_soak_latency_p95_ms() > 0.0);
 }

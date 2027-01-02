@@ -611,7 +611,12 @@ fn probe_ui_consistency_suite(
                         | UiAnomalyRule::RowControlAlignmentDrift
                         | UiAnomalyRule::IdleLayoutJitter
                         | UiAnomalyRule::ExcessiveBlankVoid
-                        | UiAnomalyRule::StaleGhostPixels => {}
+                        | UiAnomalyRule::StaleGhostPixels
+                        | UiAnomalyRule::FullscreenStateParity
+                        | UiAnomalyRule::ExcessiveBackdropBlur
+                        | UiAnomalyRule::OccludedInteractiveControl
+                        | UiAnomalyRule::ContinuousDirtyFrames
+                        | UiAnomalyRule::ScrollbarAlignmentDrift => {}
                     }
                 }
             }
@@ -1315,7 +1320,273 @@ fn probe_3d_boost_and_npc_traffic() -> (u64, u64) {
     (boost_dropouts, npc_deadlocks)
 }
 
-/// Runs Suite 2 (`interaction_logic`) covering hover invariance, route reveal, smooth scroll, WebView Frame 0, portal stability, and 3D boost/NPCs.
+/// Mounts a deterministic fullscreen portal probe scene with unified Enter/Exit buttons and `EuvFullscreenContext` parity binding.
+///
+/// # Arguments
+///
+/// - `&mut App` - Headless probe application runtime.
+/// - `Signal<bool>` - Reactive fullscreen open state signal.
+fn mount_fullscreen_verify_probe_scene(app: &mut App, fs_open: Signal<bool>) {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let palette: ThemePalette = tokens.get_palette();
+    let _: NodeId = app.mount(move || {
+        let ctx: Context = Context::current();
+        EuvFullscreenContext::bind(&ctx);
+        let root_style: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Paint::Background(palette.get_background())
+        };
+        let portal_style: Style = style! {
+            Layout::Position(Position::Fixed)
+            Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
+            Layout::Display(Display::None)
+            Interact::PointerEvents(PointerEvents::None)
+            Paint::Opacity(Opacity::Number(0.0))
+            Paint::Background(palette.get_background())
+        };
+        let body_style: Style = style! {
+            Text::Size(Length::Number(14.0))
+            Text::Color(palette.get_foreground())
+        };
+        let enter_sig: Signal<bool> = fs_open;
+        let enter_btn: NodeId = EuvFullscreenButton::enter(tokens)
+            .on_click(move |_| {
+                let _: bool = enter_sig.set_if_changed(true);
+            })
+            .render();
+        let exit_sig: Signal<bool> = fs_open;
+        let exit_btn: NodeId = EuvFullscreenButton::exit(tokens)
+            .on_click(move |_| {
+                let _: bool = exit_sig.set_if_changed(false);
+            })
+            .render();
+        let mut portal_id: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            column {
+                style: root_style
+                { enter_btn }
+                portal {
+                    node_ref: portal_id
+                    style: portal_style
+                    { exit_btn }
+                    text {
+                        style: body_style
+                        { VERIFY_PROBE_FS_BODY_TEXT }
+                    }
+                }
+            }
+        };
+        let scene_handle: SceneHandle = ctx.get_scene().clone();
+        let effect_ctx: Context = ctx.clone();
+        let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect =
+                EuvOverlayStack::bind_signal(fs_open, VERIFY_ROUTE_FULLSCREEN, Z_INDEX_FULLSCREEN);
+            Effect::new(move || {
+                let open_now: bool = fs_open.get();
+                scene_handle.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node_mut) = tree.get_node_mut(portal_id) {
+                            let st: &mut Style = node_mut.get_mut_style();
+                            let _: &mut LayoutStyle =
+                                st.get_mut_layout().set_display(if open_now {
+                                    Display::Flex
+                                } else {
+                                    Display::None
+                                });
+                            let _: &mut PaintStyle = st
+                                .get_mut_paint()
+                                .set_pointer_events(if open_now {
+                                    PointerEvents::Auto
+                                } else {
+                                    PointerEvents::None
+                                })
+                                .set_opacity(if open_now { 1.0 } else { 0.0 });
+                            tree.mark_dirty(portal_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+                if open_now != prev_open.replace(open_now) {
+                    if open_now {
+                        if !acquired.replace(true) {
+                            let _: bool =
+                                EuvFullscreenContext::enter_for_portal(&effect_ctx, portal_id);
+                        }
+                    } else if acquired.replace(false) {
+                        EuvFullscreenContext::exit();
+                    }
+                }
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(root, scope);
+            },
+            (),
+        );
+        root
+    });
+}
+
+/// Probes fullscreen enter, OS/Context/portal parity, and realistic multi-frame hold click dismissal on the exit control.
+///
+/// # Returns
+///
+/// - `(u64, u64)` - Tuple `(fullscreen_parity_violations, fullscreen_close_click_failures)`.
+#[must_use]
+fn probe_fullscreen_click_and_parity() -> (u64, u64) {
+    reset_verify_reactive_runtime();
+    #[cfg(not(target_arch = "wasm32"))]
+    EuvFullscreenContext::reset();
+    let Ok(mut app) = create_probe_app(
+        PlatformKind::MacOs,
+        640,
+        400,
+        1.0,
+        SafeAreaInsets::default(),
+    ) else {
+        return (1, 1);
+    };
+    let fs_open: Signal<bool> = Signal::new(false);
+    mount_fullscreen_verify_probe_scene(&mut app, fs_open);
+    let _: Result<FrameStats, PlatformError> = app.step_frame();
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let mut parity_violations: u64 = 0;
+    let mut close_click_failures: u64 = 0;
+    let pre_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+    parity_violations += pre_report
+        .findings_for_rule(UiAnomalyRule::FullscreenStateParity)
+        .len() as u64;
+    let enter_ok: bool = UiAutomator::new(&mut app)
+        .click_button_by_label_realistic(FULLSCREEN_BTN_ENTER_LABEL, 2)
+        .is_ok_and(|res: ClickAuditResult| res.passed());
+    let _: Result<FrameStats, PlatformError> = app.step_frame();
+    if !enter_ok
+        || !fs_open.get_untracked()
+        || !app.is_immersive_fullscreen()
+        || app.get_window_state().get_fullscreen() == FullscreenMode::Windowed
+    {
+        parity_violations += 1;
+    }
+    let open_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+    parity_violations += open_report
+        .findings_for_rule(UiAnomalyRule::FullscreenStateParity)
+        .len() as u64;
+    parity_violations += open_report
+        .findings_for_rule(UiAnomalyRule::OccludedInteractiveControl)
+        .len() as u64;
+    let close_click_ok: bool = UiAutomator::new(&mut app)
+        .click_button_by_label_realistic(FULLSCREEN_BTN_EXIT_LABEL, 3)
+        .is_ok_and(|res: ClickAuditResult| res.passed());
+    let _: Result<FrameStats, PlatformError> = app.step_frame();
+    if !close_click_ok || fs_open.get_untracked() {
+        close_click_failures += 1;
+    }
+    if app.is_immersive_fullscreen()
+        || app.get_window_state().get_fullscreen() != FullscreenMode::Windowed
+    {
+        parity_violations += 1;
+    }
+    let post_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+    parity_violations += post_report
+        .findings_for_rule(UiAnomalyRule::FullscreenStateParity)
+        .len() as u64;
+    #[cfg(not(target_arch = "wasm32"))]
+    EuvFullscreenContext::reset();
+    (parity_violations, close_click_failures)
+}
+
+/// Probes fullscreen portal open latency (`p95`), settled static fullscreen idle redraws, and excessive portal backdrop blur count.
+///
+/// # Returns
+///
+/// - `(MeasuredValue<f64>, MeasuredValue<u64>, MeasuredValue<u64>)` - Tuple `(fullscreen_open_p95_ms, fullscreen_idle_redraw_count, fullscreen_full_viewport_blur_count)`.
+#[must_use]
+fn probe_fullscreen_perf_and_idle_settle()
+-> (MeasuredValue<f64>, MeasuredValue<u64>, MeasuredValue<u64>) {
+    reset_verify_reactive_runtime();
+    #[cfg(not(target_arch = "wasm32"))]
+    EuvFullscreenContext::reset();
+    let Ok(mut app) = create_probe_app(
+        PlatformKind::MacOs,
+        640,
+        400,
+        1.0,
+        SafeAreaInsets::default(),
+    ) else {
+        return (
+            MeasuredValue::measured(999.0),
+            MeasuredValue::measured(1),
+            MeasuredValue::measured(1),
+        );
+    };
+    let fs_open: Signal<bool> = Signal::new(false);
+    mount_fullscreen_verify_probe_scene(&mut app, fs_open);
+    let _: Result<FrameStats, PlatformError> = app.step_frame();
+    let mut open_samples: Vec<f64> = Vec::with_capacity(6);
+    for iter_idx in 0..6usize {
+        let t0: MonotonicInstant = MonotonicInstant::now();
+        let _: bool = fs_open.set_if_changed(true);
+        let _: Result<FrameStats, PlatformError> = app.step_frame();
+        open_samples.push(t0.elapsed_ms().max(0.001));
+        if iter_idx + 1 < 6 {
+            let _: bool = fs_open.set_if_changed(false);
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+        }
+    }
+    let open_p95: f64 = percentile_ms(&mut open_samples, 0.95).max(0.001);
+    let (viewport, _): (Size, SafeAreaInsets) =
+        UiAnomalyAuditor::effective_viewport_and_safe_area(&app);
+    let blur_count: u64 = UiAnomalyAuditor::audit_excessive_backdrop_blur(
+        app.get_renderer().get_display_list(),
+        viewport,
+        ANOMALY_DEFAULT_MAX_PORTAL_BLUR_AREA_RATIO,
+    )
+    .len() as u64;
+    for _ in 0..6usize {
+        let _: Result<FrameStats, PlatformError> = app.step_game_frame(HEADLESS_SETTLE_DT_SECS);
+        ReactiveRuntime::flush_effects();
+        if !app.has_dirty_scene() {
+            break;
+        }
+    }
+    let _: bool = Context::take_frame_needed();
+    let _: bool = app.transition_to_idle_if_settled();
+    let _: Result<FrameStats, PlatformError> = app.step_frame();
+    let _: bool = Context::take_frame_needed();
+    let mut fs_idle_redraws: u64 = 0;
+    for _ in 0..5usize {
+        if app.has_pending_work() {
+            fs_idle_redraws += 1;
+        }
+        if let Ok(stats) = app.step_frame()
+            && stats.get_pixels_shaded() > 0
+        {
+            fs_idle_redraws += 1;
+        }
+    }
+    let _: bool = fs_open.set_if_changed(false);
+    let _: Result<FrameStats, PlatformError> = app.step_frame();
+    #[cfg(not(target_arch = "wasm32"))]
+    EuvFullscreenContext::reset();
+    (
+        MeasuredValue::measured(open_p95),
+        MeasuredValue::measured(fs_idle_redraws),
+        MeasuredValue::measured(blur_count),
+    )
+}
+
+/// Runs Suite 2 (`interaction_logic`) covering hover invariance, route reveal, smooth scroll, WebView Frame 0, portal stability, fullscreen parity/click, and 3D boost/NPCs.
 ///
 /// # Arguments
 ///
@@ -1380,6 +1651,12 @@ fn probe_interaction_logic_suite(
             ),
             boost_3d_dropout_count: MeasuredValue::measured(boost_dropouts),
             npc_3d_deadlock_count: MeasuredValue::measured(npc_deadlocks),
+            fullscreen_parity_violations: MeasuredValue::unobservable(
+                VERIFY_REASON_NOT_IN_3D_SUITE,
+            ),
+            fullscreen_close_click_failures: MeasuredValue::unobservable(
+                VERIFY_REASON_NOT_IN_3D_SUITE,
+            ),
         };
     }
     let (_, _, hover_violations): (u64, f64, u64) = audit_all_thirty_four_themes();
@@ -1387,6 +1664,8 @@ fn probe_interaction_logic_suite(
     let (scroll_violations, grab_jump_px): (u64, f64) = probe_smooth_scroll_and_thumb_grab();
     let webview_dispatches: u64 = probe_webview_frame0_dispatches();
     let portal_drift: f64 = probe_portal_pointer_move_drift();
+    let (fs_parity_violations, fs_close_click_failures): (u64, u64) =
+        probe_fullscreen_click_and_parity();
     if hover_violations > 0 {
         suite_failed = true;
         failures.push(VerifyFailure::new(
@@ -1459,6 +1738,30 @@ fn probe_interaction_logic_suite(
             None,
         ));
     }
+    if fs_parity_violations > 0 {
+        suite_failed = true;
+        failures.push(VerifyFailure::new(
+            VERIFY_SUITE_KEY_INTERACTION.to_string(),
+            VERIFY_RULE_INT_FS_PARITY.to_string(),
+            VerifySeverity::Error,
+            VERIFY_EXPECTED_ZERO.to_string(),
+            fs_parity_violations.to_string(),
+            VERIFY_ROUTE_FULLSCREEN.to_string(),
+            None,
+        ));
+    }
+    if fs_close_click_failures > 0 {
+        suite_failed = true;
+        failures.push(VerifyFailure::new(
+            VERIFY_SUITE_KEY_INTERACTION.to_string(),
+            VERIFY_RULE_INT_FS_CLOSE_CLICK.to_string(),
+            VerifySeverity::Error,
+            VERIFY_EXPECTED_ZERO.to_string(),
+            fs_close_click_failures.to_string(),
+            VERIFY_ROUTE_FULLSCREEN.to_string(),
+            None,
+        ));
+    }
     let elapsed_ms: u64 = elapsed_ms_since(started);
     let status: VerifySuiteStatus = if suite_failed {
         VerifySuiteStatus::Fail
@@ -1476,6 +1779,8 @@ fn probe_interaction_logic_suite(
         portal_pointer_move_max_rgb_drift: MeasuredValue::measured(portal_drift),
         boost_3d_dropout_count: MeasuredValue::measured(boost_dropouts),
         npc_3d_deadlock_count: MeasuredValue::measured(npc_deadlocks),
+        fullscreen_parity_violations: MeasuredValue::measured(fs_parity_violations),
+        fullscreen_close_click_failures: MeasuredValue::measured(fs_close_click_failures),
     }
 }
 
@@ -1601,6 +1906,26 @@ pub(crate) const fn default_min_soak_frames() -> u64 {
 #[must_use]
 pub(crate) const fn default_max_soak_latency_p95_ms() -> f64 {
     VERIFY_DEFAULT_MAX_SOAK_LATENCY_P95_MS
+}
+
+/// Returns a default `Unobservable` `u64` metric for legacy deserialized reports missing newer fields.
+///
+/// # Returns
+///
+/// - `MeasuredValue<u64>` - Truthful `Unobservable` metric envelope.
+#[must_use]
+pub(crate) fn default_unobservable_suite_skipped_u64() -> MeasuredValue<u64> {
+    MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED)
+}
+
+/// Returns a default `Unobservable` `f64` metric for legacy deserialized reports missing newer fields.
+///
+/// # Returns
+///
+/// - `MeasuredValue<f64>` - Truthful `Unobservable` metric envelope.
+#[must_use]
+pub(crate) fn default_unobservable_suite_skipped_f64() -> MeasuredValue<f64> {
+    MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED)
 }
 
 /// Appends a single `perf_non_regression` error failure record.
@@ -2057,6 +2382,39 @@ fn probe_perf_non_regression_suite(
     {
         suite_failed = true;
     }
+    let (fs_open_p95_val, fs_idle_redraws_val, fs_blur_count_val): (
+        MeasuredValue<f64>,
+        MeasuredValue<u64>,
+        MeasuredValue<u64>,
+    ) = probe_fullscreen_perf_and_idle_settle();
+    if let Some(&fs_redraws) = fs_idle_redraws_val.as_measured()
+        && fs_redraws > 0
+    {
+        suite_failed = true;
+        failures.push(VerifyFailure::new(
+            VERIFY_SUITE_KEY_PERF.to_string(),
+            VERIFY_RULE_PERF_FS_IDLE_REDRAWS.to_string(),
+            VerifySeverity::Error,
+            VERIFY_EXPECTED_ZERO.to_string(),
+            fs_redraws.to_string(),
+            VERIFY_ROUTE_FULLSCREEN.to_string(),
+            None,
+        ));
+    }
+    if let Some(&fs_blurs) = fs_blur_count_val.as_measured()
+        && fs_blurs > 0
+    {
+        suite_failed = true;
+        failures.push(VerifyFailure::new(
+            VERIFY_SUITE_KEY_PERF.to_string(),
+            VERIFY_RULE_PERF_FS_BLUR_COUNT.to_string(),
+            VerifySeverity::Error,
+            VERIFY_EXPECTED_ZERO.to_string(),
+            fs_blurs.to_string(),
+            VERIFY_ROUTE_FULLSCREEN.to_string(),
+            None,
+        ));
+    }
     let elapsed_ms: u64 = elapsed_ms_since(started);
     let status: VerifySuiteStatus = if suite_failed {
         VerifySuiteStatus::Fail
@@ -2080,6 +2438,9 @@ fn probe_perf_non_regression_suite(
         soak_frames_completed: soak_frames_val,
         soak_live_node_drift: soak_drift_val,
         soak_latency_p95_ms: soak_p95_val,
+        fullscreen_open_p95_ms: fs_open_p95_val,
+        fullscreen_idle_redraw_count: fs_idle_redraws_val,
+        fullscreen_full_viewport_blur_count: fs_blur_count_val,
     }
 }
 
@@ -2589,7 +2950,7 @@ pub(crate) fn evaluate_against_baseline(
     }
     let inter: &InteractionLogicSuiteReport = suites.get_interaction_logic();
     if inter.get_status() != VerifySuiteStatus::Skipped {
-        let int_zero_checks: [(&str, &MeasuredValue<u64>, &str); 6] = [
+        let int_zero_checks: [(&str, &MeasuredValue<u64>, &str); 8] = [
             (
                 VERIFY_RULE_INT_HOVER_INV,
                 inter.get_hover_invariance_violations(),
@@ -2619,6 +2980,16 @@ pub(crate) fn evaluate_against_baseline(
                 VERIFY_RULE_INT_3D_NPC,
                 inter.get_npc_3d_deadlock_count(),
                 VERIFY_ROUTE_3D,
+            ),
+            (
+                VERIFY_RULE_INT_FS_PARITY,
+                inter.get_fullscreen_parity_violations(),
+                VERIFY_ROUTE_FULLSCREEN,
+            ),
+            (
+                VERIFY_RULE_INT_FS_CLOSE_CLICK,
+                inter.get_fullscreen_close_click_failures(),
+                VERIFY_ROUTE_FULLSCREEN,
             ),
         ];
         for (rule_id, metric, route) in int_zero_checks.into_iter() {
@@ -2786,6 +3157,36 @@ pub(crate) fn evaluate_against_baseline(
             tol.get_min_soak_frames(),
             &mut reg_failures,
         );
+        if let Some(&fs_open_ms) = perf.get_fullscreen_open_p95_ms().as_measured()
+            && (fs_open_ms <= 0.0 || !fs_open_ms.is_finite())
+        {
+            push_perf_failure(
+                &mut reg_failures,
+                VERIFY_RULE_PERF_FS_OPEN_P95,
+                VERIFY_EXPECTED_ZERO_F.to_string(),
+                format!("{fs_open_ms:.4} ms"),
+            );
+        }
+        if let Some(&fs_redraws) = perf.get_fullscreen_idle_redraw_count().as_measured()
+            && fs_redraws > 0
+        {
+            push_perf_failure(
+                &mut reg_failures,
+                VERIFY_RULE_PERF_FS_IDLE_REDRAWS,
+                VERIFY_EXPECTED_ZERO.to_string(),
+                fs_redraws.to_string(),
+            );
+        }
+        if let Some(&fs_blurs) = perf.get_fullscreen_full_viewport_blur_count().as_measured()
+            && fs_blurs > 0
+        {
+            push_perf_failure(
+                &mut reg_failures,
+                VERIFY_RULE_PERF_FS_BLUR_COUNT,
+                VERIFY_EXPECTED_ZERO.to_string(),
+                fs_blurs.to_string(),
+            );
+        }
     }
     let vis: &VisualQualitySuiteReport = suites.get_visual_quality();
     if vis.get_status() != VerifySuiteStatus::Skipped {
@@ -3068,6 +3469,10 @@ pub(crate) fn validate_verify_report_structure(
                 perf.get_long_scroll_latency_p95_ms(),
             ),
             (VERIFY_METRIC_LABEL_SOAK_P95, perf.get_soak_latency_p95_ms()),
+            (
+                VERIFY_METRIC_LABEL_FS_OPEN_P95,
+                perf.get_fullscreen_open_p95_ms(),
+            ),
         ] {
             match val.as_measured() {
                 Some(&num) if num <= 0.0 || !num.is_finite() => {
@@ -3090,6 +3495,16 @@ pub(crate) fn validate_verify_report_structure(
                 None => errs.push(VERIFY_ERR_SOAK_DRIFT_UNOBS.to_string()),
                 Some(&drift) if drift > 0 => errs.push(VERIFY_ERR_SOAK_DRIFT_NONZERO.to_string()),
                 Some(_) => {}
+            }
+            if let Some(&fs_redraws) = perf.get_fullscreen_idle_redraw_count().as_measured()
+                && fs_redraws > 0
+            {
+                errs.push(VERIFY_ERR_FS_IDLE_REDRAWS_NONZERO.to_string());
+            }
+            if let Some(&fs_blurs) = perf.get_fullscreen_full_viewport_blur_count().as_measured()
+                && fs_blurs > 0
+            {
+                errs.push(VERIFY_ERR_FS_BLUR_COUNT_NONZERO.to_string());
             }
         }
     }

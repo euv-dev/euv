@@ -4896,6 +4896,14 @@ impl PaintPass {
             let inner_y: f32 = bounds.get_y() + border_w;
             let inner_w: f32 = (bounds.get_width() - border_w * 2.0).max(1.0);
             let inner_h: f32 = (bounds.get_height() - border_w * 2.0).max(1.0);
+            let inner_rect: Rect = Rect::new(inner_x, inner_y, inner_w, inner_h);
+            let vis_rect: Rect = tree.scrollbar_visible_clip(node_id, inner_rect, box_size);
+            let vis_left: f32 = vis_rect.get_x();
+            let vis_top: f32 = vis_rect.get_y();
+            let vis_right: f32 = vis_rect.right();
+            let vis_bottom: f32 = vis_rect.bottom();
+            let vis_w: f32 = vis_rect.get_width();
+            let vis_h: f32 = vis_rect.get_height();
             let view_w: f32 = computed_box.get_content_bounds().get_width().max(1.0);
             let view_h: f32 = computed_box.get_content_bounds().get_height().max(1.0);
             let (scroll_y, total_h): (f32, f32) = match node.virtual_scroll_metrics() {
@@ -4912,74 +4920,60 @@ impl PaintPass {
             let has_v_bar: bool = max_scroll_y > 1.0 && bounds.get_height() > 24.0;
             let has_h_bar: bool =
                 max_scroll_x > 1.0 && bounds.get_width() > 24.0 && bounds.get_height() >= 16.0;
-            let corner_inset: f32 = if has_v_bar && has_h_bar { 6.0 } else { 0.0 };
-            if has_v_bar {
+            let (v_corner_inset, h_corner_inset): (f32, f32) =
+                tree.scrollbar_corner_insets(node_id, vis_rect, has_v_bar, has_h_bar);
+            if has_v_bar && vis_right > vis_left + 12.0 {
                 let track_margin: f32 = 3.0;
                 let edge_inset: f32 = 1.0;
                 let thumb_w: f32 = if hovered || pressed { 4.5 } else { 3.0 };
-                let track_x: f32 = (inner_x + inner_w - thumb_w - edge_inset).max(inner_x);
-                let track_y: f32 = inner_y + track_margin;
-                let track_h: f32 = (inner_h - track_margin * 2.0 - corner_inset).max(16.0);
-                let ratio: f32 = (view_h / total_h.max(view_h)).clamp(0.0, 1.0);
-                let min_thumb_h: f32 = 20.0_f32.min(track_h);
-                let thumb_h: f32 = (track_h * ratio).clamp(min_thumb_h, track_h);
-                let scroll_frac: f32 = (scroll_y / max_scroll_y).clamp(0.0, 1.0);
-                let thumb_y: f32 = track_y + (track_h - thumb_h) * scroll_frac;
-                let thumb_x_snapped: f32 = (track_x * scale).round() * inv_scale;
-                let thumb_w_snapped: f32 = (thumb_w * scale).round().max(1.0) * inv_scale;
-                let thumb_y_snapped: f32 = (thumb_y * scale).round() * inv_scale;
-                let thumb_h_snapped: f32 = (thumb_h * scale).round().max(1.0) * inv_scale;
-                let thumb_alpha: u8 = if pressed {
-                    188
-                } else if hovered {
-                    148
-                } else {
-                    88
-                };
-                display_list.push(DrawCommand::FillRoundedRect {
-                    rect: Rect::new(
-                        thumb_x_snapped,
-                        thumb_y_snapped,
-                        thumb_w_snapped,
-                        thumb_h_snapped,
-                    ),
-                    color: Color::rgba(113, 113, 122, thumb_alpha).multiply_alpha(opacity),
-                    radius: CornerRadius::all(thumb_w * 0.5),
-                    border: Border::default(),
-                });
-            }
-            if has_h_bar {
-                let mut visible_bottom: f32 = inner_y + inner_h;
-                let mut clip_walk: Option<NodeId> = node.parent_id();
-                while let Some(anc_id) = clip_walk {
-                    if let Some(anc) = tree.get_node(anc_id) {
-                        if matches!(
-                            anc.style_ref().layout_ref().get_overflow(),
-                            Overflow::Hidden | Overflow::Scroll
-                        ) && let Some(anc_rect) = tree.node_screen_bounds(anc_id)
-                        {
-                            let anc_bw: f32 = anc.style_ref().paint_ref().get_border().get_width();
-                            visible_bottom = visible_bottom.min(anc_rect.bottom() - anc_bw);
-                        }
-                        clip_walk = anc.parent_id();
+                let track_h: f32 = vis_h - track_margin * 2.0 - v_corner_inset;
+                if track_h >= 8.0 {
+                    let track_x: f32 = (vis_right - thumb_w - edge_inset).max(vis_left);
+                    let track_y: f32 = vis_top + track_margin;
+                    let ratio: f32 = (view_h / total_h.max(view_h)).clamp(0.0, 1.0);
+                    let min_thumb_h: f32 = 20.0_f32.min(track_h);
+                    let thumb_h: f32 = (track_h * ratio).clamp(min_thumb_h, track_h);
+                    let scroll_frac: f32 = (scroll_y / max_scroll_y).clamp(0.0, 1.0);
+                    let thumb_y: f32 = track_y + (track_h - thumb_h) * scroll_frac;
+                    let thumb_x_snapped: f32 = (track_x * scale).round() * inv_scale;
+                    let thumb_w_snapped: f32 = (thumb_w * scale).round().max(1.0) * inv_scale;
+                    let thumb_y_snapped: f32 = (thumb_y * scale).round() * inv_scale;
+                    let thumb_h_snapped: f32 = (thumb_h * scale).round().max(1.0) * inv_scale;
+                    let thumb_alpha: u8 = if pressed {
+                        188
+                    } else if hovered {
+                        148
                     } else {
-                        break;
-                    }
-                }
-                if visible_bottom > inner_y + 12.0 {
-                    let h_only: bool = !has_v_bar;
-                    let track_margin: f32 = if h_only { 4.0 } else { 3.0 };
-                    let edge_inset: f32 = if h_only { 2.0 } else { 1.0 };
-                    let thumb_h: f32 = if h_only {
-                        if hovered || pressed { 6.5 } else { 5.0 }
-                    } else if hovered || pressed {
-                        4.5
-                    } else {
-                        3.0
+                        88
                     };
-                    let track_y: f32 = (visible_bottom - thumb_h - edge_inset).max(inner_y);
-                    let track_x: f32 = inner_x + track_margin;
-                    let track_w: f32 = (inner_w - track_margin * 2.0 - corner_inset).max(16.0);
+                    display_list.push(DrawCommand::FillRoundedRect {
+                        rect: Rect::new(
+                            thumb_x_snapped,
+                            thumb_y_snapped,
+                            thumb_w_snapped,
+                            thumb_h_snapped,
+                        ),
+                        color: Color::rgba(113, 113, 122, thumb_alpha).multiply_alpha(opacity),
+                        radius: CornerRadius::all(thumb_w * 0.5),
+                        border: Border::default(),
+                    });
+                }
+            }
+            if has_h_bar && vis_bottom > vis_top + 12.0 {
+                let h_only: bool = !has_v_bar;
+                let track_margin: f32 = if h_only { 4.0 } else { 3.0 };
+                let edge_inset: f32 = if h_only { 2.0 } else { 1.0 };
+                let thumb_h: f32 = if h_only {
+                    if hovered || pressed { 6.5 } else { 5.0 }
+                } else if hovered || pressed {
+                    4.5
+                } else {
+                    3.0
+                };
+                let track_w: f32 = vis_w - track_margin * 2.0 - h_corner_inset;
+                if track_w >= 8.0 {
+                    let track_y: f32 = (vis_bottom - thumb_h - edge_inset).max(vis_top);
+                    let track_x: f32 = vis_left + track_margin;
                     let ratio: f32 = (view_w / total_w.max(view_w)).clamp(0.0, 1.0);
                     let min_thumb_w: f32 = 24.0_f32.min(track_w);
                     let thumb_w: f32 = (track_w * ratio).clamp(min_thumb_w, track_w);

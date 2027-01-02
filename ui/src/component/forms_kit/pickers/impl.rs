@@ -710,10 +710,26 @@ impl EuvDateRangePicker {
                 let mut row_cells: Vec<NodeId> = Vec::with_capacity(7);
                 for col_idx in 0..7 {
                     let slot: usize = week_idx * 7 + col_idx;
+                    let mut cell_txt: NodeId = NodeId::default();
+                    let cell_node: NodeId = view! {
+                        row {
+                            style: init_cell_style
+                            role: A11yRole::Button
+                            text {
+                                node_ref: cell_txt
+                                style: init_cell_txt_style
+                                { "" }
+                            }
+                        }
+                    };
                     let slot_dates_click: Rc<RefCell<[Option<EuvCalendarDate>; 42]>> =
                         Rc::clone(&slot_dates);
-                    let on_day_click = move |_: &Event| {
-                        let Some(cell_date) = slot_dates_click.borrow()[slot] else {
+                    ctx.on_click(cell_node, move |_: &Event| {
+                        let Some(cell_date) = slot_dates_click
+                            .try_borrow()
+                            .ok()
+                            .and_then(|guard: Ref<'_, [Option<EuvCalendarDate>; 42]>| guard[slot])
+                        else {
                             return;
                         };
                         let prev_r: EuvDateRange = range_sig.get_untracked();
@@ -722,24 +738,15 @@ impl EuvDateRangePicker {
                         if next_r.end_date().is_some() {
                             let _: bool = hovered_day.set_if_changed(None);
                         }
-                    };
-                    let mut cell_txt: NodeId = NodeId::default();
-                    let cell_node: NodeId = view! {
-                        row {
-                            style: init_cell_style
-                            role: A11yRole::Button
-                            on_click: on_day_click
-                            text {
-                                node_ref: cell_txt
-                                style: init_cell_txt_style
-                                { "" }
-                            }
-                        }
-                    };
+                    });
                     let slot_dates_hov: Rc<RefCell<[Option<EuvCalendarDate>; 42]>> =
                         Rc::clone(&slot_dates);
                     ctx.on_hover(cell_node, move |ev: &Event| {
-                        let Some(cell_date) = slot_dates_hov.borrow()[slot] else {
+                        let Some(cell_date) = slot_dates_hov
+                            .try_borrow()
+                            .ok()
+                            .and_then(|guard: Ref<'_, [Option<EuvCalendarDate>; 42]>| guard[slot])
+                        else {
                             return;
                         };
                         match ev.get_kind() {
@@ -900,123 +907,125 @@ impl EuvDateRangePicker {
                 let total_slots: usize = leading + total_days;
                 let row_count: usize = total_slots.div_ceil(7);
                 let rows_changed: bool = prev_row_count.replace(row_count) != row_count;
-                let mut dates_guard: RefMut<'_, [Option<EuvCalendarDate>; 42]> =
-                    slot_dates.borrow_mut();
-                let mut vis_guard: RefMut<'_, [(bool, bool, bool, bool); 42]> =
-                    prev_slot_visuals.borrow_mut();
                 let base_active_ov: Option<Style> =
                     EuvPartStyles::combine_optional(item_ov, active_item_ov);
-                handle_grid.with_write(
-                    |tree: &mut SceneTree| {
-                        if rows_changed {
-                            for (week_idx, &week_id) in grid_weeks_fx.iter().enumerate() {
-                                if let Some(wn) = tree.get_node_mut(week_id) {
-                                    let disp: Display = if week_idx < row_count {
-                                        Display::Flex
-                                    } else {
-                                        Display::None
-                                    };
-                                    let _: &mut LayoutStyle =
-                                        wn.get_mut_style().get_mut_layout().set_display(disp);
-                                    tree.mark_dirty(week_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                if let Ok(mut dates_guard) = slot_dates.try_borrow_mut()
+                    && let Ok(mut vis_guard) = prev_slot_visuals.try_borrow_mut()
+                {
+                    handle_grid.with_write(
+                        |tree: &mut SceneTree| {
+                            if rows_changed {
+                                for (week_idx, &week_id) in grid_weeks_fx.iter().enumerate() {
+                                    if let Some(wn) = tree.get_node_mut(week_id) {
+                                        let disp: Display = if week_idx < row_count {
+                                            Display::Flex
+                                        } else {
+                                            Display::None
+                                        };
+                                        let _: &mut LayoutStyle =
+                                            wn.get_mut_style().get_mut_layout().set_display(disp);
+                                        tree.mark_dirty(week_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                                    }
                                 }
                             }
-                        }
-                        for slot in 0..42 {
-                            let (cell_id, txt_id): (NodeId, NodeId) = grid_cells_fx[slot];
-                            if slot < leading || slot >= total_slots {
-                                let was_active: bool = vis_guard[slot].0;
-                                dates_guard[slot] = None;
-                                let grid_reset: bool = month_changed || theme_changed;
-                                if grid_reset || was_active {
-                                    vis_guard[slot] = (false, false, false, false);
-                                    if let Some(cn) = tree.get_node_mut(cell_id) {
-                                        let paint: &mut PaintStyle =
-                                            cn.get_mut_style().get_mut_paint();
-                                        let _: &mut PaintStyle = paint
-                                            .set_background(Some(COLOR_TRANSPARENT))
-                                            .set_cursor(CursorIcon::Default)
-                                            .set_pointer_events(PointerEvents::None);
-                                        *cn.get_mut_a11y() = None;
-                                        tree.mark_dirty(cell_id, DIRTY_PAINT);
+                            for slot in 0..42 {
+                                let (cell_id, txt_id): (NodeId, NodeId) = grid_cells_fx[slot];
+                                if slot < leading || slot >= total_slots {
+                                    let was_active: bool = vis_guard[slot].0;
+                                    dates_guard[slot] = None;
+                                    let grid_reset: bool = month_changed || theme_changed;
+                                    if grid_reset || was_active {
+                                        vis_guard[slot] = (false, false, false, false);
+                                        if let Some(cn) = tree.get_node_mut(cell_id) {
+                                            let paint: &mut PaintStyle =
+                                                cn.get_mut_style().get_mut_paint();
+                                            let _: &mut PaintStyle = paint
+                                                .set_background(Some(COLOR_TRANSPARENT))
+                                                .set_cursor(CursorIcon::Default)
+                                                .set_pointer_events(PointerEvents::None);
+                                            *cn.get_mut_a11y() = None;
+                                            tree.mark_dirty(cell_id, DIRTY_PAINT);
+                                        }
+                                        if let Some(tn) = tree.get_node_mut(txt_id)
+                                            && let NodeKind::Text(ref mut s) = *tn.get_mut_kind()
+                                            && !s.is_empty()
+                                        {
+                                            s.clear();
+                                            tree.mark_dirty(txt_id, DIRTY_TEXT | DIRTY_PAINT);
+                                        }
                                     }
-                                    if let Some(tn) = tree.get_node_mut(txt_id)
+                                    continue;
+                                }
+                                let day_num: u8 = (slot - leading + 1) as u8;
+                                let cell_date: EuvCalendarDate =
+                                    EuvCalendarDate::new(yr, mo, day_num);
+                                dates_guard[slot] = Some(cell_date);
+                                let is_ep: bool = cur_range.is_endpoint(cell_date);
+                                let in_span: bool =
+                                    cur_range.contains_with_preview(cell_date, hov_date);
+                                let is_hov: bool = hov_date == Some(cell_date);
+                                let next_vis: (bool, bool, bool, bool) =
+                                    (true, is_ep, in_span, is_hov);
+                                let visual_changed: bool = vis_guard[slot] != next_vis;
+                                if !month_changed && !theme_changed && !visual_changed {
+                                    continue;
+                                }
+                                vis_guard[slot] = next_vis;
+                                let cell_colors: SurfaceColors =
+                                    Self::day_cell_colors(live_p, is_ep, in_span, is_hov);
+                                let cur_cell_ov: Option<Style> = {
+                                    let base_ov: Option<Style> =
+                                        if is_ep { base_active_ov } else { item_ov };
+                                    if is_hov {
+                                        EuvPartStyles::combine_optional(base_ov, hover_ov)
+                                    } else {
+                                        base_ov
+                                    }
+                                };
+                                if let Some(cn) = tree.get_node_mut(cell_id) {
+                                    let paint: &mut PaintStyle = cn.get_mut_style().get_mut_paint();
+                                    let _: &mut PaintStyle = paint
+                                        .set_background(Some(cell_colors.get_bg()))
+                                        .set_radius(CornerRadius::all(live_g.get_radius_sm()))
+                                        .set_cursor(CursorIcon::Pointer)
+                                        .set_pointer_events(PointerEvents::Auto);
+                                    EuvPartStyles::reapply_paint_overrides(paint, cur_cell_ov);
+                                    if month_changed {
+                                        *cn.get_mut_a11y() = Some(A11yProps::new(
+                                            A11yRole::Button,
+                                            cell_date.format_iso(),
+                                        ));
+                                    }
+                                    tree.mark_dirty(cell_id, DIRTY_PAINT);
+                                }
+                                if let Some(tn) = tree.get_node_mut(txt_id) {
+                                    let ts: &mut TextStyle = tn.get_mut_style().get_mut_text();
+                                    let _: &mut TextStyle = ts
+                                        .set_weight(if is_ep {
+                                            FontWeight::SemiBold
+                                        } else {
+                                            FontWeight::Normal
+                                        })
+                                        .set_color(cell_colors.get_fg());
+                                    EuvPartStyles::reapply_text_overrides(ts, label_ov);
+                                    let mut dirty_bits: u16 = DIRTY_PAINT;
+                                    if month_changed
                                         && let NodeKind::Text(ref mut s) = *tn.get_mut_kind()
-                                        && !s.is_empty()
                                     {
                                         s.clear();
-                                        tree.mark_dirty(txt_id, DIRTY_TEXT | DIRTY_PAINT);
+                                        if day_num >= 10 {
+                                            s.push((b'0' + day_num / 10) as char);
+                                        }
+                                        s.push((b'0' + day_num % 10) as char);
+                                        dirty_bits |= DIRTY_TEXT;
                                     }
+                                    tree.mark_dirty(txt_id, dirty_bits);
                                 }
-                                continue;
                             }
-                            let day_num: u8 = (slot - leading + 1) as u8;
-                            let cell_date: EuvCalendarDate = EuvCalendarDate::new(yr, mo, day_num);
-                            dates_guard[slot] = Some(cell_date);
-                            let is_ep: bool = cur_range.is_endpoint(cell_date);
-                            let in_span: bool =
-                                cur_range.contains_with_preview(cell_date, hov_date);
-                            let is_hov: bool = hov_date == Some(cell_date);
-                            let next_vis: (bool, bool, bool, bool) = (true, is_ep, in_span, is_hov);
-                            let visual_changed: bool = vis_guard[slot] != next_vis;
-                            if !month_changed && !theme_changed && !visual_changed {
-                                continue;
-                            }
-                            vis_guard[slot] = next_vis;
-                            let cell_colors: SurfaceColors =
-                                Self::day_cell_colors(live_p, is_ep, in_span, is_hov);
-                            let cur_cell_ov: Option<Style> = {
-                                let base_ov: Option<Style> =
-                                    if is_ep { base_active_ov } else { item_ov };
-                                if is_hov {
-                                    EuvPartStyles::combine_optional(base_ov, hover_ov)
-                                } else {
-                                    base_ov
-                                }
-                            };
-                            if let Some(cn) = tree.get_node_mut(cell_id) {
-                                let paint: &mut PaintStyle = cn.get_mut_style().get_mut_paint();
-                                let _: &mut PaintStyle = paint
-                                    .set_background(Some(cell_colors.get_bg()))
-                                    .set_radius(CornerRadius::all(live_g.get_radius_sm()))
-                                    .set_cursor(CursorIcon::Pointer)
-                                    .set_pointer_events(PointerEvents::Auto);
-                                EuvPartStyles::reapply_paint_overrides(paint, cur_cell_ov);
-                                if month_changed {
-                                    *cn.get_mut_a11y() = Some(A11yProps::new(
-                                        A11yRole::Button,
-                                        cell_date.format_iso(),
-                                    ));
-                                }
-                                tree.mark_dirty(cell_id, DIRTY_PAINT);
-                            }
-                            if let Some(tn) = tree.get_node_mut(txt_id) {
-                                let ts: &mut TextStyle = tn.get_mut_style().get_mut_text();
-                                let _: &mut TextStyle = ts
-                                    .set_weight(if is_ep {
-                                        FontWeight::SemiBold
-                                    } else {
-                                        FontWeight::Normal
-                                    })
-                                    .set_color(cell_colors.get_fg());
-                                EuvPartStyles::reapply_text_overrides(ts, label_ov);
-                                let mut dirty_bits: u16 = DIRTY_PAINT;
-                                if month_changed
-                                    && let NodeKind::Text(ref mut s) = *tn.get_mut_kind()
-                                {
-                                    s.clear();
-                                    if day_num >= 10 {
-                                        s.push((b'0' + day_num / 10) as char);
-                                    }
-                                    s.push((b'0' + day_num % 10) as char);
-                                    dirty_bits |= DIRTY_TEXT;
-                                }
-                                tree.mark_dirty(txt_id, dirty_bits);
-                            }
-                        }
-                    },
-                    (),
-                );
+                        },
+                        (),
+                    );
+                }
             });
             let _: Effect =
                 EuvOverlayStack::bind_signal(open_sig, DATE_RANGE_OVERLAY_NAME, Z_INDEX_FLOATING);

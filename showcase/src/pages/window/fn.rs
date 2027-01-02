@@ -1147,10 +1147,16 @@ pub(crate) fn mount_window_permissions_card(
 /// - `NodeId` - Mounted window & hardware page node.
 pub(crate) fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let ctx_win: Context = Context::current();
+    EuvFullscreenContext::bind(&ctx_win);
     let native_feedback: Signal<String> = Signal::new(WINDOW_READY_FEEDBACK.to_string());
     let dpr_sig: Signal<f32> = Signal::new(1.0);
     let fs_sig: Signal<bool> = state.get_fullscreen();
     let prev_fs: Rc<Cell<bool>> = Rc::new(Cell::new(fs_sig.get_untracked()));
+    let prev_fs_sync: Rc<Cell<bool>> = Rc::clone(&prev_fs);
+    let syncing_from_ctx: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let syncing_to_ctx: Rc<Cell<bool>> = Rc::clone(&syncing_from_ctx);
+    let ctx_toggle: Context = ctx_win.clone();
+    let ctx_fs_sig: Signal<bool> = ctx_win.immersive_fullscreen_signal();
     let (win_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: SystemEventSubscription =
             SystemEventSubscription::on_system_event(move |system_event: &SystemEvent| {
@@ -1158,12 +1164,23 @@ pub(crate) fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> N
                     let _: bool = dpr_sig.set_if_changed(*scale_factor);
                 }
             });
+        let _: Effect = Effect::new(move || {
+            let ctx_active: bool = ctx_fs_sig.get();
+            if fs_sig.get_untracked() != ctx_active {
+                syncing_from_ctx.set(true);
+                prev_fs_sync.set(ctx_active);
+                let _: bool = fs_sig.set_if_changed(ctx_active);
+                syncing_from_ctx.set(false);
+            }
+        });
         Effect::new(move || {
             let now_fs: bool = fs_sig.get();
+            if syncing_to_ctx.get() {
+                return;
+            }
             if prev_fs.replace(now_fs) != now_fs {
+                ctx_toggle.set_immersive_fullscreen(now_fs);
                 let arg: &str = if now_fs { "on" } else { "off" };
-                let _: bool =
-                    SystemCapabilities::dispatch_native_action(NATIVE_ACTION_FULLSCREEN, arg, "");
                 let _: bool = native_feedback.set(format!("Immersive fullscreen mode: {arg}"));
             }
         })

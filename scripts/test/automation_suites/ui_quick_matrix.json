@@ -1,0 +1,31 @@
+{
+  "schema_version": "euv-automation-suite/v1",
+  "id": "ui_quick_matrix",
+  "description": "Core showcase interactive regression flows and cross-component UI consistency",
+  "tiers": ["quick", "gate", "full"],
+  "requires_guest_wasm": false,
+  "lanes": [
+    {
+      "id": "showcase-ui-quick",
+      "package": "euv-showcase",
+      "crate": "euv_showcase",
+      "filters": [
+        "tests::showcase::components::r#fn::controls_page_interactions_switch_tabs_loading_and_steps",
+        "tests::showcase::components::r#fn::forms_page_interactions_toggle_switch_pin_and_validation",
+        "tests::showcase::components::r#fn::data_page_interactions_sort_datatable_and_scroll_100k_virtual_list",
+        "tests::showcase::e2e::r#fn::compact_route_menu_theme_scroll_focus_and_resize_regression_flow",
+        "tests::showcase::platform_web::r#fn::showcase_history_back_forward_updates_ui_and_clears_overlays_and_fullscreen"
+      ],
+      "exact": true,
+      "timeout_sec": 300
+    },
+    {
+      "id": "ui-theme-and-consistency",
+      "package": "euv-ui",
+      "crate": "euv_ui",
+      "filters": ["tests::theme::", "tests::cross_component_consistency::"],
+      "exact": false,
+      "timeout_sec": 300
+    }
+  ]
+}

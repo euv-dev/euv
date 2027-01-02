@@ -246,6 +246,8 @@ impl EuvJsonTree {
         };
         let rows_host_st: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Flex::Shrink(FlexFactor::One)
+            Height::Min(Length::Number(0.0))
             Flex::Direction(FlexDirection::Column)
             Space::Gap(Length::Number(0.0))
             Space::Padding(Edges::symmetric(SPACE_XS, 0.0))

@@ -148,9 +148,6 @@ pub(crate) const DESKTOP_PROFILE_DEBUG: &str = "debug";
 /// Default Cargo target folder name.
 pub(crate) const DESKTOP_TARGET_DIR_NAME: &str = "target";
 
-/// Environment variable overriding Cargo target directory.
-pub(crate) const DESKTOP_ENV_TARGET_DIR: &str = "CARGO_TARGET_DIR";
-
 /// JSON key for packages array in `cargo metadata`.
 pub(crate) const DESKTOP_META_PACKAGES: &str = "packages";
 

@@ -149,6 +149,7 @@ jobs:
               "scripts/test/test-coverage-runner.py",
               "scripts/test/test-ui-verify.py",
               "scripts/test/test-hot-update-e2e.py",
+              "scripts/test/test-automation-batch.py",
           ]
           def run(script):
               res = subprocess.run([sys.executable, "-B", script], check=False)
@@ -396,9 +397,42 @@ jobs:
           path: dist/bench/stress-report.json
           if-no-files-found: error
 
+  automation-batch:
+    needs: [check, clippy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: setup rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+      - name: reuse cargo dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: ci-automation-batch
+      - name: run parallel automation batch gate
+        run: |
+          set -euo pipefail
+          mkdir -p dist/automation
+          python3 -B scripts/test/automation_batch.py --tier gate --with-guest-wasm --fail-fast --json-out dist/automation/batch-report.json
+      - name: upload automation batch report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-automation-batch-report
+          path: dist/automation/batch-report.json
+          if-no-files-found: error
+
   build:
     if: always()
-    needs: [platform-checks, smoke, stress]
+    needs: [platform-checks, smoke, stress, automation-batch]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -407,11 +441,13 @@ jobs:
           PLATFORMS: ${{ needs.platform-checks.result }}
           SMOKE: ${{ needs.smoke.result }}
           STRESS: ${{ needs.stress.result }}
+          AUTOMATION_BATCH: ${{ needs.automation-batch.result }}
         run: |
           set -euo pipefail
           test "$PLATFORMS" = success
           test "$SMOKE" = success
           test "$STRESS" = success
+          test "$AUTOMATION_BATCH" = success
 
   package-android:
     name: package-android-${{ matrix.abi }}

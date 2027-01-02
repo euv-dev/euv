@@ -433,6 +433,10 @@ where
                 let bundle: BundleType = builder();
                 *scene = Some(installer(bundle));
                 self.emit_state(DeferredSceneState::Ready);
+                #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+                if consume_defer_frame {
+                    return false;
+                }
                 return true;
             }
             return false;
@@ -565,9 +569,10 @@ where
                 let Self {
                     bg_task,
                     bundle_builder,
+                    scene,
                     ..
                 } = self;
-                bg_task.is_some() || bundle_builder.is_some()
+                bg_task.is_some() || bundle_builder.is_some() || scene.is_some()
             };
             if has_pending_work {
                 notify_frame_needed();

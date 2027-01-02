@@ -288,10 +288,14 @@ fn run_stress_vlist_100k(entry: &mut StressCaseResult) {
                 })
             });
             let _: Result<FrameStats, PlatformError> = app.step_frame();
-            let mut samples: Vec<f64> = Vec::with_capacity(24);
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            let step_count: usize = 4;
+            #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+            let step_count: usize = 24;
+            let mut samples: Vec<f64> = Vec::with_capacity(step_count);
             let mut last_shaded: usize = 0;
             let mut mounted_nodes: usize = 0;
-            for step in 1..=24usize {
+            for step in 1..=step_count {
                 let next_y: f32 = ((step as f32) * 144.0) % 3_500_000.0;
                 let dt: f64 = measure_ms(|| {
                     let _: bool = scroll_y.set_if_changed(next_y);
@@ -323,10 +327,14 @@ fn run_stress_vlist_100k(entry: &mut StressCaseResult) {
 fn run_stress_layout_2000(entry: &mut StressCaseResult) {
     let scene: SceneHandle = SceneHandle::new_tree();
     let ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    let (section_count, step_count): (usize, usize) = (12, 8);
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    let (section_count, step_count): (usize, usize) = (50, 40);
     let (leaf_nodes, page): (Vec<NodeId>, NodeId) = Context::with(ctx, || {
-        let mut leaves: Vec<NodeId> = Vec::with_capacity(50);
-        let mut sections: Vec<NodeId> = Vec::with_capacity(50);
-        for section_idx in 0..50usize {
+        let mut leaves: Vec<NodeId> = Vec::with_capacity(section_count);
+        let mut sections: Vec<NodeId> = Vec::with_capacity(section_count);
+        for section_idx in 0..section_count {
             let mut first_title: NodeId = NodeId::default();
             let grid_style: Style = style! {
                 Layout::GridColumns(GridTracks::Count(4))
@@ -410,10 +418,10 @@ fn run_stress_layout_2000(entry: &mut StressCaseResult) {
         );
         init_nodes = node_style.get_nodes_computed();
     });
-    let mut samples: Vec<f64> = Vec::with_capacity(40);
+    let mut samples: Vec<f64> = Vec::with_capacity(step_count);
     let mut total_computed: usize = 0;
     let mut total_skipped: usize = 0;
-    for step in 0..40usize {
+    for step in 0..step_count {
         let Some(&target) = leaf_nodes.get(step % leaf_nodes.len().max(1)) else {
             break;
         };
@@ -432,8 +440,8 @@ fn run_stress_layout_2000(entry: &mut StressCaseResult) {
     }
     let details: String = format!(
         "nodes={init_nodes} init={init_ms:.2}ms avg_recomputed={} skipped={}",
-        total_computed / 40,
-        total_skipped / 40
+        total_computed / step_count.max(1),
+        total_skipped / step_count.max(1)
     );
     finalize_case(entry, &samples, false, details);
 }
@@ -452,8 +460,12 @@ fn run_stress_reactive_1000(entry: &mut StressCaseResult) {
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
         run_headless_stress_app(config_spec, move |mut app: App| {
-            let mut signals: Vec<Signal<u32>> = Vec::with_capacity(1_000);
-            for idx in 0..1_000u32 {
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            let (signal_count, tick_count): (u32, u32) = (120, 4);
+            #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+            let (signal_count, tick_count): (u32, u32) = (1_000, 16);
+            let mut signals: Vec<Signal<u32>> = Vec::with_capacity(signal_count as usize);
+            for idx in 0..signal_count {
                 signals.push(Signal::new(idx));
             }
             let signals_mount: Vec<Signal<u32>> = signals.clone();
@@ -486,9 +498,9 @@ fn run_stress_reactive_1000(entry: &mut StressCaseResult) {
                 }
             });
             let _: Result<FrameStats, PlatformError> = app.step_frame();
-            let mut samples: Vec<f64> = Vec::with_capacity(16);
+            let mut samples: Vec<f64> = Vec::with_capacity(tick_count as usize);
             let mut last_rev: u64 = 0;
-            for tick in 1..=16u32 {
+            for tick in 1..=tick_count {
                 let dt: f64 = measure_ms(|| {
                     ReactiveRuntime::batch(|| {
                         for (idx, sig) in signals.iter().enumerate() {
@@ -501,7 +513,8 @@ fn run_stress_reactive_1000(entry: &mut StressCaseResult) {
                 });
                 samples.push(dt);
             }
-            let info: String = format!("signals=1000 memos=1000 rev={last_rev}");
+            let info: String =
+                format!("signals={signal_count} memos={signal_count} rev={last_rev}");
             (samples, info)
         })
     });
@@ -563,9 +576,13 @@ fn run_stress_wasm_hotswap(entry: &mut StressCaseResult) {
                 }
             });
             let _: Result<FrameStats, PlatformError> = app.step_frame();
-            let mut samples: Vec<f64> = Vec::with_capacity(12);
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            let cycle_count: usize = 2;
+            #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+            let cycle_count: usize = 12;
+            let mut samples: Vec<f64> = Vec::with_capacity(cycle_count);
             let mut completed: usize = 0;
-            for cycle in 0..12usize {
+            for cycle in 0..cycle_count {
                 let base_ver: u64 = ((cycle as u64) * 2) + 1;
                 let dt: f64 = measure_ms(|| {
                     let mut req_v1: WasmDownloadRequest = WasmDownloadRequest::partial(
@@ -594,7 +611,10 @@ fn run_stress_wasm_hotswap(entry: &mut StressCaseResult) {
                 });
                 samples.push(dt);
             }
-            let info: String = format!("cycles={completed}/12 cache={}", manager.cache_len());
+            let info: String = format!(
+                "cycles={completed}/{cycle_count} cache={}",
+                manager.cache_len()
+            );
             (samples, info)
         })
     });
@@ -674,13 +694,18 @@ fn run_stress_drawer_anim(entry: &mut StressCaseResult) {
                     }
                 }
             });
-            app.set_exact_physical_viewport(720, 1560, 2.0);
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            let (phys_w, phys_h, dpr, step_count): (u32, u32, f32, usize) = (360, 640, 1.0, 6);
+            #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+            let (phys_w, phys_h, dpr, step_count): (u32, u32, f32, usize) = (720, 1560, 2.0, 30);
+            app.set_exact_physical_viewport(phys_w, phys_h, dpr);
             let _: Result<FrameStats, PlatformError> = app.step_frame();
             let _: bool = drawer_open.set_if_changed(true);
-            let mut samples: Vec<f64> = Vec::with_capacity(30);
+            let mut samples: Vec<f64> = Vec::with_capacity(step_count);
             let mut active_frames: usize = 0;
-            for step in 0..30usize {
-                if step == 16 {
+            let close_step: usize = step_count / 2;
+            for step in 0..step_count {
+                if step == close_step {
                     let _: bool = drawer_open.set_if_changed(false);
                 }
                 let dt: f64 = measure_ms(|| {
@@ -690,7 +715,9 @@ fn run_stress_drawer_anim(entry: &mut StressCaseResult) {
                 });
                 samples.push(dt);
             }
-            let info: String = format!("720x1560@2x anim_frames={active_frames} backdrop_cache=on");
+            let info: String = format!(
+                "{phys_w}x{phys_h}@{dpr:.0}x anim_frames={active_frames} backdrop_cache=on"
+            );
             (samples, info)
         })
     });
@@ -713,6 +740,10 @@ fn run_stress_touch_hittest(entry: &mut StressCaseResult) {
         config_spec.set_window(win);
         run_headless_stress_app(config_spec, move |mut app: App| {
             let mut scroll_id: NodeId = NodeId::default();
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            let (row_count, step_count): (usize, usize) = (60, 20);
+            #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+            let (row_count, step_count): (usize, usize) = (250, 120);
             let _: NodeId = app.mount(|| {
                 let scroll_secondary_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
@@ -741,7 +772,7 @@ fn run_stress_touch_hittest(entry: &mut StressCaseResult) {
                     scroll {
                         node_ref: scroll_id
                         style: scroll_secondary_style
-                        for idx in 0..250usize {
+                        for idx in 0..row_count {
                             row {
                                 style: row_quaternary_style
                                 text { style: text_fifth_style
@@ -780,8 +811,8 @@ fn run_stress_touch_hittest(entry: &mut StressCaseResult) {
                 },
                 0.0,
             );
-            let mut samples: Vec<f64> = Vec::with_capacity(120);
-            for step in 0..120usize {
+            let mut samples: Vec<f64> = Vec::with_capacity(step_count);
+            for step in 0..step_count {
                 let pos_y: f32 = 120.0 + ((step * 19) % 580) as f32;
                 let dt: f64 = measure_ms(|| {
                     app.dispatch_window_event(WindowEvent::PointerMove(
@@ -826,6 +857,22 @@ fn run_stress_hidpi_shadow(entry: &mut StressCaseResult) {
         config_spec.set_window(win);
         run_headless_stress_app(config_spec, move |mut app: App| {
             let mut scroll_id: NodeId = NodeId::default();
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            let (card_count, phys_w, phys_h, dpr, step_count): (
+                usize,
+                u32,
+                u32,
+                f32,
+                usize,
+            ) = (4, 360, 640, 1.0, 4);
+            #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+            let (card_count, phys_w, phys_h, dpr, step_count): (
+                usize,
+                u32,
+                u32,
+                f32,
+                usize,
+            ) = (12, 1080, 1920, 3.0, 12);
             let _: NodeId = app.mount(|| {
                 let scroll_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
@@ -841,7 +888,7 @@ fn run_stress_hidpi_shadow(entry: &mut StressCaseResult) {
                     scroll {
                         node_ref: scroll_id
                         style: scroll_style
-                        for idx in 0..12usize {
+                        for idx in 0..card_count {
                             EuvCard {
                                 title: format!("{STRESS_CARD_PREFIX} #{idx}")
                                 tokens: tokens
@@ -863,11 +910,11 @@ fn run_stress_hidpi_shadow(entry: &mut StressCaseResult) {
                     }
                 }
             });
-            app.set_exact_physical_viewport(1080, 1920, 3.0);
+            app.set_exact_physical_viewport(phys_w, phys_h, dpr);
             let _: Result<FrameStats, PlatformError> = app.step_frame();
-            let mut samples: Vec<f64> = Vec::with_capacity(12);
+            let mut samples: Vec<f64> = Vec::with_capacity(step_count);
             let mut last_shaded: usize = 0;
-            for step in 1..=12usize {
+            for step in 1..=step_count {
                 let offset_y: f32 = ((step as f32) * 24.0) % 600.0;
                 let dt: f64 = measure_ms(|| {
                     app.get_scene().with_write(
@@ -882,7 +929,7 @@ fn run_stress_hidpi_shadow(entry: &mut StressCaseResult) {
                 });
                 samples.push(dt);
             }
-            let info: String = format!("1080x1920@3x shaded={last_shaded}px/f");
+            let info: String = format!("{phys_w}x{phys_h}@{dpr:.0}x shaded={last_shaded}px/f");
             (samples, info)
         })
     });
@@ -900,14 +947,22 @@ fn run_stress_cjk_atlas(entry: &mut StressCaseResult) {
         'A', 'W', 'g', '9', '跨', '端', '原', '生', '框', '架', '高', '性', '能', '渲', '染', '器',
     ];
     let provider: NativeSystemFont = NativeSystemFont::deterministic();
-    let mut samples: Vec<f64> = Vec::with_capacity(16);
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    let rounds: usize = 2;
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    let rounds: usize = 16;
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    let sizes: &[u16] = &[120u16, 160u16];
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    let sizes: &[u16] = &[120u16, 160u16, 220u16];
+    let mut samples: Vec<f64> = Vec::with_capacity(rounds);
     let mut packed_regions: usize = 0;
     let mut atlas_w: u32 = 0;
     let mut atlas_h: u32 = 0;
-    for _ in 0..16usize {
+    for _ in 0..rounds {
         let dt: f64 = measure_ms(|| {
             let mut atlas: GlyphAtlas = GlyphAtlas::default();
-            for sz in [120u16, 160u16, 220u16].into_iter() {
+            for &sz in sizes.iter() {
                 for ch in sample_chars.iter() {
                     let key: GlyphKey = GlyphKey::new(*ch, sz, sz >= 220);
                     let _: &RasterizedGlyph = atlas.get_or_rasterize_with(key, &provider);
@@ -930,8 +985,26 @@ fn run_stress_cjk_atlas(entry: &mut StressCaseResult) {
 ///
 /// - `&mut StressCaseResult` - Result slot populated with live timing metrics.
 fn run_stress_game_2d_3d(entry: &mut StressCaseResult) {
-    let mut world2d: GameWorld = GameWorld::with_capacity(256);
-    for idx in 0..256usize {
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    let (body_count, particle_count, phys_ticks, render_w, render_h, render_frames): (
+        usize,
+        usize,
+        usize,
+        u32,
+        u32,
+        usize,
+    ) = (64, 256, 15, 240, 135, 2);
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    let (body_count, particle_count, phys_ticks, render_w, render_h, render_frames): (
+        usize,
+        usize,
+        usize,
+        u32,
+        u32,
+        usize,
+    ) = (256, 1024, 60, 320, 180, 4);
+    let mut world2d: GameWorld = GameWorld::with_capacity(body_count);
+    for idx in 0..body_count {
         let col: f32 = (idx % 16) as f32;
         let row: f32 = (idx / 16) as f32;
         let eid: EntityId = world2d.spawn(
@@ -956,34 +1029,44 @@ fn run_stress_game_2d_3d(entry: &mut StressCaseResult) {
     let mut phys_cfg: PhysicsConfig = PhysicsConfig::default();
     phys_cfg.set_arena_bounds(Some(Rect::new(0.0, 0.0, 960.0, 720.0)));
     let mut physics: PhysicsWorld2D = PhysicsWorld2D::with_config(phys_cfg);
-    let mut particles: ParticleSystem = ParticleSystem::with_capacity(1024);
+    let mut particles: ParticleSystem = ParticleSystem::with_capacity(particle_count);
     let mut emit_cfg: ParticleEmitterConfig = ParticleEmitterConfig::default();
     emit_cfg.set_min_life(10.0).set_max_life(20.0);
-    particles.emit_burst(Point::new(400.0, 300.0), 1024, emit_cfg);
+    particles.emit_burst(Point::new(400.0, 300.0), particle_count, emit_cfg);
     let mut collisions: usize = 0;
     let phys_ms: f64 = measure_ms(|| {
-        for _ in 0..60usize {
+        for _ in 0..phys_ticks {
             collisions += physics.step(&mut world2d, 1.0 / 60.0).len();
             let _: usize = particles.update(1.0 / 60.0);
         }
     });
     let mut world3d: World3D = World3D::create_open_world_city();
     let mut renderer3d: Renderer3D = Renderer3D::default();
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    let cfg3d: RenderQualityConfig = {
+        let mut cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Low);
+        let _: &mut RenderQualityConfig = cfg
+            .set_ray_tracing(RayTracingMode::Off)
+            .set_anti_aliasing(AntiAliasingMode::Off);
+        cfg
+    };
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     let cfg3d: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
-    let mut samples: Vec<f64> = Vec::with_capacity(4);
+    let mut samples: Vec<f64> = Vec::with_capacity(render_frames);
     let mut last_tris: usize = 0;
     let mut last_rays: usize = 0;
-    for _ in 0..4usize {
+    for _ in 0..render_frames {
         let dt: f64 = measure_ms(|| {
-            let _: ImageBuffer = renderer3d.render_world(&mut world3d, 320, 180, &cfg3d);
+            let _: ImageBuffer = renderer3d.render_world(&mut world3d, render_w, render_h, &cfg3d);
             let node_style: RenderStats3D = renderer3d.get_last_stats();
             last_tris = node_style.get_triangles_drawn();
             last_rays = node_style.get_rays_traced();
         });
         samples.push(dt);
     }
-    let details: String =
-        format!("2d_60t={phys_ms:.2}ms col={collisions} 3d_tris={last_tris} rays={last_rays}");
+    let details: String = format!(
+        "2d_{phys_ticks}t={phys_ms:.2}ms col={collisions} 3d_tris={last_tris} rays={last_rays}"
+    );
     finalize_case(entry, &samples, true, details);
 }
 
@@ -995,9 +1078,13 @@ fn run_stress_game_2d_3d(entry: &mut StressCaseResult) {
 fn run_stress_macro_mount(entry: &mut StressCaseResult) {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
-    let mut samples: Vec<f64> = Vec::with_capacity(8);
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    let (rounds, card_count): (usize, usize) = (2, 40);
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    let (rounds, card_count): (usize, usize) = (8, 160);
+    let mut samples: Vec<f64> = Vec::with_capacity(rounds);
     let mut last_nodes: usize = 0;
-    for _ in 0..8usize {
+    for _ in 0..rounds {
         let dt: f64 = measure_ms(|| {
             let scene: SceneHandle = SceneHandle::new_tree();
             let ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
@@ -1020,7 +1107,7 @@ fn run_stress_macro_mount(entry: &mut StressCaseResult) {
                 view! {
                     column {
                         style: column_tertiary_style
-                        for idx in 0..160usize {
+                        for idx in 0..card_count {
                             row {
                                 style: row_tertiary_style
                                 text {
@@ -1050,7 +1137,7 @@ fn run_stress_macro_mount(entry: &mut StressCaseResult) {
         });
         samples.push(dt);
     }
-    let details: String = format!("cards=160 nodes={last_nodes} zero_alloc_macro=ok");
+    let details: String = format!("cards={card_count} nodes={last_nodes} zero_alloc_macro=ok");
     finalize_case(entry, &samples, false, details);
 }
 
@@ -1370,6 +1457,7 @@ fn start_next_stress_job_async(state: &ShowcaseState) -> bool {
 /// # Arguments
 ///
 /// - `&ShowcaseState` - Reactive showcase state.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 fn drain_stress_queue_sync(state: &ShowcaseState) {
     loop {
         let next_step: Option<String> = {
@@ -1422,6 +1510,70 @@ fn drain_stress_queue_sync(state: &ShowcaseState) {
     }
 }
 
+/// Executes at most one queued stress scenario synchronously per tick under `guest-wasm` to stay within per-tick fuel budgets.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+///
+/// # Returns
+///
+/// - `bool` - `true` if a queued scenario executed and committed on this tick.
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+fn step_stress_queue_one_sync(state: &ShowcaseState) -> bool {
+    let next_step: Option<String> = {
+        let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() else {
+            return false;
+        };
+        if queue.active_id_ref().is_some() {
+            return false;
+        }
+        let Some(next_id) = queue.get_mut_pending().pop_front() else {
+            return false;
+        };
+        queue.mark_running(next_id.clone());
+        Some(next_id)
+    };
+    let Some(scenario_id) = next_step else {
+        return false;
+    };
+    let rows: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
+    let Some(base_entry) = rows
+        .iter()
+        .find(|item: &&StressCaseResult| item.get_id().as_str() == scenario_id.as_str())
+        .cloned()
+    else {
+        if let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() {
+            queue.mark_finished(0.0);
+        }
+        return false;
+    };
+    let (finished_entry, elapsed_ms): (StressCaseResult, f64) =
+        run_stress_case_isolated(base_entry, &scenario_id);
+    let (batch_total, remaining_pending, batch_elapsed_ms): (usize, usize, f64) = {
+        let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() else {
+            return true;
+        };
+        queue.mark_finished(elapsed_ms);
+        (
+            queue.get_batch_total(),
+            queue.get_pending().len(),
+            queue.get_batch_elapsed_ms(),
+        )
+    };
+    commit_stress_result(
+        state,
+        finished_entry,
+        batch_total,
+        remaining_pending,
+        batch_elapsed_ms,
+    );
+    if remaining_pending > 0 {
+        Context::notify_frame_needed();
+    }
+    true
+}
+
 /// Enqueues one or more stress scenario IDs into the FIFO serial queue, guaranteeing strictly one benchmark runs at a time.
 ///
 /// # Arguments
@@ -1454,7 +1606,20 @@ pub(crate) fn enqueue_stress_cases(state: &ShowcaseState, ids: &[&str]) -> usize
             ));
         }
     } else {
-        drain_stress_queue_sync(state);
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            if added_count > 0 {
+                let pending_len: usize = stress_queue_snapshot(state).get_pending_len();
+                let _: bool = state.get_stress_summary().set_if_changed(format!(
+                    "Queued {added_count} benchmark(s) ({pending_len} waiting in serial queue)."
+                ));
+                Context::notify_frame_needed();
+            }
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            drain_stress_queue_sync(state);
+        }
     }
     added_count
 }
@@ -1522,6 +1687,10 @@ pub(crate) fn poll_stress_queue(state: &ShowcaseState) -> bool {
             let _: bool = start_next_stress_job_async(state);
             return true;
         }
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    if !state.get_bg_workers_enabled().get() {
+        return step_stress_queue_one_sync(state);
     }
     false
 }

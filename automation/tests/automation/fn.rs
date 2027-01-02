@@ -1248,3 +1248,139 @@ fn headless_ui_automator_full_events_assertions_and_script_coverage() {
     let _: FrameStats = auto.request_close().unwrap();
     assert!(!auto.app_ref().get_running());
 }
+
+#[test]
+fn test_click_realistic_empty_hold_drift_and_occluded_paths() {
+    ReactiveRuntime::reset();
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg.get_mut_window().set_size(640, 400);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("realistic click app");
+    let hide_on_down: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let hide_ref: Rc<Cell<bool>> = Rc::clone(&hide_on_down);
+    let hidden_sig: Signal<bool> = Signal::new(false);
+    let drift_btn_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let drift_btn_w: Rc<Cell<NodeId>> = Rc::clone(&drift_btn_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(style! {
+            Layout::Position(Position::Relative)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+        });
+        let drift_btn: NodeId = ctx.view(style! {
+            Layout::Position(Position::Absolute)
+            Space::Inset(Inset::new(Some(40.0), None, None, Some(40.0)))
+            Width::Size(Length::Number(120.0))
+            Height::Size(Length::Number(40.0))
+            Paint::Background(Color::rgb(37, 99, 235))
+            Interact::PointerEvents(PointerEvents::Auto)
+        });
+        let occ_btn: NodeId = ctx.view(style! {
+            Layout::Position(Position::Absolute)
+            Space::Inset(Inset::new(Some(40.0), None, None, Some(240.0)))
+            Width::Size(Length::Number(120.0))
+            Height::Size(Length::Number(40.0))
+            Paint::Background(Color::rgb(22, 163, 74))
+            Interact::PointerEvents(PointerEvents::Auto)
+        });
+        let blocker: NodeId = ctx.view(style! {
+            Layout::Position(Position::Absolute)
+            Space::Inset(Inset::new(Some(30.0), None, None, Some(230.0)))
+            Width::Size(Length::Number(140.0))
+            Height::Size(Length::Number(60.0))
+            Paint::Background(Color::rgba(15, 23, 42, 200))
+            Interact::PointerEvents(PointerEvents::Auto)
+        });
+        let scene_h: SceneHandle = ctx.get_scene().clone();
+        let (eff_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let hide_now: bool = hidden_sig.get();
+                scene_h.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(n) = tree.get_node_mut(drift_btn) {
+                            let _: &mut LayoutStyle =
+                                n.get_mut_style().get_mut_layout().set_display(if hide_now {
+                                    Display::None
+                                } else {
+                                    Display::Flex
+                                });
+                            let _: &mut PaintStyle = n
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_pointer_events(if hide_now {
+                                    PointerEvents::None
+                                } else {
+                                    PointerEvents::Auto
+                                });
+                            tree.mark_dirty(drift_btn, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        let down_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+            if hide_ref.get() {
+                let _: bool = hidden_sig.set(true);
+            }
+        }));
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(root, eff_scope);
+                if let Some(n) = tree.get_node_mut(drift_btn) {
+                    let _: &mut SceneNode = n.set_a11y(Some(A11yProps::new(
+                        A11yRole::Button,
+                        "DriftButton".to_string(),
+                    )));
+                    let _: &mut EventHandlers =
+                        n.get_mut_handlers().set_on_pointer_down(Some(down_handler));
+                }
+                if let Some(n) = tree.get_node_mut(occ_btn) {
+                    let _: &mut SceneNode = n.set_a11y(Some(A11yProps::new(
+                        A11yRole::Button,
+                        "OccludedButton".to_string(),
+                    )));
+                }
+            },
+            (),
+        );
+        ctx.append(root, drift_btn);
+        ctx.append(root, occ_btn);
+        ctx.append(root, blocker);
+        drift_btn_w.set(drift_btn);
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("init click frame");
+    let mut auto: UiAutomator<'_> = UiAutomator::new(&mut app);
+    let empty_res: ClickAuditResult = auto
+        .click_realistic(Point::new(-50.0, -50.0), 0)
+        .expect("empty click");
+    assert!(!empty_res.passed());
+    assert_eq!(
+        empty_res.get_actionability_code(),
+        AI_ACTIONABILITY_NOT_FOUND
+    );
+
+    let occ_res: ClickAuditResult = auto
+        .click_button_by_label_realistic("OccludedButton", 1)
+        .expect("occluded click");
+    assert!(!occ_res.passed());
+    assert!(occ_res.get_occluded());
+
+    let ok_zero_res: ClickAuditResult = auto
+        .click_button_by_label_realistic("DriftButton", 0)
+        .expect("ok hold=0 click");
+    assert!(ok_zero_res.passed());
+
+    hide_on_down.set(true);
+    let drift_res: ClickAuditResult = auto
+        .click_button_by_label_realistic("DriftButton", 1)
+        .expect("drift hold=1 click");
+    assert!(!drift_res.passed());
+    assert!(!drift_res.get_stable_during_hold());
+    assert!(drift_res.get_occluded());
+    assert_eq!(drift_res.get_detail(), CLICK_AUDIT_DETAIL_HOLD_DRIFT);
+    let _: NodeId = drift_btn_cell.get();
+    ReactiveRuntime::reset();
+}

@@ -14,6 +14,26 @@ pub const BLENDER_STRESS_TEXTURE_COUNT: usize = 1_024;
 /// Total sculpted LOD0..3 PBR meshes packed into the Massive-Asset Streaming Stress Lab `.euvpak` archive.
 pub const BLENDER_STRESS_MESH_COUNT: usize = 256;
 
+/// Active procedural PBR texture count packed into the Streaming Stress Lab `.euvpak` archive.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const BLENDER_ACTIVE_STRESS_TEXTURE_COUNT: usize = BLENDER_STRESS_TEXTURE_COUNT;
+
+/// Active procedural PBR texture count packed into the Streaming Stress Lab `.euvpak` archive under `guest-wasm`.
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+pub(crate) const BLENDER_ACTIVE_STRESS_TEXTURE_COUNT: usize = 128;
+
+/// Active sculpted PBR mesh count populated in the Streaming Stress Lab scene.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+pub(crate) const BLENDER_ACTIVE_STRESS_MESH_COUNT: usize = BLENDER_STRESS_MESH_COUNT;
+
+/// Active sculpted PBR mesh count populated in the Streaming Stress Lab scene under `guest-wasm`.
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+pub(crate) const BLENDER_ACTIVE_STRESS_MESH_COUNT: usize = 32;
+
+/// Software viewport resolution scale under `guest-wasm` keeping Blender CPU passes within `<= 384x240` px.
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+pub(crate) const BLENDER_GUEST_VIEWPORT_RES_SCALE: f32 = 0.40;
+
 /// Page header title for the `/blender` Simple Object Modeling Studio & Streaming Stress Lab route.
 pub(crate) const BLENDER_PAGE_TITLE: &str = "Blender 3D Studio · Object Modeling";
 

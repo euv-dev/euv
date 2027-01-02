@@ -428,6 +428,8 @@ impl GuestNativeArena {
         let end: usize = start.checked_add(actual_len)?;
         let offset_u32: u32 = u32::try_from(start).ok()?;
         let _: i32 = i32::try_from(offset_u32).ok()?;
+        bytes.try_reserve(end.saturating_sub(bytes.len())).ok()?;
+        live.try_reserve(1).ok()?;
         bytes.resize(end, 0u8);
         let _: Option<usize> = live.insert(offset_u32, actual_len);
         Some(offset_u32)
@@ -592,19 +594,48 @@ impl GuestSdkHost {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let words: usize = len_usize.max(1).div_ceil(8);
-            let mut buf: Vec<u64> = vec![0u64; words];
-            let ptr: u32 = buf.as_mut_ptr() as usize as u32;
-            GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+            let pad_bytes: usize = align_usize.saturating_sub(8);
+            let Some(total_bytes) = len_usize.max(1).checked_add(pad_bytes) else {
+                return 0;
+            };
+            let words: usize = total_bytes.div_ceil(8);
+            let mut buf: Vec<u64> = Vec::new();
+            if buf.try_reserve_exact(words).is_err() {
+                return 0;
+            }
+            buf.resize(words, 0u64);
+            let base_addr: usize = buf.as_mut_ptr() as usize;
+            let align_mask: usize = align_usize - 1;
+            let Some(aligned_addr) = base_addr
+                .checked_add(align_mask)
+                .map(|val: usize| val & !align_mask)
+            else {
+                return 0;
+            };
+            let Ok(ptr) = u32::try_from(aligned_addr) else {
+                return 0;
+            };
+            if ptr == 0 {
+                return 0;
+            }
+            let stored: bool = GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
+                let Ok(mut state) = cell.try_borrow_mut() else {
+                    return false;
+                };
+                if state.wasm_allocs.try_reserve(1).is_err() {
+                    return false;
+                }
                 let _: Option<Vec<u64>> = state.wasm_allocs.insert(ptr, buf);
+                true
             });
-            ptr as i32
+            if stored { ptr as i32 } else { 0 }
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
             GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                let Ok(mut state) = cell.try_borrow_mut() else {
+                    return 0;
+                };
                 state
                     .native_arena
                     .alloc(len_usize, align_usize)
@@ -630,8 +661,9 @@ impl GuestSdkHost {
         {
             let key: u32 = ptr as u32;
             GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-                let _: Option<Vec<u64>> = state.wasm_allocs.remove(&key);
+                if let Ok(mut state) = cell.try_borrow_mut() {
+                    let _: Option<Vec<u64>> = state.wasm_allocs.remove(&key);
+                }
             });
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -641,8 +673,9 @@ impl GuestSdkHost {
             }
             let key: u32 = ptr as u32;
             GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-                state.native_arena.dealloc(key);
+                if let Ok(mut state) = cell.try_borrow_mut() {
+                    state.native_arena.dealloc(key);
+                }
             });
         }
     }
@@ -764,9 +797,10 @@ impl GuestSdkHost {
     where
         A: GuestApp + 'static,
     {
+        install_panic_forensics_hook();
         let raw_bytes: Vec<u8> =
             match GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let state: Ref<'_, GuestSdkHarnessState> = cell.borrow();
+                let state: Ref<'_, GuestSdkHarnessState> = cell.try_borrow().ok()?;
                 Self::read_guest_input(&state, ptr, len)
             }) {
                 Some(bytes) => bytes,
@@ -786,12 +820,20 @@ impl GuestSdkHost {
             }
         }
         let app: A = A::init(init);
-        GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+        let installed: bool = GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
+            let Ok(mut state) = cell.try_borrow_mut() else {
+                return false;
+            };
             state.app = Some(Box::new(app));
+            true
         });
+        if !installed {
+            return GUEST_SDK_STATUS_NOT_INITIALIZED;
+        }
         GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
-            cell.borrow_mut().clear();
+            if let Ok(mut cache) = cell.try_borrow_mut() {
+                cache.clear();
+            }
         });
         GUEST_STORAGE_CACHE.with(|cell: &RefCell<GuestStorageCache>| {
             if let Ok(mut cache) = cell.try_borrow_mut() {
@@ -817,7 +859,7 @@ impl GuestSdkHost {
     {
         let raw_bytes: Vec<u8> =
             match GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let state: Ref<'_, GuestSdkHarnessState> = cell.borrow();
+                let state: Ref<'_, GuestSdkHarnessState> = cell.try_borrow().ok()?;
                 Self::read_guest_input(&state, ptr, len)
             }) {
                 Some(bytes) => bytes,
@@ -831,7 +873,7 @@ impl GuestSdkHost {
         }
         let mut app_box: Box<dyn Any> =
             match GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.try_borrow_mut().ok()?;
                 state.app.take()
             }) {
                 Some(boxed) => boxed,
@@ -844,8 +886,9 @@ impl GuestSdkHost {
             GUEST_SDK_STATUS_NOT_INITIALIZED
         };
         GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-            if state.app.is_none() {
+            if let Ok(mut state) = cell.try_borrow_mut()
+                && state.app.is_none()
+            {
                 state.app = Some(app_box);
             }
         });
@@ -876,7 +919,7 @@ impl GuestSdkHost {
         };
         let mut app_box: Box<dyn Any> =
             match GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.try_borrow_mut().ok()?;
                 state.app.take()
             }) {
                 Some(boxed) => boxed,
@@ -888,8 +931,9 @@ impl GuestSdkHost {
             GuestTickOutcome::new(u32::MAX, 0).pack_u64()
         };
         GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-            if state.app.is_none() {
+            if let Ok(mut state) = cell.try_borrow_mut()
+                && state.app.is_none()
+            {
                 state.app = Some(app_box);
             }
         });
@@ -943,7 +987,7 @@ impl GuestSdkHost {
         }
         let (mut app_box, mut display_list): (Box<dyn Any>, DisplayList) = match GUEST_SDK_HARNESS
             .with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.try_borrow_mut().ok()?;
                 let taken_app: Box<dyn Any> = state.app.take()?;
                 let taken_dl: DisplayList = take(&mut state.display_list);
                 Some((taken_app, taken_dl))
@@ -956,7 +1000,9 @@ impl GuestSdkHost {
             .downcast_mut::<A>()
             .map(|guest: &mut A| guest.render(w, h, scale, &mut display_list));
         GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+            let Ok(mut state) = cell.try_borrow_mut() else {
+                return GUEST_SDK_STATUS_NOT_INITIALIZED;
+            };
             if state.app.is_none() {
                 state.app = Some(app_box);
             }
@@ -964,7 +1010,14 @@ impl GuestSdkHost {
             let Some(produced) = render_outcome else {
                 return GUEST_SDK_STATUS_NOT_INITIALIZED;
             };
+            let shrink_high_water: usize = 4 * 1024 * 1024;
+            let shrink_target: usize = 1024 * 1024;
             if !produced {
+                if state.render_buf.capacity() > shrink_high_water
+                    && state.render_buf.len() < shrink_target
+                {
+                    state.render_buf.shrink_to(shrink_target);
+                }
                 return GUEST_RENDER_STATUS_UNCHANGED as i32;
             }
             let GuestSdkHarnessState {
@@ -974,6 +1027,9 @@ impl GuestSdkHost {
             } = &mut *state;
             if DisplayListWireCodec::encode(display_list, render_buf).is_err() {
                 return GUEST_SDK_STATUS_ENCODE_ERROR;
+            }
+            if render_buf.capacity() > shrink_high_water && render_buf.len() < shrink_target {
+                render_buf.shrink_to(shrink_target);
             }
             if Self::publish_guest_output(&mut state, true, out_ptr, out_len) {
                 GUEST_RENDER_STATUS_OK as i32
@@ -999,7 +1055,7 @@ impl GuestSdkHost {
     {
         let app_box: Box<dyn Any> =
             match GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.try_borrow_mut().ok()?;
                 state.app.take()
             }) {
                 Some(boxed) => boxed,
@@ -1009,7 +1065,9 @@ impl GuestSdkHost {
             .downcast_ref::<A>()
             .map(|guest: &A| guest.snapshot_state());
         GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+            let Ok(mut state) = cell.try_borrow_mut() else {
+                return GUEST_SDK_STATUS_NOT_INITIALIZED;
+            };
             if state.app.is_none() {
                 state.app = Some(app_box);
             }
@@ -1045,7 +1103,7 @@ impl GuestSdkHost {
     {
         let raw_bytes: Vec<u8> =
             match GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let state: Ref<'_, GuestSdkHarnessState> = cell.borrow();
+                let state: Ref<'_, GuestSdkHarnessState> = cell.try_borrow().ok()?;
                 Self::read_guest_input(&state, ptr, len)
             }) {
                 Some(bytes) => bytes,
@@ -1056,7 +1114,7 @@ impl GuestSdkHost {
         };
         let mut app_box: Box<dyn Any> =
             match GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.try_borrow_mut().ok()?;
                 state.app.take()
             }) {
                 Some(boxed) => boxed,
@@ -1072,8 +1130,9 @@ impl GuestSdkHost {
             GUEST_SDK_STATUS_NOT_INITIALIZED
         };
         GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-            if state.app.is_none() {
+            if let Ok(mut state) = cell.try_borrow_mut()
+                && state.app.is_none()
+            {
                 state.app = Some(app_box);
             }
         });
@@ -1087,7 +1146,9 @@ impl GuestSdkHost {
     {
         let taken: Option<Box<dyn Any>> =
             GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                let Ok(mut state) = cell.try_borrow_mut() else {
+                    return None;
+                };
                 let matches_type: bool = state
                     .app
                     .as_ref()
@@ -1101,7 +1162,9 @@ impl GuestSdkHost {
             });
         drop(taken);
         GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
-            cell.borrow_mut().clear();
+            if let Ok(mut cache) = cell.try_borrow_mut() {
+                cache.clear();
+            }
         });
     }
 
@@ -1124,8 +1187,9 @@ impl GuestSdkHost {
             GuestTextMeasureCache::key_for(text, &style_bytes, max_width);
         let cached: Option<Size> =
             GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
-                let mut cache: RefMut<'_, GuestTextMeasureCache> = cell.borrow_mut();
-                cache.get(key)
+                cell.try_borrow_mut()
+                    .ok()
+                    .and_then(|mut cache: RefMut<'_, GuestTextMeasureCache>| cache.get(key))
             });
         if let Some(hit) = cached {
             return hit;
@@ -1158,8 +1222,9 @@ impl GuestSdkHost {
             }
         };
         GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
-            let mut cache: RefMut<'_, GuestTextMeasureCache> = cell.borrow_mut();
-            cache.insert(key, measured);
+            if let Ok(mut cache) = cell.try_borrow_mut() {
+                cache.insert(key, measured);
+            }
         });
         measured
     }
@@ -1190,7 +1255,9 @@ impl GuestSdkHost {
     /// Clears the guest-side text measurement cache.
     pub fn clear_text_measure_cache() {
         GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
-            cell.borrow_mut().clear();
+            if let Ok(mut cache) = cell.try_borrow_mut() {
+                cache.clear();
+            }
         });
     }
 
@@ -1201,7 +1268,9 @@ impl GuestSdkHost {
     /// - `(usize, u64, u64)` - Tuple of `(cached_entries, hits, misses)`.
     pub fn text_measure_cache_stats() -> (usize, u64, u64) {
         GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
-            let cache: Ref<'_, GuestTextMeasureCache> = cell.borrow();
+            let Ok(cache) = cell.try_borrow() else {
+                return (0, 0, 0);
+            };
             let (hits, misses): (u64, u64) = cache.stats();
             (cache.len(), hits, misses)
         })
@@ -1872,8 +1941,11 @@ impl GuestSdkHost {
                 return false;
             }
             GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-                state.native_arena.write_bytes(ptr as u32, bytes)
+                cell.try_borrow_mut()
+                    .map(|mut state: RefMut<'_, GuestSdkHarnessState>| {
+                        state.native_arena.write_bytes(ptr as u32, bytes)
+                    })
+                    .unwrap_or(false)
             })
         }
         #[cfg(target_arch = "wasm32")]
@@ -1900,7 +1972,7 @@ impl GuestSdkHost {
                 return None;
             }
             GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let state: Ref<'_, GuestSdkHarnessState> = cell.borrow();
+                let state: Ref<'_, GuestSdkHarnessState> = cell.try_borrow().ok()?;
                 state
                     .native_arena
                     .read_bytes(ptr as u32, len)
@@ -1930,7 +2002,7 @@ impl GuestSdkHost {
                 return None;
             }
             GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let state: Ref<'_, GuestSdkHarnessState> = cell.borrow();
+                let state: Ref<'_, GuestSdkHarnessState> = cell.try_borrow().ok()?;
                 state.native_arena.read_u32(ptr as u32)
             })
         }
@@ -1945,7 +2017,9 @@ impl GuestSdkHost {
     pub fn native_reset() {
         let dropped: Option<Box<dyn Any>> =
             GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                let Ok(mut state) = cell.try_borrow_mut() else {
+                    return None;
+                };
                 let taken: Option<Box<dyn Any>> = state.app.take();
                 state.display_list.reset(Size::default(), 1.0);
                 state.render_buf.clear();
@@ -1958,7 +2032,9 @@ impl GuestSdkHost {
             });
         drop(dropped);
         GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
-            cell.borrow_mut().clear();
+            if let Ok(mut cache) = cell.try_borrow_mut() {
+                cache.clear();
+            }
         });
         GUEST_STORAGE_CACHE.with(|cell: &RefCell<GuestStorageCache>| {
             if let Ok(mut cache) = cell.try_borrow_mut() {

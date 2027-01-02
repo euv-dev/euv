@@ -3824,6 +3824,7 @@ impl World3D {
     /// # Returns
     ///
     /// - `OpenWorldCityTemplate3D` - Complete immutable open-world city prototype.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     #[must_use]
     fn build_open_world_city_template() -> OpenWorldCityTemplate3D {
         let world: Self = Self::build_open_world_city_uncached();
@@ -3846,6 +3847,7 @@ impl World3D {
     /// # Returns
     ///
     /// - `R` - Value returned by `visitor`.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     fn with_open_world_city_template<F, R>(visitor: F) -> R
     where
         F: FnOnce(&OpenWorldCityTemplate3D) -> R,
@@ -3882,7 +3884,14 @@ impl World3D {
     /// - `Self` - Populated open-world 3D coastal city ready for real-time PBR + Ray Tracing.
     #[must_use]
     pub fn create_open_world_city() -> Self {
-        Self::with_open_world_city_template(|tpl: &OpenWorldCityTemplate3D| tpl.world.clone())
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            Self::build_open_world_city_uncached()
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            Self::with_open_world_city_template(|tpl: &OpenWorldCityTemplate3D| tpl.world.clone())
+        }
     }
 
     /// Returns `true` when the process-wide Vice Boulevard open-world city template has already finished initializing in memory.
@@ -3927,13 +3936,29 @@ impl World3D {
     #[must_use]
     pub fn create_open_world_city_with_gpu_cache()
     -> (Self, Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) {
-        Self::with_open_world_city_template(|tpl: &OpenWorldCityTemplate3D| {
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let template: OpenWorldCityTemplate3D = OpenWorldCityTemplate3D {
+                world: Self::build_open_world_city_uncached(),
+                gpu_mesh_buffer: Arc::new(GpuWorld3dMeshBuffer::default()),
+                gpu_mesh_ranges: Vec::new(),
+            };
             (
-                tpl.world.clone(),
-                Arc::clone(&tpl.gpu_mesh_buffer),
-                tpl.gpu_mesh_ranges.clone(),
+                template.world,
+                template.gpu_mesh_buffer,
+                template.gpu_mesh_ranges,
             )
-        })
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            Self::with_open_world_city_template(|tpl: &OpenWorldCityTemplate3D| {
+                (
+                    tpl.world.clone(),
+                    Arc::clone(&tpl.gpu_mesh_buffer),
+                    tpl.gpu_mesh_ranges.clone(),
+                )
+            })
+        }
     }
 
     /// Constructs the procedural Vice Boulevard 3D city from scratch with pre-sized buffers for one-time initialization into `OPEN_WORLD_CITY_TEMPLATE`.
@@ -4867,6 +4892,7 @@ impl World3D {
         });
         populate_city_ecosystem_and_furniture(&mut world);
         world.sync_environment_lighting();
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         world.ensure_bvh();
         {
             let Self {

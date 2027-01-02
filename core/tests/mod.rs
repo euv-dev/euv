@@ -51,6 +51,7 @@ mod style;
 mod sync_lock;
 mod system;
 mod terminal;
+mod updater_recovery;
 mod video_worker_wake;
 mod window_platform;
 mod worker_pool;

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import gzip
 import hashlib
@@ -708,6 +709,7 @@ def stage_rust_e2e_suites(
     extra_env: dict[str, str] = {}
     if artifact_info.get("v1_path"):
         extra_env["EUV_REAL_GUEST_WASM_V1"] = artifact_info["v1_path"]
+        extra_env["EUV_REQUIRE_REAL_GUEST_WASM"] = "1"
     if artifact_info.get("v2_path"):
         extra_env["EUV_REAL_GUEST_WASM_V2"] = artifact_info["v2_path"]
         v2_gz = Path(f"{artifact_info['v2_path']}.gz")
@@ -715,48 +717,119 @@ def stage_rust_e2e_suites(
             extra_env["EUV_REAL_GUEST_WASM_V2_GZ"] = str(v2_gz)
     env = cargo_env(target_dir, extra_env)
 
-    core_proc = run_cmd(
-        ["cargo", "test", "--profile", "cli-fast", "-p", "euv-core", "--lib", "guest_hot_swap"],
+    build_proc = run_cmd(
+        [
+            "cargo",
+            "test",
+            "--no-run",
+            "--profile",
+            "cli-fast",
+            "-p",
+            "euv-core",
+            "-p",
+            "euv-cli",
+            "-p",
+            "euv-showcase",
+            "--lib",
+            "--message-format=json",
+        ],
         cwd=workspace,
         env=env,
         timeout=timeout,
     )
-    if core_proc.returncode != 0:
+    if build_proc.returncode != 0:
         raise RuntimeError(
-            f"euv-core guest_hot_swap tests failed:\n{core_proc.stdout[-2000:]}\n{core_proc.stderr[-1000:]}"
+            f"failed prebuilding rust E2E test binaries:\n"
+            f"{build_proc.stdout[-2000:]}\n{build_proc.stderr[-1000:]}"
         )
 
-    cli_proc = run_cmd(
-        ["cargo", "test", "--profile", "cli-fast", "-p", "euv-cli", "--lib", "hot_ota"],
-        cwd=workspace,
-        env=env,
-        timeout=timeout,
-    )
-    if cli_proc.returncode != 0:
-        raise RuntimeError(
-            f"euv-cli hot_ota tests failed:\n{cli_proc.stdout[-2000:]}\n{cli_proc.stderr[-1000:]}"
+    executables: dict[str, tuple[str, Path]] = {}
+    for line in build_proc.stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if row.get("reason") == "compiler-artifact" and row.get("executable") and row.get("profile", {}).get("test"):
+            crate_name = row.get("target", {}).get("name")
+            if crate_name in {"euv_core", "euv_cli", "euv_showcase"}:
+                manifest_parent = Path(row["manifest_path"]).parent if row.get("manifest_path") else workspace
+                executables[crate_name] = (row["executable"], manifest_parent)
+
+    missing_bins = sorted({"euv_core", "euv_cli", "euv_showcase"} - set(executables))
+    if missing_bins:
+        raise RuntimeError(f"missing prebuilt E2E test binaries for: {', '.join(missing_bins)}")
+
+    lanes: list[tuple[str, str, list[str]]] = [
+        ("euv-core::guest_hot_swap", "euv_core", ["guest_hot_swap"]),
+        ("euv-core::updater_recovery", "euv_core", ["tests::updater_recovery::"]),
+        ("euv-cli::hot_ota", "euv_cli", ["hot_ota"]),
+        ("euv-showcase::error_boundary", "euv_showcase", ["error_boundary"]),
+        ("euv-showcase::updater_recovery_suite", "euv_showcase", ["tests::updater_recovery::"]),
+        (
+            "euv-showcase::updater_recovery",
+            "euv_showcase",
+            [
+                "--exact",
+                "tests::error_boundary::r#fn::showcase_updater_phases_actions_topbar_click_and_fallback_route",
+                "tests::error_boundary::r#fn::showcase_updater_hides_downloads_when_up_to_date_and_reuses_ready_installer",
+                "tests::error_boundary::r#fn::showcase_wasm_hot_update_restores_persisted_module_and_routes_slot_interact",
+                "tests::error_boundary::r#fn::showcase_settings_full_app_hot_update_ui_and_app_wiring",
+            ],
+        ),
+    ]
+    if artifact_info.get("v1_path"):
+        lanes.append(
+            ("euv-showcase::guest_wasm_routes", "euv_showcase", ["tests::guest_wasm_routes::"])
         )
 
-    showcase_proc = run_cmd(
-        ["cargo", "test", "--profile", "cli-fast", "-p", "euv-showcase", "--lib", "error_boundary"],
-        cwd=workspace,
-        env=env,
-        timeout=timeout,
-    )
-    if showcase_proc.returncode != 0:
-        raise RuntimeError(
-            f"euv-showcase error_boundary tests failed:\n"
-            f"{showcase_proc.stdout[-2000:]}\n{showcase_proc.stderr[-1000:]}"
-        )
+    def _run_lane(label: str, crate_name: str, filter_args: list[str]) -> tuple[str, int, str, str]:
+        exe, crate_cwd = executables[crate_name]
+        with tempfile.TemporaryDirectory(prefix="euv-hot-e2e-lane-") as lane_tmp:
+            lane_home = Path(lane_tmp) / "home"
+            lane_home.mkdir(parents=True, exist_ok=True)
+            lane_env = dict(env)
+            lane_env.update(
+                {
+                    "TMPDIR": lane_tmp,
+                    "TEMP": lane_tmp,
+                    "TMP": lane_tmp,
+                    "HOME": str(lane_home),
+                    "XDG_CONFIG_HOME": str(lane_home / ".config"),
+                    "XDG_DATA_HOME": str(lane_home / ".local" / "share"),
+                }
+            )
+            proc = run_cmd(
+                [exe, "--color", "never", "--test-threads=1", *filter_args],
+                cwd=crate_cwd,
+                env=lane_env,
+                timeout=timeout,
+            )
+            return label, proc.returncode, proc.stdout, proc.stderr
+
+    failures: list[str] = []
+    with ThreadPoolExecutor(max_workers=min(len(lanes), os.cpu_count() or 4)) as pool:
+        future_map = {
+            pool.submit(_run_lane, label, crate_name, filter_args): label
+            for label, crate_name, filter_args in lanes
+        }
+        for fut in as_completed(future_map):
+            label, rc, out, err = fut.result()
+            if rc != 0:
+                failures.append(f"{label} failed (exit {rc}):\n{out[-1500:]}\n{err[-800:]}")
+            elif "0 passed;" in out and "passed;" in out:
+                failures.append(f"{label} executed 0 tests:\n{out[-1000:]}")
+
+    if failures:
+        raise RuntimeError("\n\n".join(failures))
 
     return {
         "status": "passed",
-        "real_artifacts_passed": bool(extra_env),
-        "suites": [
-            "euv-core::guest_hot_swap",
-            "euv-cli::hot_ota",
-            "euv-showcase::error_boundary",
-        ],
+        "real_artifacts_passed": bool(artifact_info.get("v1_path")),
+        "require_real_guest_wasm": extra_env.get("EUV_REQUIRE_REAL_GUEST_WASM") == "1",
+        "parallel_lanes": True,
+        "suites": [label for label, _, _ in lanes],
     }
 
 

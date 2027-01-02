@@ -213,11 +213,19 @@ impl BlenderStudioRuntime {
                 true,
             );
         }
-        let _: usize = coordinator.pump_until_idle(250);
-        let mut texture_tiers: Vec<u8> = vec![1u8; BLENDER_STRESS_TEXTURE_COUNT];
-        for tier_slot in texture_tiers.iter_mut().take(32) {
+        let _: usize = coordinator.pump_until_idle(
+            if cfg!(all(target_arch = "wasm32", feature = "guest-wasm")) {
+                32
+            } else {
+                250
+            },
+        );
+        let mut texture_tiers: Vec<u8> = vec![1u8; BLENDER_ACTIVE_STRESS_TEXTURE_COUNT];
+        let initial_mid_count: usize = 32usize.min(BLENDER_ACTIVE_STRESS_TEXTURE_COUNT);
+        for tier_slot in texture_tiers.iter_mut().take(initial_mid_count) {
             *tier_slot = 2;
         }
+        let initial_resident_meshes: usize = 64usize.min(BLENDER_ACTIVE_STRESS_MESH_COUNT);
         let _: &mut Self = self
             .set_pak_archive(pak_archive)
             .set_pak_texture_hashes(tex_hashes)
@@ -225,7 +233,7 @@ impl BlenderStudioRuntime {
             .set_pak_byte_len(pak_byte_len)
             .set_coordinator(Some(coordinator))
             .set_texture_tiers(texture_tiers)
-            .set_resident_meshes(64)
+            .set_resident_meshes(initial_resident_meshes)
             .set_stress_lab_initialized(true);
         self.enforce_budget_demotions();
         self.refresh_telemetry(1.0 / 60.0, 0, 0);
@@ -347,14 +355,13 @@ impl BlenderStudioRuntime {
             .set_burst_cursor(0);
         let tex_hashes: Vec<u64> = self.get_pak_texture_hashes().clone();
         let mesh_hashes: Vec<u64> = self.get_pak_mesh_hashes().clone();
+        let cancel_tail: usize = (BLENDER_ACTIVE_STRESS_TEXTURE_COUNT / 16).min(48);
+        let active_tex_count: usize =
+            BLENDER_ACTIVE_STRESS_TEXTURE_COUNT.saturating_sub(cancel_tail);
         {
             let Self { coordinator, .. } = self;
             if let Some(coord) = coordinator.as_mut() {
-                for (idx, hash) in tex_hashes
-                    .iter()
-                    .enumerate()
-                    .take(BLENDER_STRESS_TEXTURE_COUNT - 48)
-                {
+                for (idx, hash) in tex_hashes.iter().enumerate().take(active_tex_count) {
                     let prio: StreamPriority = if idx < 128 {
                         StreamPriority::Critical
                     } else if idx < 384 {
@@ -389,11 +396,7 @@ impl BlenderStudioRuntime {
                     };
                     let _: StreamRequestHandle = coord.request_asset(*hash, prio);
                 }
-                for (idx, hash) in tex_hashes
-                    .iter()
-                    .enumerate()
-                    .skip(BLENDER_STRESS_TEXTURE_COUNT - 48)
-                {
+                for (idx, hash) in tex_hashes.iter().enumerate().skip(active_tex_count) {
                     let _: StreamRequestHandle = coord.request_texture(
                         *hash,
                         idx as u32,
@@ -495,7 +498,8 @@ impl BlenderStudioRuntime {
         }
         let mut staged_bytes: usize = 0;
         let mut staged_us: u64 = 0;
-        let total_burst_items: usize = BLENDER_STRESS_TEXTURE_COUNT + BLENDER_STRESS_MESH_COUNT;
+        let total_burst_items: usize =
+            BLENDER_ACTIVE_STRESS_TEXTURE_COUNT + BLENDER_ACTIVE_STRESS_MESH_COUNT;
         let belt_rc: Rc<RefCell<GpuUploadBelt>> = Rc::clone(self.get_upload_belt());
         if let Ok(mut belt) = belt_rc.try_borrow_mut() {
             belt.begin_frame();
@@ -508,7 +512,7 @@ impl BlenderStudioRuntime {
             if self.get_burst_active() {
                 let mut cursor: usize = self.get_burst_cursor();
                 while cursor < total_burst_items {
-                    let is_tex: bool = cursor < BLENDER_STRESS_TEXTURE_COUNT;
+                    let is_tex: bool = cursor < BLENDER_ACTIVE_STRESS_TEXTURE_COUNT;
                     let chunk_bytes: usize = if is_tex {
                         BLENDER_TEX_MID_MIP_BYTES
                     } else {
@@ -535,11 +539,11 @@ impl BlenderStudioRuntime {
                             *slot = (*slot).max(next_tier);
                         }
                     } else {
-                        let mesh_idx: usize = cursor - BLENDER_STRESS_TEXTURE_COUNT + 1;
+                        let mesh_idx: usize = cursor - BLENDER_ACTIVE_STRESS_TEXTURE_COUNT + 1;
                         let next_res: usize = self
                             .get_resident_meshes()
                             .max(mesh_idx)
-                            .min(BLENDER_STRESS_MESH_COUNT);
+                            .min(BLENDER_ACTIVE_STRESS_MESH_COUNT);
                         let _: &mut Self = self.set_resident_meshes(next_res);
                     }
                     cursor = cursor.saturating_add(1);
@@ -547,11 +551,12 @@ impl BlenderStudioRuntime {
                 let still_active: bool = cursor < total_burst_items;
                 let _: &mut Self = self.set_burst_cursor(cursor).set_burst_active(still_active);
             } else if fly_through {
-                let focus_idx: usize =
-                    ((next_phase / full_turn) * (BLENDER_STRESS_TEXTURE_COUNT as f32)) as usize
-                        % BLENDER_STRESS_TEXTURE_COUNT;
+                let focus_idx: usize = ((next_phase / full_turn)
+                    * (BLENDER_ACTIVE_STRESS_TEXTURE_COUNT as f32))
+                    as usize
+                    % BLENDER_ACTIVE_STRESS_TEXTURE_COUNT;
                 for offset in 0..8usize {
-                    let tex_i: usize = (focus_idx + offset) % BLENDER_STRESS_TEXTURE_COUNT;
+                    let tex_i: usize = (focus_idx + offset) % BLENDER_ACTIVE_STRESS_TEXTURE_COUNT;
                     if belt.try_consume_budget(BLENDER_TEX_MID_MIP_BYTES, 22) {
                         if let Some(slot) = self.get_mut_texture_tiers().get_mut(tex_i) {
                             *slot = if offset < 2 { 3 } else { 2 };
@@ -720,7 +725,8 @@ impl BlenderStudioRuntime {
             && upload_us_eff <= GPU_UPLOAD_BELT_MAX_TIME_US_PER_FRAME
             && final_vram <= vram_budget
             && final_ram <= ram_budget;
-        let total_burst: usize = BLENDER_STRESS_TEXTURE_COUNT + BLENDER_STRESS_MESH_COUNT;
+        let total_burst: usize =
+            BLENDER_ACTIVE_STRESS_TEXTURE_COUNT + BLENDER_ACTIVE_STRESS_MESH_COUNT;
         let pending: u32 = if self.get_burst_active() {
             total_burst.saturating_sub(self.get_burst_cursor()) as u32
         } else {

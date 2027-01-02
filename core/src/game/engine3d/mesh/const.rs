@@ -6,6 +6,7 @@ pub(crate) const MESH_CYLINDER_TOWER_SEGMENTS: usize = 16;
 pub(crate) const MESH_PALM_TRUNK_SEGMENTS: usize = 12;
 pub(crate) const MESH_PALM_FROND_COUNT: usize = 11;
 pub(crate) const MESH_LOD1_SUFFIX: &str = "lod1";
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const MESH_LOD2_SUFFIX: &str = "lod2";
 pub(crate) const MESH_OBJ_DEFAULT_NAME: &str = "imported_obj";
 pub(crate) const OBJ_DIRECTIVE_USEMTL: &str = "usemtl";

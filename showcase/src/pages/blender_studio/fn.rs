@@ -109,11 +109,11 @@ pub(crate) fn estimate_stress_world_cull_stats(
 pub(crate) fn build_massive_stress_euvpak()
 -> (Option<Arc<EuvPakArchive>>, Vec<u64>, Vec<u64>, usize) {
     let mut writer: EuvPakWriter = EuvPakWriter::default();
-    let mut tex_hashes: Vec<u64> = Vec::with_capacity(BLENDER_STRESS_TEXTURE_COUNT);
-    let mut mesh_hashes: Vec<u64> = Vec::with_capacity(BLENDER_STRESS_MESH_COUNT);
+    let mut tex_hashes: Vec<u64> = Vec::with_capacity(BLENDER_ACTIVE_STRESS_TEXTURE_COUNT);
+    let mut mesh_hashes: Vec<u64> = Vec::with_capacity(BLENDER_ACTIVE_STRESS_MESH_COUNT);
     let mut mip_tail_buf: [u8; 64] = [0u8; 64];
     let mut tex_mip_buf: [u8; 128] = [0u8; 128];
-    for idx in 0..BLENDER_STRESS_TEXTURE_COUNT {
+    for idx in 0..BLENDER_ACTIVE_STRESS_TEXTURE_COUNT {
         let seed: u8 = (idx & 0xFF) as u8;
         let hi: u8 = ((idx >> 2) & 0xFF) as u8;
         for (byte_index, slot) in mip_tail_buf.iter_mut().enumerate() {
@@ -130,7 +130,7 @@ pub(crate) fn build_massive_stress_euvpak()
         tex_hashes.push(tex_hash);
     }
     let mut mesh_buf: [u8; 256] = [0u8; 256];
-    for idx in 0..BLENDER_STRESS_MESH_COUNT {
+    for idx in 0..BLENDER_ACTIVE_STRESS_MESH_COUNT {
         let seed: u8 = (idx & 0xFF) as u8;
         for (byte_index, slot) in mesh_buf.iter_mut().enumerate() {
             *slot = seed.wrapping_mul(5).wrapping_add(byte_index as u8);
@@ -167,6 +167,9 @@ fn append_studio_lathe(
     if profile.len() < 2 {
         return;
     }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    let segs: usize = (radial.0 / 2).max(12);
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     let segs: usize = radial.0.max(12);
     let flute_count: f32 = radial.1 as f32;
     let flute_amp: f32 = radial.2;
@@ -287,8 +290,10 @@ fn append_studio_bezier_tube(
     tess: (usize, usize),
     radii: (f32, f32),
 ) {
-    let steps: usize = tess.0.max(8);
-    let segs: usize = tess.1.max(8);
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    let (steps, segs): (usize, usize) = ((tess.0 / 2).max(8), (tess.1 / 2).max(8));
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    let (steps, segs): (usize, usize) = (tess.0.max(8), tess.1.max(8));
     let (radius_plane, radius_depth): (f32, f32) = radii;
     let vertex_base: usize = verts.len();
     let full_turn: f32 = PI * 2.0;
@@ -668,6 +673,51 @@ pub(crate) fn compute_studio_object_metrics(
     }
 }
 
+/// Builds a `MeshLodChain` for Blender Studio meshes, bypassing costly QEM decimation under `guest-wasm`.
+///
+/// # Arguments
+///
+/// - `Mesh3D` - Sculpted `LOD0` studio mesh.
+/// - `usize` - Target QEM LOD chain level count for native builds.
+///
+/// # Returns
+///
+/// - `MeshLodChain` - Ready mesh LOD chain.
+#[must_use]
+fn build_studio_mesh_lod(mesh: Mesh3D, levels: usize) -> MeshLodChain {
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        let _: usize = levels;
+        MeshLodChain::single_level(mesh)
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    {
+        Euv3dBakeConfig::build_qem_lod_chain(&mesh, levels)
+    }
+}
+
+/// Returns an optional CPU-budgeted `RenderQualityConfig` signal for `guest-wasm` Blender viewports (`None` on native).
+///
+/// # Returns
+///
+/// - `Option<Signal<RenderQualityConfig>>` - Guest-bounded viewport quality signal on `guest-wasm`, or `None` on native.
+#[must_use]
+fn guest_blender_viewport_quality() -> Option<Signal<RenderQualityConfig>> {
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        let mut cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Low);
+        let _: &mut RenderQualityConfig = cfg
+            .set_ray_tracing(RayTracingMode::Off)
+            .set_anti_aliasing(AntiAliasingMode::Off)
+            .set_resolution_scale(BLENDER_GUEST_VIEWPORT_RES_SCALE);
+        Some(Signal::new(cfg))
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    {
+        None
+    }
+}
+
 /// Builds the 256-object sculpted studio gallery `World3D` scene powering Tab 2 (`Streaming Stress Lab`) with 4-level QEM LOD chains.
 ///
 /// # Returns
@@ -699,18 +749,12 @@ pub(crate) fn build_stress_lab_world() -> World3D {
             .set_clearcoat_factor(0.75);
         world.get_mut_principled_materials().push(mat);
     }
-    let mug_id: usize = world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(
-        &build_ceramic_mug_mesh(),
-        4,
-    ));
-    let vase_id: usize = world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(
-        &build_ceramic_vase_mesh(),
-        4,
-    ));
+    let mug_id: usize = world.register_mesh(build_studio_mesh_lod(build_ceramic_mug_mesh(), 4));
+    let vase_id: usize = world.register_mesh(build_studio_mesh_lod(build_ceramic_vase_mesh(), 4));
     let (lamp_shade, _, _): (Mesh3D, Mesh3D, Mesh3D) = build_studio_lamp_meshes();
-    let lamp_id: usize = world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(&lamp_shade, 4));
+    let lamp_id: usize = world.register_mesh(build_studio_mesh_lod(lamp_shade, 4));
     let full_turn: f32 = PI * 2.0;
-    for idx in 0..BLENDER_STRESS_MESH_COUNT {
+    for idx in 0..BLENDER_ACTIVE_STRESS_MESH_COUNT {
         let ring_index: usize = idx / 16;
         let slot_index: usize = idx % 16;
         let radius: f32 = 3.2 + (ring_index as f32) * 1.15;
@@ -765,6 +809,9 @@ pub(crate) fn build_studio_preset_world_detailed(
                 .as_ref()
                 .map(BlendInspectionReport::capability_summary)
                 .unwrap_or_else(|_: &String| format!("Blender v{ver} offline SDNA ready"));
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            let baked_len: usize = BLENDER_FIXTURE_GLB_BYTES.len();
+            #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
             let baked_len: usize =
                 if let Ok(scene) = MemoryGltfResolver::parse_glb_bytes(BLENDER_FIXTURE_GLB_BYTES) {
                     Euv3dPackage::bake_v2_from_scene(&scene, &Euv3dBakeConfig::default())
@@ -828,14 +875,10 @@ pub(crate) fn build_studio_preset_world_detailed(
                 .set_clearcoat_factor(0.92);
             let coffee_mat_id: u32 = world.get_principled_materials().len() as u32;
             world.get_mut_principled_materials().push(coffee_mat);
-            let mug_id: usize = world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(
-                &build_ceramic_mug_mesh(),
-                3,
-            ));
-            let coffee_id: usize = world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(
-                &build_mug_espresso_mesh(),
-                2,
-            ));
+            let mug_id: usize =
+                world.register_mesh(build_studio_mesh_lod(build_ceramic_mug_mesh(), 3));
+            let coffee_id: usize =
+                world.register_mesh(build_studio_mesh_lod(build_mug_espresso_mesh(), 2));
             hero_indices.push(spawn_studio_object(
                 &mut world,
                 STUDIO_OBJ_MUG_BODY,
@@ -873,12 +916,9 @@ pub(crate) fn build_studio_preset_world_detailed(
             world.get_mut_principled_materials().push(bulb_mat);
             let (shade_mesh, stem_mesh, bulb_mesh): (Mesh3D, Mesh3D, Mesh3D) =
                 build_studio_lamp_meshes();
-            let shade_id: usize =
-                world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(&shade_mesh, 3));
-            let stem_id: usize =
-                world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(&stem_mesh, 3));
-            let bulb_id: usize =
-                world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(&bulb_mesh, 2));
+            let shade_id: usize = world.register_mesh(build_studio_mesh_lod(shade_mesh, 3));
+            let stem_id: usize = world.register_mesh(build_studio_mesh_lod(stem_mesh, 3));
+            let bulb_id: usize = world.register_mesh(build_studio_mesh_lod(bulb_mesh, 2));
             hero_indices.push(spawn_studio_object(
                 &mut world,
                 STUDIO_OBJ_LAMP_SHADE,
@@ -902,10 +942,8 @@ pub(crate) fn build_studio_preset_world_detailed(
             ));
         }
         BlenderStudioPreset::CeramicVase => {
-            let vase_id: usize = world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(
-                &build_ceramic_vase_mesh(),
-                3,
-            ));
+            let vase_id: usize =
+                world.register_mesh(build_studio_mesh_lod(build_ceramic_vase_mesh(), 3));
             hero_indices.push(spawn_studio_object(
                 &mut world,
                 STUDIO_OBJ_VASE_BODY,
@@ -915,10 +953,8 @@ pub(crate) fn build_studio_preset_world_detailed(
             ));
         }
     }
-    let plinth_id: usize = world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(
-        &build_turntable_plinth_mesh(),
-        2,
-    ));
+    let plinth_id: usize =
+        world.register_mesh(build_studio_mesh_lod(build_turntable_plinth_mesh(), 2));
     let _: usize = spawn_studio_object(
         &mut world,
         STUDIO_OBJ_PLINTH,
@@ -1379,6 +1415,7 @@ fn mount_blender_studio_tab(
             defer_host: Some(state.get_blender_host().clone())
             upload_belt: Some(upload_belt)
             last_pbr_stats: Some(last_pbr_stats)
+            quality: guest_blender_viewport_quality()
             style: Some(vp_fill_style)
             on_key_input: move |code: KeyCode, modifiers: Modifiers| {
                 on_key_input(code, modifiers)
@@ -1856,6 +1893,7 @@ fn mount_blender_stress_tab(
             defer_host: Some(state.get_blender_host().clone())
             upload_belt: Some(upload_belt)
             last_pbr_stats: Some(last_pbr_stats)
+            quality: guest_blender_viewport_quality()
             style: Some(stress_vp_fill_style)
             on_key_input: move |code: KeyCode, modifiers: Modifiers| {
                 on_key_input(code, modifiers)
@@ -2075,7 +2113,10 @@ fn mount_blender_stress_tab(
             move || -> String {
                 let lod_counts: [u32; 4] = tele_sig.get().get_lod_counts();
                 let vis: u32 = lod_counts[0] + lod_counts[1] + lod_counts[2] + lod_counts[3];
-                format!("{vis} visible / 256 sculpted")
+                format!(
+                    "{vis} visible / {} sculpted",
+                    BLENDER_ACTIVE_STRESS_MESH_COUNT
+                )
             },
             tokens,
         ),

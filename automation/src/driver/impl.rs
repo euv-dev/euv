@@ -333,6 +333,221 @@ impl<'a> UiAutomator<'a> {
         self.click_at(center.get_x(), center.get_y())
     }
 
+    /// Performs a realistic multi-frame pointer click at `point` (`PointerMove` + `step_frame`, actionability check, `PointerDown` + `step_frame` x `hold_frames` with stability/occlusion checks, `PointerUp` + `step_frame` x 2).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `Point` - Logical click coordinates.
+    /// - `usize` - Number of frames to hold the pointer down before releasing.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ClickAuditResult, PlatformError>` - Structured realistic click audit result or platform frame error.
+    pub fn click_realistic(
+        &mut self,
+        point: Point,
+        hold_frames: usize,
+    ) -> Result<ClickAuditResult, PlatformError> {
+        self.click_realistic_with_target(point, None, hold_frames)
+    }
+
+    /// Locates the highest-layer visible button matching `label` (by accessibility label or button text) and clicks its center with realistic multi-frame press-hold auditing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `&str` - Accessible button label or visible button text.
+    /// - `usize` - Number of frames to hold the pointer down before releasing.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ClickAuditResult, AutomationError>` - Structured realistic click audit result or locator/runtime error.
+    pub fn click_button_by_label_realistic(
+        &mut self,
+        label: &str,
+        hold_frames: usize,
+    ) -> Result<ClickAuditResult, AutomationError> {
+        let role_btn_selector: UiSelector = UiSelector::All(vec![
+            UiSelector::ByRole(ROLE_BUTTON.to_string()),
+            UiSelector::ByA11yLabel(label.to_string()),
+        ]);
+        let mut candidates: Vec<AiLayoutNode> = self.query_all(&role_btn_selector);
+        if candidates.is_empty() {
+            candidates = self.query_all(&UiSelector::ByA11yLabel(label.to_string()));
+        }
+        if candidates.is_empty() {
+            candidates = self.query_all(&UiSelector::ByText(label.to_string()));
+        }
+        let target: AiLayoutNode = candidates
+            .into_iter()
+            .max_by_key(|node: &AiLayoutNode| {
+                let effective_z: i32 = self.app_ref().get_scene().with_read(
+                    |tree: &SceneTree| {
+                        let nid: NodeId = NodeId::new(node.get_node_index(), node.get_generation());
+                        let mut max_z: i32 = node.get_style().get_z_index();
+                        let mut cur: Option<NodeId> = Some(nid);
+                        while let Some(cur_id) = cur {
+                            if let Some(scene_node) = tree.get_node(cur_id) {
+                                max_z =
+                                    max_z.max(scene_node.style_ref().get_layout().get_z_index());
+                                cur = scene_node.parent_id();
+                            } else {
+                                break;
+                            }
+                        }
+                        max_z
+                    },
+                    node.get_style().get_z_index(),
+                );
+                (effective_z, node.get_node_index())
+            })
+            .ok_or_else(|| AutomationError::NodeNotFound(label.to_string()))?;
+        let center: Point = target.get_screen_bounds().center();
+        self.click_realistic_with_target(center, Some(target.get_node_index()), hold_frames)
+            .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))
+    }
+
+    /// Executes a realistic multi-frame click sequence against `point`, optionally validating actionability and hold stability against `expected_target`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `Point` - Logical click coordinates.
+    /// - `Option<u32>` - Optional expected target node arena index.
+    /// - `usize` - Number of frames to hold the pointer down before releasing.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ClickAuditResult, PlatformError>` - Structured realistic click audit result.
+    fn click_realistic_with_target(
+        &mut self,
+        point: Point,
+        expected_target: Option<u32>,
+        hold_frames: usize,
+    ) -> Result<ClickAuditResult, PlatformError> {
+        let px: f32 = point.get_x();
+        let py: f32 = point.get_y();
+        let wid: WindowId = self.app_ref().get_window_state().get_id();
+        let pointer_ev: PointerEvent = PointerEvent::mouse(px, py);
+        self.app_mut()
+            .dispatch_window_event(WindowEvent::PointerMove(wid, pointer_ev));
+        let _: FrameStats = self.app_mut().step_frame()?;
+        let hover_hit: AiHitTestResult = AiSchemaProtocol::hit_test_at(self.app_ref(), px, py);
+        let hover_hit_node: Option<u32> = hover_hit.hit_node_index_value();
+        let (actionable_before_down, pre_occluded, actionability_code, pre_detail): (
+            bool,
+            bool,
+            String,
+            String,
+        ) = if let Some(target_idx) = expected_target {
+            let act: AiActionabilityReport = AiSchemaProtocol::check_actionable(
+                self.app_ref(),
+                &UiSelector::ByNodeIndex(target_idx),
+            );
+            let hit_matches: bool =
+                hover_hit_node.is_some() && hover_hit.get_ancestor_indices().contains(&target_idx);
+            let is_occluded: bool =
+                act.get_occluded() || (hover_hit_node.is_some() && !hit_matches);
+            let code: String = if is_occluded && !act.get_occluded() {
+                AI_ACTIONABILITY_OCCLUDED.to_string()
+            } else {
+                act.get_code().clone()
+            };
+            let detail_text: String = if is_occluded && !act.get_occluded() {
+                CLICK_AUDIT_DETAIL_OCCLUDED.to_string()
+            } else {
+                act.get_detail().clone()
+            };
+            (
+                act.is_actionable() && hit_matches,
+                is_occluded,
+                code,
+                detail_text,
+            )
+        } else if let Some(hit_idx) = hover_hit_node {
+            let act: AiActionabilityReport = AiSchemaProtocol::check_actionable(
+                self.app_ref(),
+                &UiSelector::ByNodeIndex(hit_idx),
+            );
+            (
+                act.is_actionable(),
+                act.get_occluded(),
+                act.get_code().clone(),
+                act.get_detail().clone(),
+            )
+        } else {
+            (
+                false,
+                false,
+                AI_ACTIONABILITY_NOT_FOUND.to_string(),
+                CLICK_AUDIT_DETAIL_NO_TARGET.to_string(),
+            )
+        };
+        self.app_mut()
+            .dispatch_window_event(WindowEvent::PointerDown(wid, pointer_ev));
+        let anchor_node: Option<u32> = expected_target.or(hover_hit_node);
+        let mut stable_during_hold: bool = anchor_node.is_some();
+        let mut hold_occluded: bool = false;
+        let mut hold_hit_node: Option<u32> = hover_hit_node;
+        for _ in 0..hold_frames {
+            let _: FrameStats = self.app_mut().step_frame()?;
+            let cur_hit: AiHitTestResult = AiSchemaProtocol::hit_test_at(self.app_ref(), px, py);
+            hold_hit_node = cur_hit.hit_node_index_value();
+            if let Some(anchor_idx) = anchor_node {
+                let still_on_anchor: bool =
+                    hold_hit_node.is_some() && cur_hit.get_ancestor_indices().contains(&anchor_idx);
+                if !still_on_anchor {
+                    stable_during_hold = false;
+                    if hold_hit_node.is_some() {
+                        hold_occluded = true;
+                    }
+                }
+            }
+        }
+        if hold_frames == 0 {
+            let cur_hit: AiHitTestResult = AiSchemaProtocol::hit_test_at(self.app_ref(), px, py);
+            hold_hit_node = cur_hit.hit_node_index_value();
+            if let Some(anchor_idx) = anchor_node {
+                let still_on_anchor: bool =
+                    hold_hit_node.is_some() && cur_hit.get_ancestor_indices().contains(&anchor_idx);
+                if !still_on_anchor {
+                    stable_during_hold = false;
+                    if hold_hit_node.is_some() {
+                        hold_occluded = true;
+                    }
+                }
+            }
+        }
+        self.app_mut()
+            .dispatch_window_event(WindowEvent::PointerUp(wid, pointer_ev));
+        let _: FrameStats = self.app_mut().step_frame()?;
+        let _: FrameStats = self.app_mut().step_frame()?;
+        let post_release_hit_node: Option<u32> =
+            AiSchemaProtocol::hit_test_at(self.app_ref(), px, py).hit_node_index_value();
+        let occluded: bool = pre_occluded || hold_occluded;
+        let detail: String = if actionable_before_down && stable_during_hold && !occluded {
+            CLICK_AUDIT_DETAIL_OK.to_string()
+        } else if !stable_during_hold && actionable_before_down {
+            CLICK_AUDIT_DETAIL_HOLD_DRIFT.to_string()
+        } else {
+            pre_detail
+        };
+        Ok(ClickAuditResult {
+            x: px,
+            y: py,
+            hold_frames,
+            hover_hit_node,
+            hold_hit_node,
+            post_release_hit_node,
+            actionable_before_down,
+            stable_during_hold,
+            occluded,
+            actionability_code,
+            detail,
+        })
+    }
+
     /// Secondary (right-button) clicks exact logical coordinates `(x, y)` and steps a frame.
     ///
     /// # Arguments
@@ -2284,5 +2499,70 @@ impl<'a> UiAutomator<'a> {
             1.0,
             Modifiers::default(),
         )
+    }
+}
+
+/// Optional node-index and pass-verdict accessors for `ClickAuditResult`.
+impl ClickAuditResult {
+    /// Returns the topmost hit-tested node index captured immediately after hover.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Click audit result reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Hovered node arena index if present.
+    #[must_use]
+    pub fn hover_hit_node_value(&self) -> Option<u32> {
+        let Self { hover_hit_node, .. } = self;
+        *hover_hit_node
+    }
+
+    /// Returns the topmost hit-tested node index captured during the press-hold phase.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Click audit result reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Held node arena index if present.
+    #[must_use]
+    pub fn hold_hit_node_value(&self) -> Option<u32> {
+        let Self { hold_hit_node, .. } = self;
+        *hold_hit_node
+    }
+
+    /// Returns the topmost hit-tested node index captured after pointer release and settle frames.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Click audit result reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Post-release node arena index if present.
+    #[must_use]
+    pub fn post_release_hit_node_value(&self) -> Option<u32> {
+        let Self {
+            post_release_hit_node,
+            ..
+        } = self;
+        *post_release_hit_node
+    }
+
+    /// Returns `true` when pre-press actionability, hold stability, and non-occlusion checks all succeeded.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Click audit result reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Overall realistic click pass verdict.
+    #[must_use]
+    pub fn passed(&self) -> bool {
+        self.get_actionable_before_down() && self.get_stable_during_hold() && !self.get_occluded()
     }
 }

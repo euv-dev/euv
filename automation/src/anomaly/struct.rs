@@ -105,6 +105,38 @@ pub(crate) struct PaintedTextLineRecord {
     pub(crate) flagged: bool,
 }
 
+/// Internal display-list scrollbar thumb candidate tracked during `ScrollbarAlignmentDrift` auditing.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RenderedScrollbarThumb {
+    /// True when the thumb was emitted in the top-layer portal slice (`cmd_index >= portal_split_index`).
+    pub(crate) in_portal_layer: bool,
+    /// Unclipped logical draw rectangle emitted for the scrollbar thumb.
+    pub(crate) raw_rect: Rect,
+    /// Visible logical rectangle after intersecting with active `PushClip` stack and viewport, or `None` if clipped away.
+    pub(crate) clipped_rect: Option<Rect>,
+    /// True when geometry matches a vertical scrollbar thumb (`width <= 6.0 && height > width`).
+    pub(crate) is_vertical: bool,
+    /// True when geometry matches a horizontal scrollbar thumb (`height <= 8.0 && width > height`).
+    pub(crate) is_horizontal: bool,
+}
+
+/// Internal scroll container target descriptor gathered for `audit_scrollbar_scroll_invariance`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScrollInvarianceTarget {
+    /// Target scrollable scene node handle.
+    pub(crate) node_id: NodeId,
+    /// Original scroll offset restored after probing.
+    pub(crate) orig_offset: Point,
+    /// Maximum horizontal scroll travel in logical pixels.
+    pub(crate) max_scroll_x: f32,
+    /// Maximum vertical scroll travel in logical pixels.
+    pub(crate) max_scroll_y: f32,
+    /// Enclosing same-layer vertical scroll driver `(node_id, orig_offset, max_scroll_y)` when `node_id` fills its height.
+    pub(crate) enclosing_v: Option<(NodeId, Point, f32)>,
+    /// Enclosing same-layer horizontal scroll driver `(node_id, orig_offset, max_scroll_x)` when `node_id` fills its width.
+    pub(crate) enclosing_h: Option<(NodeId, Point, f32)>,
+}
+
 /// Single UI logic or visual anomaly finding emitted by `UiAnomalyAuditor`.
 #[derive(Clone, Data, Debug, Deserialize, New, PartialEq, Serialize)]
 pub struct UiAnomalyFinding {
@@ -175,6 +207,9 @@ pub struct UiAnomalyAuditConfig {
     /// Per-channel RGBA8 tolerance when comparing live and fresh-reference framebuffers for `StaleGhostPixels`.
     #[get(type(copy))]
     pub(crate) ghost_channel_tolerance: u8,
+    /// Maximum fraction (`0.0..=1.0`) of viewport area a portal/overlay `DrawCommand::BackdropBlur` may cover before flagging `ExcessiveBackdropBlur`.
+    #[get(type(copy))]
+    pub(crate) max_portal_blur_area_ratio: f32,
     /// Enables Rule 1 (`EdgeFlushInset`).
     #[get(type(copy))]
     pub(crate) check_edge_flush_inset: bool,
@@ -226,6 +261,21 @@ pub struct UiAnomalyAuditConfig {
     /// Enables `InteriorBlankVoid` checks detecting oversized empty voids inside styled cards.
     #[get(type(copy))]
     pub(crate) check_interior_blank_void: bool,
+    /// Enables `FullscreenStateParity` checks enforcing 1:1 agreement between OS/Context fullscreen state and visible active fullscreen portals.
+    #[get(type(copy))]
+    pub(crate) check_fullscreen_state_parity: bool,
+    /// Enables `ExcessiveBackdropBlur` checks flagging oversized (`>= 25%` viewport) backdrop blurs in portal/overlay display-list slices.
+    #[get(type(copy))]
+    pub(crate) check_excessive_backdrop_blur: bool,
+    /// Enables `OccludedInteractiveControl` checks verifying visible buttons inside active portals pass center hit-test actionability.
+    #[get(type(copy))]
+    pub(crate) check_occluded_interactive_control: bool,
+    /// Enables `ContinuousDirtyFrames` checks for static surface idle-settle auditing.
+    #[get(type(copy))]
+    pub(crate) check_continuous_dirty_frames: bool,
+    /// Enables `ScrollbarAlignmentDrift` checks verifying horizontal and vertical scrollbar pinning, clip survival, and corner non-overlap.
+    #[get(type(copy))]
+    pub(crate) check_scrollbar_alignment_drift: bool,
     /// When `true`, `UiAnomalyReport::assert_clean_for` treats warnings as failures as well.
     #[get(type(copy))]
     pub(crate) fail_on_warnings: bool,

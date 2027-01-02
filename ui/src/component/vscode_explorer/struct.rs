@@ -145,17 +145,133 @@ pub struct EuvVscodeExplorerRow {
     pub(crate) git_status: VscodeGitStatus,
 }
 
-/// Decoded embedded official `vscode-icons` bundle holding the parsed theme, raw manifest JSON, and all 1,664 SVG payloads in memory.
+/// Decoded embedded official `vscode-icons` bundle holding the parsed theme, raw manifest JSON, and zero-copy byte ranges for all 1,664 SVG payloads.
 #[derive(Clone, Data, Debug)]
 pub struct EmbeddedVscodeIconsBundle {
     /// Parsed `VscodeIconTheme` containing all `iconDefinitions`, `light` overrides, and VS Code language mappings.
     pub(crate) theme: Arc<VscodeIconTheme>,
     /// Raw UTF-8 `vsicons-icon-theme.json` manifest extracted from the compiled-in bundle.
     pub(crate) manifest_json: String,
-    /// Map from SVG basename (e.g. `"file_type_rust.svg"`) to raw UTF-8 SVG payload bytes.
-    pub(crate) svg_by_name: HashMap<String, Vec<u8>>,
+    /// Shared decompressed `EVIC` payload buffer backing zero-copy SVG slice lookups.
+    pub(crate) raw_payload: Arc<Vec<u8>>,
+    /// Map from SVG basename (e.g. `"file_type_rust.svg"`) to `(start, end)` byte offsets inside `raw_payload`.
+    pub(crate) svg_by_name: HashMap<String, (usize, usize)>,
     /// Virtual icons directory root anchoring manifest relative paths (`<root>/icons`).
     pub(crate) icons_dir: PathBuf,
+}
+
+/// Typed streaming JSON deserialization record for one `iconDefinitions` entry in a VS Code icon manifest.
+#[derive(Default, Deserialize)]
+pub(crate) struct RawVscodeIconDef {
+    /// Relative `.svg` icon path within the icon theme extension.
+    #[serde(default, rename = "iconPath")]
+    pub(crate) icon_path: Option<String>,
+}
+
+/// Typed streaming JSON deserialization record for the optional `light` override tier of a VS Code icon manifest.
+#[derive(Default, Deserialize)]
+pub(crate) struct RawVscodeIconTier {
+    /// Default file icon definition ID.
+    #[serde(default)]
+    pub(crate) file: Option<String>,
+    /// Default collapsed folder icon definition ID.
+    #[serde(default)]
+    pub(crate) folder: Option<String>,
+    /// Default expanded folder icon definition ID.
+    #[serde(default, rename = "folderExpanded")]
+    pub(crate) folder_expanded: Option<String>,
+    /// Default collapsed workspace root folder icon definition ID.
+    #[serde(default, rename = "rootFolder")]
+    pub(crate) root_folder: Option<String>,
+    /// Default expanded workspace root folder icon definition ID.
+    #[serde(default, rename = "rootFolderExpanded")]
+    pub(crate) root_folder_expanded: Option<String>,
+    /// Folder name to collapsed icon definition ID map.
+    #[serde(default, rename = "folderNames")]
+    pub(crate) folder_names: HashMap<String, String>,
+    /// Folder name to expanded icon definition ID map.
+    #[serde(default, rename = "folderNamesExpanded")]
+    pub(crate) folder_names_expanded: HashMap<String, String>,
+    /// File extension to icon definition ID map.
+    #[serde(default, rename = "fileExtensions")]
+    pub(crate) file_extensions: HashMap<String, String>,
+    /// Exact filename to icon definition ID map.
+    #[serde(default, rename = "fileNames")]
+    pub(crate) file_names: HashMap<String, String>,
+    /// VS Code language ID to icon definition ID map.
+    #[serde(default, rename = "languageIds")]
+    pub(crate) language_ids: HashMap<String, String>,
+}
+
+/// Typed streaming JSON deserialization record for a complete VS Code `*-icon-theme.json` manifest.
+#[derive(Default, Deserialize)]
+pub(crate) struct RawVscodeIconManifest {
+    /// Map from icon definition ID to relative `iconPath` descriptor.
+    #[serde(default, rename = "iconDefinitions")]
+    pub(crate) icon_definitions: HashMap<String, RawVscodeIconDef>,
+    /// Root dark default file icon definition ID.
+    #[serde(default)]
+    pub(crate) file: Option<String>,
+    /// Root dark default collapsed folder icon definition ID.
+    #[serde(default)]
+    pub(crate) folder: Option<String>,
+    /// Root dark default expanded folder icon definition ID.
+    #[serde(default, rename = "folderExpanded")]
+    pub(crate) folder_expanded: Option<String>,
+    /// Root dark default collapsed root folder icon definition ID.
+    #[serde(default, rename = "rootFolder")]
+    pub(crate) root_folder: Option<String>,
+    /// Root dark default expanded root folder icon definition ID.
+    #[serde(default, rename = "rootFolderExpanded")]
+    pub(crate) root_folder_expanded: Option<String>,
+    /// Root dark folder names map.
+    #[serde(default, rename = "folderNames")]
+    pub(crate) folder_names: HashMap<String, String>,
+    /// Root dark expanded folder names map.
+    #[serde(default, rename = "folderNamesExpanded")]
+    pub(crate) folder_names_expanded: HashMap<String, String>,
+    /// Root dark file extensions map.
+    #[serde(default, rename = "fileExtensions")]
+    pub(crate) file_extensions: HashMap<String, String>,
+    /// Root dark exact file names map.
+    #[serde(default, rename = "fileNames")]
+    pub(crate) file_names: HashMap<String, String>,
+    /// Root dark language IDs map.
+    #[serde(default, rename = "languageIds")]
+    pub(crate) language_ids: HashMap<String, String>,
+    /// Optional light-theme override tier.
+    #[serde(default)]
+    pub(crate) light: Option<RawVscodeIconTier>,
+}
+
+/// Typed streaming JSON deserialization record for one `contributes.languages` entry in `package.json`.
+#[derive(Default, Deserialize)]
+pub(crate) struct RawVscodeLangEntry {
+    /// Canonical VS Code language identifier.
+    #[serde(default)]
+    pub(crate) id: Option<String>,
+    /// File extensions mapped to this language identifier.
+    #[serde(default)]
+    pub(crate) extensions: Vec<String>,
+    /// Exact filenames mapped to this language identifier.
+    #[serde(default)]
+    pub(crate) filenames: Vec<String>,
+}
+
+/// Typed streaming JSON deserialization record for `contributes` in `package.json`.
+#[derive(Default, Deserialize)]
+pub(crate) struct RawVscodeContributes {
+    /// Contributed VS Code language entries.
+    #[serde(default)]
+    pub(crate) languages: Vec<RawVscodeLangEntry>,
+}
+
+/// Typed streaming JSON deserialization record for a VS Code extension `package.json`.
+#[derive(Default, Deserialize)]
+pub(crate) struct RawVscodePackageJson {
+    /// Extension contribution table.
+    #[serde(default)]
+    pub(crate) contributes: Option<RawVscodeContributes>,
 }
 
 /// Hierarchical file or directory tree node consumed by `EuvFileExplorer`.

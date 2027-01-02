@@ -34,37 +34,39 @@ ROUTER_FACTORY_USAGE: dict[str, tuple[str, ...]] = {
 
 def discover_renderable_widgets() -> set[str]:
     """Return every public `Euv*` struct whose subtree defines `pub fn render` or `pub fn mount_with`."""
-    struct_names: set[str] = set()
-    all_blobs: list[str] = []
+    declared: set[str] = set()
+    all_texts: list[str] = []
     for root in COMPONENT_ROOTS:
         if not root.is_dir():
             continue
         for rs_file in sorted(root.rglob("*.rs")):
             text = rs_file.read_text(encoding="utf-8")
-            all_blobs.append(text)
-            struct_names.update(STRUCT_RE.findall(text))
+            declared.update(STRUCT_RE.findall(text))
+            all_texts.append(text)
 
     renderable: set[str] = set()
-    blob = "\n".join(all_blobs)
-    # Match every `impl EuvFoo { ... }` block across all component sources (including split-dir widgets such as `mermaid/{model,widget}`) and check whether it defines `pub fn render` or `pub fn mount_with`.
-    for match in IMPL_WIDGET_RE.finditer(blob):
-        name = match.group(1)
-        if name not in struct_names:
-            continue
-        start = match.end()
-        depth = 1
-        pos = start
-        n = len(blob)
-        while pos < n and depth > 0:
-            ch = blob[pos]
-            if ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-            pos += 1
-        body = blob[start : pos - 1]
-        if RENDER_OR_MOUNT_RE.search(body):
-            renderable.add(name)
+    for blob in all_texts:
+        # Match every `impl EuvFoo { ... }` block across all component/router sub-modules
+        # (including split-dir widgets such as `mermaid/{model,widget}`) and check whether
+        # it defines `pub fn render` or `pub fn mount_with`.
+        for match in IMPL_WIDGET_RE.finditer(blob):
+            name = match.group(1)
+            if name not in declared:
+                continue
+            start = match.end()
+            depth = 1
+            pos = start
+            n = len(blob)
+            while pos < n and depth > 0:
+                ch = blob[pos]
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                pos += 1
+            body = blob[start : pos - 1]
+            if RENDER_OR_MOUNT_RE.search(body):
+                renderable.add(name)
     return renderable
 
 

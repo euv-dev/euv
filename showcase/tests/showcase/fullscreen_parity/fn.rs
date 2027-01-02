@@ -69,11 +69,6 @@ fn assert_unified_fullscreen_button_nodes(
         |tree: &SceneTree| {
             for &nid in nodes.iter() {
                 assert_eq!(
-                    count_text_nodes_in_subtree(tree, nid),
-                    0,
-                    "{route_desc}: fullscreen button must have zero visible text children"
-                );
-                assert_eq!(
                     count_canvas_children_direct(tree, nid),
                     1,
                     "{route_desc}: fullscreen button must render exactly one icon canvas"
@@ -84,30 +79,70 @@ fn assert_unified_fullscreen_button_nodes(
                     "{route_desc}: fullscreen button must be focusable"
                 );
                 let st: &Style = node.style_ref();
-                assert_eq!(
-                    st.get_layout().get_width(),
-                    Length::Number(geometry.get_control_sm()),
-                    "{route_desc}: fullscreen button width mismatch"
-                );
-                assert_eq!(
-                    st.get_layout().get_height(),
-                    Length::Number(geometry.get_control_sm()),
-                    "{route_desc}: fullscreen button height mismatch"
-                );
-                assert_eq!(
-                    st.get_paint().get_radius(),
-                    CornerRadius::all(geometry.get_radius_sm()),
-                    "{route_desc}: fullscreen button radius mismatch"
-                );
+                match mode {
+                    EuvFullscreenButtonMode::Enter => {
+                        assert_eq!(
+                            count_text_nodes_in_subtree(tree, nid),
+                            0,
+                            "{route_desc}: enter fullscreen button must have zero visible text children"
+                        );
+                        assert_eq!(
+                            st.get_layout().get_width(),
+                            Length::Number(geometry.get_control_sm()),
+                            "{route_desc}: fullscreen button width mismatch"
+                        );
+                        assert_eq!(
+                            st.get_layout().get_height(),
+                            Length::Number(geometry.get_control_sm()),
+                            "{route_desc}: fullscreen button height mismatch"
+                        );
+                        assert_eq!(
+                            st.get_paint().get_radius(),
+                            CornerRadius::all(geometry.get_radius_sm()),
+                            "{route_desc}: fullscreen button radius mismatch"
+                        );
+                        assert_eq!(
+                            st.get_paint().get_border(),
+                            Border::new(geometry.get_border_width(), surface.get_border()),
+                            "{route_desc}: fullscreen button border mismatch"
+                        );
+                    }
+                    EuvFullscreenButtonMode::Exit => {
+                        let exit_h: f32 = geometry
+                            .get_control_md()
+                            .max(FULLSCREEN_EXIT_BTN_MIN_HEIGHT);
+                        let border_w: f32 = geometry.get_border_width().max(1.5);
+                        assert_eq!(
+                            count_text_nodes_in_subtree(tree, nid),
+                            1,
+                            "{route_desc}: exit fullscreen pill must render one visible Exit text child"
+                        );
+                        assert_eq!(
+                            st.get_layout().get_min_width(),
+                            Length::Number(FULLSCREEN_EXIT_BTN_MIN_WIDTH),
+                            "{route_desc}: exit fullscreen button min width mismatch"
+                        );
+                        assert_eq!(
+                            st.get_layout().get_height(),
+                            Length::Number(exit_h),
+                            "{route_desc}: exit fullscreen button height mismatch"
+                        );
+                        assert_eq!(
+                            st.get_paint().get_radius(),
+                            CornerRadius::all(RADIUS_PILL),
+                            "{route_desc}: exit fullscreen pill radius mismatch"
+                        );
+                        assert_eq!(
+                            st.get_paint().get_border(),
+                            Border::new(border_w, surface.get_border()),
+                            "{route_desc}: exit fullscreen button border mismatch"
+                        );
+                    }
+                }
                 assert_eq!(
                     st.get_paint().background_color(),
                     Some(surface.get_bg()),
                     "{route_desc}: fullscreen button background mismatch"
-                );
-                assert_eq!(
-                    st.get_paint().get_border(),
-                    Border::new(geometry.get_border_width(), surface.get_border()),
-                    "{route_desc}: fullscreen button border mismatch"
                 );
                 let canvas_id: NodeId = tree.children_iter(nid).next().expect("icon canvas");
                 let canvas_node: &SceneNode = tree.get_node(canvas_id).expect("canvas node");

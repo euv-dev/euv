@@ -34,6 +34,12 @@ pub const ANOMALY_DEFAULT_MAX_INTERIOR_BLANK_VOID: f32 = 200.0;
 pub const ANOMALY_DEFAULT_MIN_INTERIOR_VOID_RATIO: f32 = 0.55;
 /// Default maximum vertical gap in logical pixels between a single-line input and a stacked orphan action button directly beneath it.
 pub const ANOMALY_DEFAULT_MAX_ORPHAN_INPUT_BTN_GAP: f32 = 20.0;
+/// Default maximum viewport area fraction covered by a portal/overlay `DrawCommand::BackdropBlur` before flagging `ExcessiveBackdropBlur`.
+pub const ANOMALY_DEFAULT_MAX_PORTAL_BLUR_AREA_RATIO: f32 = 0.25;
+/// Default maximum allowed logical pixel drift between a scrollbar thumb edge and its visible clip boundary.
+pub const ANOMALY_DEFAULT_MAX_SCROLLBAR_DRIFT: f32 = 4.0;
+/// Default maximum allowed logical pixel drift of a scrollbar axis coordinate across perpendicular scroll positions.
+pub const ANOMALY_DEFAULT_MAX_SCROLLBAR_INVARIANCE_DRIFT: f32 = 1.0;
 
 pub(crate) const RULE_CODE_CONTRAST_FLOOR: &str = "contrast_floor";
 pub(crate) const RULE_CODE_SIBLING_OVERLAP: &str = "sibling_overlap";
@@ -54,6 +60,11 @@ pub(crate) const RULE_CODE_STALE_GHOST_PIXELS: &str = "stale_ghost_pixels";
 pub(crate) const RULE_CODE_INTERIOR_BLANK_VOID: &str = "interior_blank_void";
 pub(crate) const RULE_CODE_EXCESSIVE_BLANK_VOID: &str = "excessive_blank_void";
 pub(crate) const RULE_CODE_ORPHAN_INPUT_ACTION_BUTTON: &str = "orphan_input_action_button";
+pub(crate) const RULE_CODE_FULLSCREEN_STATE_PARITY: &str = "fullscreen_state_parity";
+pub(crate) const RULE_CODE_EXCESSIVE_BACKDROP_BLUR: &str = "excessive_backdrop_blur";
+pub(crate) const RULE_CODE_OCCLUDED_INTERACTIVE_CONTROL: &str = "occluded_interactive_control";
+pub(crate) const RULE_CODE_CONTINUOUS_DIRTY_FRAMES: &str = "continuous_dirty_frames";
+pub(crate) const RULE_CODE_SCROLLBAR_ALIGNMENT_DRIFT: &str = "scrollbar_alignment_drift";
 pub(crate) const CMD_LABEL_IMAGE: &str = "Image";
 pub(crate) const CMD_LABEL_LINE: &str = "Line";
 pub(crate) const CMD_LABEL_CIRCLE: &str = "Circle";
@@ -99,6 +110,12 @@ pub(crate) const ANOMALY_INTERIOR_VOID_MEDIA_MIN_SIDE: f32 = 64.0;
 pub(crate) const ANOMALY_INTERIOR_VOID_MEDIA_MAJOR_SIDE: f32 = 96.0;
 pub(crate) const ANOMALY_INTERIOR_VOID_EDITOR_MIN_H: f32 = 96.0;
 pub(crate) const ANOMALY_INTERIOR_VOID_ROW_ALIGN_TOL: f32 = 4.0;
+pub(crate) const ANOMALY_SCROLLBAR_MIN_VP_W: f32 = 900.0;
+pub(crate) const ANOMALY_SCROLLBAR_MIN_VP_H: f32 = 540.0;
+pub(crate) const ANOMALY_SCROLLBAR_RGB_R: u8 = 113;
+pub(crate) const ANOMALY_SCROLLBAR_RGB_G: u8 = 113;
+pub(crate) const ANOMALY_SCROLLBAR_RGB_B: u8 = 122;
+pub(crate) const ANOMALY_SCROLLBAR_MIN_THUMB_ALPHA: u8 = 40;
 pub(crate) const ANOMALY_INTERIOR_VOID_EXEMPT_ROLES: [A11yRole; 7] = [
     A11yRole::Window,
     A11yRole::Navigation,

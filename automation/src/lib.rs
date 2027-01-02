@@ -33,11 +33,10 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     env::consts::{ARCH, OS},
     fmt::{self, Formatter},
-    hint::spin_loop,
     rc::Rc,
     str::from_utf8,
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
 };

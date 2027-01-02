@@ -16,5 +16,5 @@ thread_local! {
     pub(crate) static VERIFY_PRESERVE_REACTIVE_RUNTIME: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Lock-free atomic flag serializing headless verify protocol runs across parallel test threads without lock poisoning.
-pub(crate) static VERIFY_PROTOCOL_RUN_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Process-wide blocking mutex serializing headless verify protocol runs across parallel test threads without busy-spinning.
+pub(crate) static VERIFY_PROTOCOL_RUN_MUTEX: OnceLock<Mutex<()>> = OnceLock::new();

@@ -315,10 +315,16 @@ pub(crate) fn is_fullscreen_portal_visible(tree: &SceneTree, portal: NodeId) -> 
         let Some(anc) = tree.get_node(anc_id) else {
             return false;
         };
-        if anc.style_ref().get_layout().get_display() == Display::None
-            || anc.style_ref().get_paint().get_opacity() <= 0.0
-        {
+        if anc.style_ref().get_layout().get_display() == Display::None {
             return false;
+        }
+        if anc.style_ref().get_paint().get_opacity() <= 0.0 {
+            let fading_in: bool = tree.get_transitions().iter().any(|tr: &NodeTransition| {
+                tr.get_node() == anc_id && !tr.get_hide_on_complete() && tr.get_to_opacity() > 0.0
+            });
+            if !fading_in {
+                return false;
+            }
         }
         cur = anc.parent_id();
     }
@@ -359,16 +365,20 @@ pub(crate) fn enter_fullscreen() {
         depth.set(cur.saturating_add(1));
         cur
     });
-    if let Some(ctx) = live_fullscreen_context() {
+    let live_ctx: Option<Context> = live_fullscreen_context();
+    if let Some(ref ctx) = live_ctx {
         ctx.enter_immersive_fullscreen();
     }
     if prev == 0 {
         let _: bool = sig.set_if_changed(true);
-        let _: bool = SystemCapabilities::dispatch_native_action(
-            NATIVE_ACTION_FULLSCREEN,
-            FULLSCREEN_ACTION_ON,
-            "",
-        );
+        if live_ctx.is_none() {
+            let _: bool = SystemCapabilities::dispatch_native_action(
+                NATIVE_ACTION_FULLSCREEN,
+                FULLSCREEN_ACTION_ON,
+                "",
+            );
+        }
+        Context::notify_frame_needed();
     }
 }
 
@@ -380,18 +390,23 @@ pub(crate) fn exit_fullscreen() {
         depth.set(cur.saturating_sub(1));
         cur
     });
-    if let Some(ctx) = live_fullscreen_context() {
-        ctx.exit_immersive_fullscreen();
-    }
-    if prev == 1 {
+    let live_ctx: Option<Context> = live_fullscreen_context();
+    if prev <= 1 {
+        if let Some(ref ctx) = live_ctx {
+            ctx.set_immersive_fullscreen(false);
+        }
         let _: bool = sig.set_if_changed(false);
         let _: usize = EuvOverlayStack::dismiss_fullscreen();
-        let _: bool = SystemCapabilities::dispatch_native_action(
-            NATIVE_ACTION_FULLSCREEN,
-            FULLSCREEN_ACTION_OFF,
-            "",
-        );
+        if live_ctx.is_none() {
+            let _: bool = SystemCapabilities::dispatch_native_action(
+                NATIVE_ACTION_FULLSCREEN,
+                FULLSCREEN_ACTION_OFF,
+                "",
+            );
+        }
         Context::notify_frame_needed();
+    } else if let Some(ref ctx) = live_ctx {
+        ctx.exit_immersive_fullscreen();
     }
 }
 
@@ -421,7 +436,8 @@ pub(crate) fn sync_external_fullscreen_exit() -> usize {
 /// Resets the global fullscreen depth counter to zero and restores chrome visibility (useful for test cleanup).
 pub(crate) fn reset_fullscreen_state() {
     let was_active: bool = FULLSCREEN_DEPTH.with(|depth: &Cell<usize>| depth.replace(0) > 0);
-    if let Some(ctx) = live_fullscreen_context() {
+    let live_ctx: Option<Context> = live_fullscreen_context();
+    if let Some(ref ctx) = live_ctx {
         ctx.set_immersive_fullscreen(false);
     }
     FULLSCREEN_CONTEXT_HANDLE.with(|slot: &RefCell<Option<Context>>| {
@@ -442,7 +458,7 @@ pub(crate) fn reset_fullscreen_state() {
             let _: bool = sig.set_if_changed(false);
         }
     });
-    if was_active {
+    if was_active && live_ctx.is_none() {
         let _: bool = SystemCapabilities::dispatch_native_action(
             NATIVE_ACTION_FULLSCREEN,
             FULLSCREEN_ACTION_OFF,

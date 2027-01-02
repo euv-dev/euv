@@ -436,6 +436,10 @@ impl ReleaseUpdateController {
             backgrounded_download: None,
             guest_hot_swap: None,
             pending_guest_ready_notify: None,
+            acknowledged_error_seq: 0,
+            acknowledged_error_text: None,
+            acknowledged_rollback_generation: 0,
+            acknowledged_rollback_sig: None,
         }
     }
 
@@ -528,8 +532,68 @@ impl ReleaseUpdateController {
             snapshot.set_version_history(mgr.version_history());
             snapshot.set_active_source(mgr.active_source().to_string());
             snapshot.set_active_sha256(mgr.active_sha256().to_string());
+            snapshot.set_quarantined_sha256s(mgr.quarantined_sha256s());
+            snapshot.set_has_lkg_target(Self::has_rollback_target(&mgr));
         }
         *guest_hot_swap = Some(manager);
+    }
+
+    /// Returns `true` when `mgr` has either a warm LKG runtime or an unquarantined historical rollback candidate.
+    ///
+    /// # Arguments
+    ///
+    /// - `&GuestHotSwapManager` - Guest hot-swap manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether an actual non-builtin rollback target exists.
+    #[must_use]
+    fn has_rollback_target(mgr: &GuestHotSwapManager) -> bool {
+        if mgr.lkg_depth() > 0 {
+            return true;
+        }
+        let active_sha: &str = mgr.active_sha256();
+        mgr.version_history()
+            .iter()
+            .any(|entry: &GuestVersionHistoryEntry| {
+                !entry.get_active()
+                    && !entry.get_sha256().is_empty()
+                    && entry.get_sha256() != active_sha
+                    && !mgr.is_quarantined(entry.get_sha256())
+            })
+    }
+
+    /// Acknowledges the bound manager's current error and rollback state so stale faults never clobber fresh user actions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable updater controller reference.
+    /// - `bool` - When `true`, also clears `GuestHotSwapManager::last_error` so guest-side sync sees a clean error slot.
+    fn acknowledge_guest_faults(&mut self, clear_mgr_error: bool) {
+        let Self {
+            guest_hot_swap,
+            acknowledged_error_seq,
+            acknowledged_error_text,
+            acknowledged_rollback_generation,
+            acknowledged_rollback_sig,
+            ..
+        } = self;
+        if let Some(mgr_rc) = guest_hot_swap.as_ref()
+            && let Ok(mut mgr) = mgr_rc.try_borrow_mut()
+        {
+            if clear_mgr_error {
+                mgr.clear_last_error();
+            }
+            *acknowledged_error_seq = mgr.error_seq();
+            *acknowledged_error_text = mgr.last_error().map(str::to_string);
+            *acknowledged_rollback_generation = mgr.swap_generation();
+            *acknowledged_rollback_sig = match mgr.get_state() {
+                GuestHotSwapState::RolledBack { reason, .. } => {
+                    Some((mgr.active_runtime().is_some(), reason.clone()))
+                }
+                _ => None,
+            };
+        }
     }
 
     /// Returns the unified ordered list of installed Full-App WASM versions from both GitHub Releases and Proxy sources.
@@ -573,24 +637,33 @@ impl ReleaseUpdateController {
                 .clone()
                 .ok_or_else(|| UPDATER_ERR_GUEST_STAGE_FAILED.to_string())?
         };
-        let target_entry: GuestVersionHistoryEntry = {
+        let (target_entry, quarantined, has_lkg): (GuestVersionHistoryEntry, Vec<String>, bool) = {
             let mut mgr: RefMut<'_, GuestHotSwapManager> = mgr_rc
                 .try_borrow_mut()
                 .map_err(|_| UPDATER_ERR_GUEST_STAGE_FAILED.to_string())?;
-            mgr.stage_version_by_sha256(sha256)
-                .map_err(|err: GuestRuntimeError| {
-                    format!("{UPDATER_ERR_GUEST_STAGE_FAILED}: {err}")
-                })?
+            let entry: GuestVersionHistoryEntry =
+                mgr.stage_version_by_sha256(sha256)
+                    .map_err(|err: GuestRuntimeError| {
+                        format!("{UPDATER_ERR_GUEST_STAGE_FAILED}: {err}")
+                    })?;
+            let q: Vec<String> = mgr.quarantined_sha256s();
+            let lkg: bool = Self::has_rollback_target(&mgr);
+            (entry, q, lkg)
         };
+        self.acknowledge_guest_faults(true);
         let ver_str: String = target_entry.get_version().clone();
         let ver_u64: u64 = semver_to_u64(&ver_str);
         let size_bytes: u64 = target_entry.get_size_bytes();
         let history: Vec<GuestVersionHistoryEntry> = self.version_history();
         {
-            let Self { snapshot, .. } = self;
-            snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
+            let Self {
+                snapshot,
+                pending_guest_ready_notify,
+                ..
+            } = self;
+            *pending_guest_ready_notify = Some(format!("Switched full-app .wasm to v{ver_str}"));
+            snapshot.set_phase(ReleaseUpdatePhase::Verifying);
             if !ver_str.is_empty() {
-                snapshot.set_latest_version(ver_str.clone());
                 snapshot.set_active_wasm_version(ver_str.clone());
             }
             snapshot.set_wasm_version(ver_u64);
@@ -599,9 +672,12 @@ impl ReleaseUpdateController {
                 snapshot.set_total_bytes(size_bytes);
             }
             snapshot.set_full_app_wasm_active(true);
+            snapshot.set_sha256_verified(false);
             snapshot.set_active_source(target_entry.get_source().clone());
             snapshot.set_active_sha256(target_entry.get_sha256().clone());
             snapshot.set_version_history(history);
+            snapshot.set_quarantined_sha256s(quarantined);
+            snapshot.set_has_lkg_target(has_lkg);
             snapshot.set_detail(format!("Switching full-app .wasm to v{ver_str}"));
             snapshot.set_error(String::new());
         }
@@ -739,6 +815,13 @@ impl ReleaseUpdateController {
                 format!("Restored persisted full-app .wasm v{version} ({byte_label})")
             };
             let history: Vec<GuestVersionHistoryEntry> = self.version_history();
+            let (quarantined, has_lkg): (Vec<String>, bool) = mgr_rc
+                .try_borrow()
+                .ok()
+                .map(|mgr: Ref<'_, GuestHotSwapManager>| {
+                    (mgr.quarantined_sha256s(), Self::has_rollback_target(&mgr))
+                })
+                .unwrap_or_else(|| (Vec::new(), false));
             {
                 let Self { snapshot, .. } = self;
                 snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
@@ -748,12 +831,14 @@ impl ReleaseUpdateController {
                 snapshot.set_downloaded_bytes(byte_len);
                 snapshot.set_total_bytes(byte_len);
                 snapshot.set_local_path(local_path);
-                snapshot.set_sha256_verified(true);
+                snapshot.set_sha256_verified(!from_lkg);
                 snapshot.set_wasm_version(ver_u64);
                 snapshot.set_full_app_wasm_active(true);
                 snapshot.set_active_source(meta_source.0);
                 snapshot.set_active_sha256(sha256);
                 snapshot.set_version_history(history);
+                snapshot.set_quarantined_sha256s(quarantined);
+                snapshot.set_has_lkg_target(has_lkg);
                 snapshot.set_detail(detail);
                 snapshot.set_error(String::new());
             }
@@ -816,6 +901,14 @@ impl ReleaseUpdateController {
                 (None, None, false)
             };
         if let Some((lkg_ver, lkg_sha, lkg_src, history)) = rolled_warm {
+            self.acknowledge_guest_faults(true);
+            let (quarantined, has_lkg): (Vec<String>, bool) = mgr_rc
+                .try_borrow()
+                .ok()
+                .map(|mgr: Ref<'_, GuestHotSwapManager>| {
+                    (mgr.quarantined_sha256s(), Self::has_rollback_target(&mgr))
+                })
+                .unwrap_or_else(|| (Vec::new(), false));
             let ver_u64: u64 = semver_to_u64(&lkg_ver);
             {
                 let Self {
@@ -826,12 +919,14 @@ impl ReleaseUpdateController {
                 *pending_guest_ready_notify = None;
                 snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
                 snapshot.set_active_wasm_version(lkg_ver.clone());
-                snapshot.set_latest_version(lkg_ver.clone());
                 snapshot.set_wasm_version(ver_u64);
                 snapshot.set_full_app_wasm_active(true);
+                snapshot.set_sha256_verified(false);
                 snapshot.set_active_sha256(lkg_sha);
                 snapshot.set_active_source(lkg_src);
                 snapshot.set_version_history(history);
+                snapshot.set_quarantined_sha256s(quarantined);
+                snapshot.set_has_lkg_target(has_lkg);
                 snapshot.set_detail(format!("Rolled back full-app .wasm to LKG v{lkg_ver}"));
                 snapshot.set_error(String::new());
             }
@@ -839,6 +934,14 @@ impl ReleaseUpdateController {
             return Some(self.snapshot());
         }
         if let Some(prev_entry) = fallback_prev_entry {
+            self.acknowledge_guest_faults(true);
+            let (quarantined, has_lkg): (Vec<String>, bool) = mgr_rc
+                .try_borrow()
+                .ok()
+                .map(|mgr: Ref<'_, GuestHotSwapManager>| {
+                    (mgr.quarantined_sha256s(), Self::has_rollback_target(&mgr))
+                })
+                .unwrap_or_else(|| (Vec::new(), false));
             let prev_ver: String = prev_entry.get_version().clone();
             let prev_u64: u64 = semver_to_u64(&prev_ver);
             let prev_size: u64 = prev_entry.get_size_bytes();
@@ -849,11 +952,11 @@ impl ReleaseUpdateController {
                     pending_guest_ready_notify,
                     ..
                 } = self;
-                *pending_guest_ready_notify = None;
-                snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
+                *pending_guest_ready_notify =
+                    Some(format!("Rolled back full-app .wasm to v{prev_ver}"));
+                snapshot.set_phase(ReleaseUpdatePhase::Verifying);
                 if !prev_ver.is_empty() {
                     snapshot.set_active_wasm_version(prev_ver.clone());
-                    snapshot.set_latest_version(prev_ver.clone());
                 }
                 snapshot.set_wasm_version(prev_u64);
                 if prev_size > 0 {
@@ -861,9 +964,12 @@ impl ReleaseUpdateController {
                     snapshot.set_total_bytes(prev_size);
                 }
                 snapshot.set_full_app_wasm_active(true);
+                snapshot.set_sha256_verified(false);
                 snapshot.set_active_sha256(prev_entry.get_sha256().clone());
                 snapshot.set_active_source(prev_entry.get_source().clone());
                 snapshot.set_version_history(history);
+                snapshot.set_quarantined_sha256s(quarantined);
+                snapshot.set_has_lkg_target(has_lkg);
                 snapshot.set_detail(format!("Rolling back full-app .wasm to v{prev_ver}"));
                 snapshot.set_error(String::new());
             }
@@ -913,9 +1019,10 @@ impl ReleaseUpdateController {
             }
             mgr.healthy_frames = 0;
             mgr.health_confirmed = false;
-            mgr.last_error = None;
+            mgr.clear_last_error();
             mgr.state = GuestHotSwapState::Idle;
         }
+        self.acknowledge_guest_faults(true);
         if let Some((restore_cb, envelope)) = restore_handoff {
             let _: Result<(), GuestAbiError> = restore_cb(envelope);
         }
@@ -927,6 +1034,14 @@ impl ReleaseUpdateController {
         }
         self.clear_wasm_update();
         let history: Vec<GuestVersionHistoryEntry> = self.version_history();
+        let quarantined: Vec<String> = {
+            let Self { guest_hot_swap, .. } = self;
+            guest_hot_swap
+                .as_ref()
+                .and_then(|mgr_rc: &Rc<RefCell<GuestHotSwapManager>>| mgr_rc.try_borrow().ok())
+                .map(|mgr: Ref<'_, GuestHotSwapManager>| mgr.quarantined_sha256s())
+                .unwrap_or_default()
+        };
         let Self {
             snapshot,
             pending_guest_ready_notify,
@@ -937,7 +1052,10 @@ impl ReleaseUpdateController {
         snapshot.set_active_wasm_version(String::new());
         snapshot.set_active_source(String::new());
         snapshot.set_active_sha256(String::new());
+        snapshot.set_sha256_verified(false);
+        snapshot.set_has_lkg_target(false);
         snapshot.set_version_history(history);
+        snapshot.set_quarantined_sha256s(quarantined);
         snapshot.set_detail(UPDATER_DETAIL_RESTORED_BUILTIN.to_string());
         snapshot.set_error(String::new());
         notify_frame_needed();
@@ -1014,29 +1132,42 @@ impl ReleaseUpdateController {
     ///
     /// - `bool` - `true` when the check started; `false` if already busy or `repo_slug` is invalid.
     pub fn start_check(&mut self) -> bool {
-        let Self {
-            repo_slug,
-            api_base_url,
-            target,
-            snapshot,
-            cancel_flag,
-            ..
-        } = self;
-        if snapshot.is_busy() {
+        if self.is_busy() {
             return false;
         }
-        if !is_valid_repo_slug(repo_slug) {
+        let valid_repo: bool = {
+            let Self { repo_slug, .. } = self;
+            is_valid_repo_slug(repo_slug)
+        };
+        if !valid_repo {
+            let Self { snapshot, .. } = self;
             snapshot.set_phase(ReleaseUpdatePhase::Failed);
+            snapshot.set_sha256_verified(false);
             snapshot.set_error(UPDATER_ERR_INVALID_REPO.to_string());
             return false;
         }
-        let url: String =
-            format!("{api_base_url}/repos/{repo_slug}/{RELEASE_GITHUB_RELEASES_QUERY}");
-        let check_target: ReleaseTarget = target.clone();
-        let next_cancel: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-        *cancel_flag = Arc::clone(&next_cancel);
-        snapshot.set_phase(ReleaseUpdatePhase::Checking);
-        snapshot.set_error(String::new());
+        self.acknowledge_guest_faults(true);
+        let (url, check_target, next_cancel): (String, ReleaseTarget, Arc<AtomicBool>) = {
+            let Self {
+                repo_slug,
+                api_base_url,
+                target,
+                snapshot,
+                cancel_flag,
+                pending_guest_ready_notify,
+                ..
+            } = self;
+            let url: String =
+                format!("{api_base_url}/repos/{repo_slug}/{RELEASE_GITHUB_RELEASES_QUERY}");
+            let check_target: ReleaseTarget = target.clone();
+            let next_cancel: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+            *cancel_flag = Arc::clone(&next_cancel);
+            *pending_guest_ready_notify = None;
+            snapshot.set_phase(ReleaseUpdatePhase::Checking);
+            snapshot.set_sha256_verified(false);
+            snapshot.set_error(String::new());
+            (url, check_target, next_cancel)
+        };
         #[cfg(not(target_arch = "wasm32"))]
         {
             let (tx, rx): (Sender<ReleaseUpdateEvent>, Receiver<ReleaseUpdateEvent>) = channel();
@@ -1126,6 +1257,7 @@ impl ReleaseUpdateController {
             };
             let Some(found) = chosen else {
                 snapshot.set_phase(ReleaseUpdatePhase::Failed);
+                snapshot.set_sha256_verified(false);
                 snapshot.set_error(UPDATER_ERR_NO_ASSET.to_string());
                 return false;
             };
@@ -1167,6 +1299,7 @@ impl ReleaseUpdateController {
                 0
             }
         };
+        self.acknowledge_guest_faults(true);
         let now_ms: u64 = context_monotonic_wall_ms();
         {
             let Self {
@@ -1176,6 +1309,7 @@ impl ReleaseUpdateController {
                 last_notify_ms,
                 download_generation,
                 last_progress_ms,
+                pending_guest_ready_notify,
                 ..
             } = self;
             *cancel_flag = Arc::clone(&next_cancel);
@@ -1183,6 +1317,7 @@ impl ReleaseUpdateController {
             *last_notify_ms = 0;
             *download_generation = download_generation.wrapping_add(1);
             *last_progress_ms = now_ms as i64;
+            *pending_guest_ready_notify = None;
             snapshot.set_phase(ReleaseUpdatePhase::Downloading);
             snapshot.set_active_kind(Some(kind));
             snapshot.set_asset_name(asset_name.clone());
@@ -1499,16 +1634,19 @@ impl ReleaseUpdateController {
         if !self.is_busy() {
             return false;
         }
+        self.acknowledge_guest_faults(false);
         let notif_id: String = {
             let Self {
                 cancel_flag,
                 snapshot,
                 notification_id,
                 backgrounded_download,
+                pending_guest_ready_notify,
                 ..
             } = self;
             cancel_flag.store(true, Ordering::Release);
             *backgrounded_download = None;
+            *pending_guest_ready_notify = None;
             let next_phase: ReleaseUpdatePhase = if snapshot.release().is_some() {
                 if snapshot.has_update() {
                     ReleaseUpdatePhase::Available
@@ -1520,6 +1658,7 @@ impl ReleaseUpdateController {
             };
             snapshot.set_phase(next_phase);
             snapshot.set_downloaded_bytes(0);
+            snapshot.set_sha256_verified(false);
             snapshot.set_error(String::new());
             notification_id.clone()
         };
@@ -1588,6 +1727,7 @@ impl ReleaseUpdateController {
             }
         };
         let kind: ReleaseUpdateKind = resume_kind?;
+        self.acknowledge_guest_faults(true);
         {
             let Self {
                 cancel_flag,
@@ -1596,6 +1736,8 @@ impl ReleaseUpdateController {
             } = self;
             cancel_flag.store(true, Ordering::Release);
             snapshot.set_phase(ReleaseUpdatePhase::Available);
+            snapshot.set_sha256_verified(false);
+            snapshot.set_error(String::new());
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1706,9 +1848,12 @@ impl ReleaseUpdateController {
         let Self { snapshot, .. } = self;
         snapshot.set_wasm_version(0);
         snapshot.set_active_wasm_version(String::new());
+        snapshot.set_sha256_verified(false);
         if matches!(
             snapshot.get_phase(),
-            ReleaseUpdatePhase::AppliedWasm | ReleaseUpdatePhase::UpToDate
+            ReleaseUpdatePhase::AppliedWasm
+                | ReleaseUpdatePhase::UpToDate
+                | ReleaseUpdatePhase::Failed
         ) {
             let next_phase: ReleaseUpdatePhase = if snapshot.release().is_some() {
                 if snapshot.has_update() {
@@ -1721,6 +1866,7 @@ impl ReleaseUpdateController {
             };
             snapshot.set_phase(next_phase);
             snapshot.set_detail(String::new());
+            snapshot.set_error(String::new());
         }
     }
 
@@ -1760,6 +1906,7 @@ impl ReleaseUpdateController {
         } else {
             let Self { snapshot, .. } = self;
             snapshot.set_phase(ReleaseUpdatePhase::Failed);
+            snapshot.set_sha256_verified(false);
             snapshot.set_error(UPDATER_ERR_INSTALL_FAILED.to_string());
             false
         }
@@ -1839,6 +1986,10 @@ impl ReleaseUpdateController {
                 guest_hot_swap,
                 snapshot,
                 pending_guest_ready_notify,
+                acknowledged_error_seq,
+                acknowledged_error_text,
+                acknowledged_rollback_generation,
+                acknowledged_rollback_sig,
                 ..
             } = self;
             let Some(mgr_rc) = guest_hot_swap.as_ref() else {
@@ -1847,12 +1998,11 @@ impl ReleaseUpdateController {
             let Ok(mgr) = mgr_rc.try_borrow() else {
                 return false;
             };
-            if mgr.is_staging() || mgr.has_staged_ready() {
-                return false;
-            }
             let history: Vec<GuestVersionHistoryEntry> = mgr.version_history();
             let active_src: String = mgr.active_source().to_string();
             let active_sha: String = mgr.active_sha256().to_string();
+            let quarantined: Vec<String> = mgr.quarantined_sha256s();
+            let has_lkg: bool = Self::has_rollback_target(&mgr);
             let prev_active_sha: String = snapshot.get_active_sha256().clone();
             let mut updated: bool = false;
             if snapshot.get_version_history() != &history {
@@ -1867,7 +2017,59 @@ impl ReleaseUpdateController {
                 snapshot.set_active_sha256(active_sha.clone());
                 updated = true;
             }
-            if let Some(err_msg) = mgr.last_error() {
+            if snapshot.get_quarantined_sha256s() != &quarantined {
+                snapshot.set_quarantined_sha256s(quarantined);
+                updated = true;
+            }
+            if snapshot.get_has_lkg_target() != has_lkg {
+                snapshot.set_has_lkg_target(has_lkg);
+                updated = true;
+            }
+            if mgr.is_staging() || mgr.has_staged_ready() {
+                return updated;
+            }
+            let cur_phase: ReleaseUpdatePhase = snapshot.get_phase();
+            let awaiting_guest_commit: bool = pending_guest_ready_notify.is_some();
+            let in_active_workflow: bool = matches!(
+                cur_phase,
+                ReleaseUpdatePhase::Checking
+                    | ReleaseUpdatePhase::Downloading
+                    | ReleaseUpdatePhase::ReadyToInstall
+                    | ReleaseUpdatePhase::Installing
+            ) || (cur_phase == ReleaseUpdatePhase::Verifying
+                && !awaiting_guest_commit);
+            if in_active_workflow {
+                if let Some(active_rt) = mgr.active_runtime() {
+                    let active_ver_str: String = active_rt.get_version().to_string();
+                    let active_ver_u64: u64 = semver_to_u64(&active_ver_str);
+                    if !snapshot.get_full_app_wasm_active()
+                        || snapshot.get_active_wasm_version() != &active_ver_str
+                        || snapshot.get_wasm_version() != active_ver_u64
+                    {
+                        snapshot.set_full_app_wasm_active(true);
+                        snapshot.set_active_wasm_version(active_ver_str);
+                        snapshot.set_wasm_version(active_ver_u64);
+                        updated = true;
+                    }
+                } else if snapshot.get_full_app_wasm_active() {
+                    snapshot.set_full_app_wasm_active(false);
+                    snapshot.set_active_wasm_version(String::new());
+                    snapshot.set_wasm_version(0);
+                    updated = true;
+                }
+                return updated;
+            }
+            if mgr.last_error().is_none() {
+                *acknowledged_error_text = None;
+            }
+            if !matches!(mgr.get_state(), GuestHotSwapState::RolledBack { .. }) {
+                *acknowledged_rollback_sig = None;
+            }
+            let has_new_error: bool = mgr.last_error().is_some_and(|err_msg: &str| {
+                mgr.error_seq() > *acknowledged_error_seq
+                    || acknowledged_error_text.as_deref() != Some(err_msg)
+            });
+            if has_new_error && let Some(err_msg) = mgr.last_error() {
                 let had_pending: bool = pending_guest_ready_notify.take().is_some();
                 let active_ver_str: String = mgr
                     .active_runtime()
@@ -1879,36 +2081,51 @@ impl ReleaseUpdateController {
                 } else {
                     0
                 };
-                let state_changed: bool = snapshot.get_phase() != ReleaseUpdatePhase::Failed
-                    || snapshot.get_error() != err_msg
-                    || snapshot.get_full_app_wasm_active() != has_active
-                    || snapshot.get_wasm_version() != active_ver_u64
-                    || snapshot.get_active_wasm_version() != &active_ver_str;
-                if state_changed {
-                    snapshot.set_phase(ReleaseUpdatePhase::Failed);
-                    snapshot.set_error(err_msg.to_string());
-                    snapshot.set_full_app_wasm_active(has_active);
-                    snapshot.set_wasm_version(active_ver_u64);
-                    snapshot.set_active_wasm_version(active_ver_str);
-                    updated = true;
+                *acknowledged_error_seq = mgr.error_seq();
+                *acknowledged_error_text = Some(err_msg.to_string());
+                if let GuestHotSwapState::RolledBack { reason, .. } = mgr.get_state() {
+                    *acknowledged_rollback_generation = mgr.swap_generation();
+                    *acknowledged_rollback_sig = Some((has_active, reason.clone()));
+                }
+                let is_lkg_rollback: bool = has_active
+                    && (matches!(mgr.get_state(), GuestHotSwapState::RolledBack { .. })
+                        || mgr.is_last_error_lkg_rollback());
+                let next_phase: ReleaseUpdatePhase = if is_lkg_rollback {
+                    ReleaseUpdatePhase::AppliedWasm
+                } else {
+                    ReleaseUpdatePhase::Failed
+                };
+                snapshot.set_phase(next_phase);
+                snapshot.set_error(err_msg.to_string());
+                snapshot.set_sha256_verified(false);
+                snapshot.set_full_app_wasm_active(has_active);
+                snapshot.set_wasm_version(active_ver_u64);
+                snapshot.set_active_wasm_version(active_ver_str.clone());
+                if is_lkg_rollback {
+                    snapshot.set_detail(format!("Rolled back to LKG v{active_ver_str}: {err_msg}"));
                 }
                 if had_pending {
                     notify_failed = Some(err_msg.to_string());
                 }
-                updated
+                true
             } else {
                 match mgr.get_state() {
                     GuestHotSwapState::Active { version, .. } => {
                         let ver_u64: u64 = semver_to_u64(version);
                         let ready_note: Option<String> = pending_guest_ready_notify.take();
+                        let preserve_failed: bool = cur_phase == ReleaseUpdatePhase::Failed
+                            && prev_active_sha == active_sha
+                            && ready_note.is_none();
                         let newly_activated: bool = !snapshot.get_full_app_wasm_active()
                             || snapshot.get_wasm_version() != ver_u64
                             || snapshot.get_active_wasm_version() != version
-                            || snapshot.get_phase() == ReleaseUpdatePhase::Verifying
                             || prev_active_sha != active_sha
                             || ready_note.is_some();
                         if newly_activated {
-                            snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
+                            if !preserve_failed {
+                                snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
+                                snapshot.set_error(String::new());
+                            }
                             if !version.is_empty() {
                                 snapshot.set_active_wasm_version(version.clone());
                                 if snapshot.get_latest_version().is_empty()
@@ -1924,7 +2141,6 @@ impl ReleaseUpdateController {
                                 snapshot.set_detail(detail.clone());
                                 notify_ready = Some(detail);
                             }
-                            snapshot.set_error(String::new());
                             updated = true;
                         }
                         updated
@@ -1932,45 +2148,48 @@ impl ReleaseUpdateController {
                     GuestHotSwapState::RolledBack {
                         version, reason, ..
                     } => {
-                        let _: Option<String> = pending_guest_ready_notify.take();
                         let has_active_lkg: bool = mgr.active_runtime().is_some();
-                        let next_ver_str: String = if has_active_lkg {
-                            version.clone()
-                        } else {
-                            String::new()
-                        };
-                        let next_ver_u64: u64 = if has_active_lkg {
-                            semver_to_u64(version)
-                        } else {
-                            0
-                        };
-                        let is_user_rb: bool = reason == UPDATER_ROLLBACK_REASON_USER;
-                        let next_phase: ReleaseUpdatePhase = if has_active_lkg {
-                            ReleaseUpdatePhase::AppliedWasm
-                        } else if is_user_rb {
-                            ReleaseUpdatePhase::Idle
-                        } else {
-                            ReleaseUpdatePhase::Failed
-                        };
-                        let next_err: String = if is_user_rb {
-                            String::new()
-                        } else {
-                            reason.clone()
-                        };
-                        let state_changed: bool = snapshot.get_full_app_wasm_active()
-                            != has_active_lkg
-                            || snapshot.get_wasm_version() != next_ver_u64
-                            || snapshot.get_active_wasm_version() != &next_ver_str
-                            || snapshot.get_phase() != next_phase
-                            || snapshot.get_error() != &next_err;
-                        if state_changed {
+                        let rb_sig: (bool, String) = (has_active_lkg, reason.clone());
+                        let is_new_rollback: bool = mgr.swap_generation()
+                            > *acknowledged_rollback_generation
+                            || acknowledged_rollback_sig.as_ref() != Some(&rb_sig);
+                        if is_new_rollback {
+                            *acknowledged_rollback_generation = mgr.swap_generation();
+                            *acknowledged_rollback_sig = Some(rb_sig);
+                            let _: Option<String> = pending_guest_ready_notify.take();
+                            let next_ver_str: String = if has_active_lkg {
+                                version.clone()
+                            } else {
+                                String::new()
+                            };
+                            let next_ver_u64: u64 = if has_active_lkg {
+                                semver_to_u64(version)
+                            } else {
+                                0
+                            };
+                            let is_user_rb: bool = reason == UPDATER_ROLLBACK_REASON_USER;
+                            let next_phase: ReleaseUpdatePhase = if has_active_lkg {
+                                ReleaseUpdatePhase::AppliedWasm
+                            } else if is_user_rb {
+                                ReleaseUpdatePhase::Idle
+                            } else {
+                                ReleaseUpdatePhase::Failed
+                            };
+                            let next_err: String = if is_user_rb {
+                                String::new()
+                            } else {
+                                reason.clone()
+                            };
                             snapshot.set_phase(next_phase);
-                            snapshot.set_active_wasm_version(next_ver_str);
-                            if has_active_lkg && !version.is_empty() {
-                                snapshot.set_latest_version(version.clone());
-                            }
+                            snapshot.set_active_wasm_version(next_ver_str.clone());
                             snapshot.set_wasm_version(next_ver_u64);
                             snapshot.set_full_app_wasm_active(has_active_lkg);
+                            snapshot.set_sha256_verified(false);
+                            if has_active_lkg && !is_user_rb {
+                                snapshot.set_detail(format!(
+                                    "Rolled back to LKG v{next_ver_str}: {reason}"
+                                ));
+                            }
                             snapshot.set_error(next_err);
                             updated = true;
                         }
@@ -1982,6 +2201,10 @@ impl ReleaseUpdateController {
                             snapshot.set_full_app_wasm_active(false);
                             snapshot.set_wasm_version(0);
                             snapshot.set_active_wasm_version(String::new());
+                            if snapshot.get_phase() == ReleaseUpdatePhase::AppliedWasm {
+                                snapshot.set_phase(ReleaseUpdatePhase::Idle);
+                                snapshot.set_sha256_verified(false);
+                            }
                             true
                         } else {
                             updated
@@ -2038,9 +2261,9 @@ impl ReleaseUpdateController {
                         snapshot.get_wasm_version(),
                         &latest_ver,
                     );
+                snapshot.set_sha256_verified(false);
                 if latest_ver != prev_latest {
                     snapshot.set_local_path(String::new());
-                    snapshot.set_sha256_verified(false);
                     snapshot.set_active_kind(None);
                     snapshot.set_downloaded_bytes(0);
                     snapshot.set_total_bytes(0);
@@ -2059,6 +2282,7 @@ impl ReleaseUpdateController {
                 } else {
                     ReleaseUpdatePhase::UpToDate
                 });
+                self.acknowledge_guest_faults(false);
             }
             ReleaseUpdateEvent::Progress {
                 kind,
@@ -2231,6 +2455,7 @@ impl ReleaseUpdateController {
                             snapshot.set_error(String::new());
                         }
                         Err(message) => {
+                            self.acknowledge_guest_faults(false);
                             {
                                 let Self {
                                     snapshot,
@@ -2239,6 +2464,7 @@ impl ReleaseUpdateController {
                                 } = self;
                                 *pending_guest_ready_notify = None;
                                 snapshot.set_phase(ReleaseUpdatePhase::Failed);
+                                snapshot.set_sha256_verified(false);
                                 snapshot.set_error(message.clone());
                             }
                             self.emit_notification(
@@ -2300,6 +2526,7 @@ impl ReleaseUpdateController {
                         {
                             let Self { snapshot, .. } = self;
                             snapshot.set_phase(ReleaseUpdatePhase::Failed);
+                            snapshot.set_sha256_verified(false);
                             snapshot.set_error(message.clone());
                         }
                         self.emit_notification(
@@ -2317,9 +2544,16 @@ impl ReleaseUpdateController {
                 let _: bool = self.cancel();
             }
             ReleaseUpdateEvent::Failed(message) => {
+                self.acknowledge_guest_faults(false);
                 {
-                    let Self { snapshot, .. } = self;
+                    let Self {
+                        snapshot,
+                        pending_guest_ready_notify,
+                        ..
+                    } = self;
+                    *pending_guest_ready_notify = None;
                     snapshot.set_phase(ReleaseUpdatePhase::Failed);
+                    snapshot.set_sha256_verified(false);
                     snapshot.set_error(message.clone());
                 }
                 self.emit_notification(UPDATER_NOTIF_TITLE_FAILED, &message, None, false, true);

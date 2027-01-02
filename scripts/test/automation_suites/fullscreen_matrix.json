@@ -1,0 +1,33 @@
+{
+  "schema_version": "euv-automation-suite/v1",
+  "id": "fullscreen_matrix",
+  "description": "Fullscreen realistic close clicks, OS/Context parity, blur guard, and idle settle",
+  "tiers": ["quick", "gate", "full"],
+  "requires_guest_wasm": false,
+  "lanes": [
+    {
+      "id": "showcase-fullscreen-verification",
+      "package": "euv-showcase",
+      "crate": "euv_showcase",
+      "filters": ["tests::fullscreen_verification::"],
+      "exact": false,
+      "timeout_sec": 300
+    },
+    {
+      "id": "showcase-fullscreen-parity",
+      "package": "euv-showcase",
+      "crate": "euv_showcase",
+      "filters": ["tests::showcase::fullscreen_parity::"],
+      "exact": false,
+      "timeout_sec": 300
+    },
+    {
+      "id": "ui-fullscreen-btn",
+      "package": "euv-ui",
+      "crate": "euv_ui",
+      "filters": ["tests::fullscreen_btn::"],
+      "exact": false,
+      "timeout_sec": 240
+    }
+  ]
+}

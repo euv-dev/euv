@@ -2927,22 +2927,29 @@ impl MeshLodChain {
     /// - `Self` - Ready LOD chain.
     #[must_use]
     pub fn from_mesh(mesh: Mesh3D) -> Self {
-        let tri_count: usize = mesh.get_indices().len();
-        if tri_count > 32 {
-            let lod1: Mesh3D = mesh.build_mid_lod(MESH_LOD1_SUFFIX);
-            let lod2: Mesh3D = mesh.build_lod_proxy(MESH_LOD2_SUFFIX);
-            Self {
-                levels: vec![mesh, lod1, lod2],
-            }
-        } else if tri_count > 16 {
-            let lod1: Mesh3D = mesh.build_lod_proxy(MESH_LOD1_SUFFIX);
-            Self {
-                levels: vec![mesh, lod1],
-            }
-        } else {
-            let clone_lod1: Mesh3D = mesh.clone();
-            Self {
-                levels: vec![mesh, clone_lod1],
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            Self::single_level(mesh)
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let tri_count: usize = mesh.get_indices().len();
+            if tri_count > 32 {
+                let lod1: Mesh3D = mesh.build_mid_lod(MESH_LOD1_SUFFIX);
+                let lod2: Mesh3D = mesh.build_lod_proxy(MESH_LOD2_SUFFIX);
+                Self {
+                    levels: vec![mesh, lod1, lod2],
+                }
+            } else if tri_count > 16 {
+                let lod1: Mesh3D = mesh.build_lod_proxy(MESH_LOD1_SUFFIX);
+                Self {
+                    levels: vec![mesh, lod1],
+                }
+            } else {
+                let clone_lod1: Mesh3D = mesh.clone();
+                Self {
+                    levels: vec![mesh, clone_lod1],
+                }
             }
         }
     }
@@ -2990,9 +2997,18 @@ impl MeshLodChain {
     /// - `Self` - Three-tier watertight LOD chain.
     #[must_use]
     pub fn from_lod_levels(lod0: Mesh3D, lod1: Mesh3D) -> Self {
-        let lod2: Mesh3D = lod0.build_lod_proxy(MESH_LOD2_SUFFIX);
-        Self {
-            levels: vec![lod0, lod1, lod2],
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            Self {
+                levels: vec![lod0, lod1],
+            }
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let lod2: Mesh3D = lod0.build_lod_proxy(MESH_LOD2_SUFFIX);
+            Self {
+                levels: vec![lod0, lod1, lod2],
+            }
         }
     }
 
@@ -3007,13 +3023,20 @@ impl MeshLodChain {
     /// - `Self` - Two-tier LOD chain preserving silhouette while halving distant raster and BVH triangle cost.
     #[must_use]
     pub fn with_mid_lod(mesh: Mesh3D) -> Self {
-        if mesh.get_indices().len() > 64 {
-            let lod1: Mesh3D = mesh.build_mid_lod(MESH_LOD1_SUFFIX);
-            Self {
-                levels: vec![mesh, lod1],
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            Self::single_level(mesh)
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            if mesh.get_indices().len() > 64 {
+                let lod1: Mesh3D = mesh.build_mid_lod(MESH_LOD1_SUFFIX);
+                Self {
+                    levels: vec![mesh, lod1],
+                }
+            } else {
+                Self { levels: vec![mesh] }
             }
-        } else {
-            Self { levels: vec![mesh] }
         }
     }
 

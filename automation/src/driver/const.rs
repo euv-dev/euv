@@ -26,3 +26,11 @@ pub(crate) const MOD_TOKEN_SUPER: &str = "super";
 pub(crate) const ERR_EMPTY_KEY_CHORD: &str = "Key chord must contain a non-empty key token";
 pub(crate) const ERR_INVALID_DPR_TOL: &str =
     "Bounds tolerance must be a finite non-negative number";
+pub(crate) const CLICK_AUDIT_DETAIL_OK: &str =
+    "realistic click passed actionability, hold stability, and release checks";
+pub(crate) const CLICK_AUDIT_DETAIL_NO_TARGET: &str =
+    "no visible hit target found at realistic click coordinates";
+pub(crate) const CLICK_AUDIT_DETAIL_HOLD_DRIFT: &str =
+    "target drifted or became occluded during press-hold frames";
+pub(crate) const CLICK_AUDIT_DETAIL_OCCLUDED: &str =
+    "target occluded by an unrelated node before press";

@@ -706,6 +706,7 @@ impl EuvButton {
         let app_state_sig: Signal<AppState> = ctx.get_app_state();
         let prev_state: Cell<(bool, bool, bool, bool, ThemeKey)> =
             Cell::new((false, false, loading, disabled, init_tok.key()));
+        let stashed_ext_click: RefCell<Option<EventHandler>> = RefCell::new(None);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect = Effect::new(move || {
                 if app_state_sig.get() != AppState::Active {
@@ -815,12 +816,30 @@ impl EuvButton {
                             } else {
                                 let _: &mut SceneNode = node.set_hover_style(None);
                             }
-                            let _: &mut EventHandlers =
-                                node.get_mut_handlers().set_on_click(if inactive_now {
-                                    None
-                                } else {
-                                    handler_opt.clone()
-                                });
+                            let was_inactive: bool = old_disabled || old_loading;
+                            if handler_opt.is_some() {
+                                let _: &mut EventHandlers =
+                                    node.get_mut_handlers().set_on_click(if inactive_now {
+                                        None
+                                    } else {
+                                        handler_opt.clone()
+                                    });
+                            } else if inactive_now != was_inactive {
+                                if inactive_now {
+                                    let prev_click: Option<EventHandler> =
+                                        node.get_mut_handlers().get_mut_on_click().take();
+                                    if prev_click.is_some()
+                                        && let Ok(mut guard) = stashed_ext_click.try_borrow_mut()
+                                    {
+                                        *guard = prev_click;
+                                    }
+                                } else if let Ok(mut guard) = stashed_ext_click.try_borrow_mut()
+                                    && let Some(prev_click) = guard.take()
+                                {
+                                    let _: &mut EventHandlers =
+                                        node.get_mut_handlers().set_on_click(Some(prev_click));
+                                }
+                            }
                             let _: &mut InteractionState =
                                 node.get_mut_interaction().set_focusable(!inactive_now);
                             if let Some(mut props) = node.a11y_props() {

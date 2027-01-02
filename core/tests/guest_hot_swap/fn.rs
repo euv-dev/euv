@@ -3039,7 +3039,7 @@ fn platform_oblivious_unified_audio_platform_kind_and_storage_parity() {
 fn real_mounted_app_guest_round_trip_and_full_app_capacity_limits() {
     let cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
     assert_eq!(cfg.get_max_wasm_bytes(), 64 * 1024 * 1024);
-    assert_eq!(cfg.get_memory_limit_bytes(), 256 * 1024 * 1024);
+    assert_eq!(cfg.get_memory_limit_bytes(), 512 * 1024 * 1024);
     assert_eq!(cfg.get_init_fuel(), 4_000_000_000);
     assert_eq!(cfg.get_event_fuel(), 1_000_000_000);
     assert_eq!(cfg.get_tick_fuel(), 1_000_000_000);
@@ -5470,4 +5470,284 @@ fn guest_trap_recovery_lkg_rollback_native_fallback_and_cold_lkg_failure() {
     let _: Result<(), io::Error> = fs::remove_dir_all(&empty_store_dir);
     let _: Result<(), io::Error> = fs::remove_dir_all(&lkg_fail_dir);
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn build_panic_log_trapping_wasm(log_bytes: &[u8], trap_slot: u8) -> Vec<u8> {
+    let mut module: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    let mut type_sec: Vec<u8> = Vec::new();
+    push_leb_u32(&mut type_sec, 6);
+    push_func_type(&mut type_sec, &[0x7f, 0x7f, 0x7f], &[]);
+    push_func_type(&mut type_sec, &[], &[0x7f]);
+    push_func_type(&mut type_sec, &[0x7f, 0x7f], &[0x7f]);
+    push_func_type(&mut type_sec, &[0x7e, 0x7e], &[0x7e]);
+    push_func_type(&mut type_sec, &[0x7d, 0x7d, 0x7d, 0x7f, 0x7f], &[0x7f]);
+    push_func_type(&mut type_sec, &[], &[]);
+    push_wasm_section(&mut module, 1, &type_sec);
+
+    let mut imp_sec: Vec<u8> = Vec::new();
+    push_leb_u32(&mut imp_sec, 1);
+    push_wasm_str(&mut imp_sec, GUEST_HOST_IMPORT_MODULE);
+    push_wasm_str(&mut imp_sec, GUEST_IMPORT_LOG);
+    imp_sec.push(0x00);
+    push_leb_u32(&mut imp_sec, 0);
+    push_wasm_section(&mut module, 2, &imp_sec);
+
+    let func_types: [u32; 10] = [1, 2, 0, 2, 2, 3, 4, 2, 2, 5];
+    let mut fn_sec: Vec<u8> = Vec::new();
+    push_leb_u32(&mut fn_sec, func_types.len() as u32);
+    for ty in func_types {
+        push_leb_u32(&mut fn_sec, ty);
+    }
+    push_wasm_section(&mut module, 3, &fn_sec);
+    push_wasm_section(&mut module, 5, &[0x01, 0x00, 0x02]);
+
+    let mut glob_sec: Vec<u8> = Vec::new();
+    push_leb_u32(&mut glob_sec, 1);
+    glob_sec.extend_from_slice(&[0x7f, 0x01, 0x41]);
+    push_leb_i32(&mut glob_sec, 16_384);
+    glob_sec.push(0x0b);
+    push_wasm_section(&mut module, 6, &glob_sec);
+
+    let exports: [(&str, u8, u32); 11] = [
+        (GUEST_EXPORT_MEMORY, 0x02, 0),
+        (GUEST_EXPORT_ABI_VERSION, 0x00, 1),
+        (GUEST_EXPORT_ALLOC, 0x00, 2),
+        (GUEST_EXPORT_DEALLOC, 0x00, 3),
+        (GUEST_EXPORT_INIT, 0x00, 4),
+        (GUEST_EXPORT_HANDLE_EVENT, 0x00, 5),
+        (GUEST_EXPORT_TICK, 0x00, 6),
+        (GUEST_EXPORT_RENDER, 0x00, 7),
+        (GUEST_EXPORT_SNAPSHOT_STATE, 0x00, 8),
+        (GUEST_EXPORT_RESTORE_STATE, 0x00, 9),
+        (GUEST_EXPORT_SHUTDOWN, 0x00, 10),
+    ];
+    let mut exp_sec: Vec<u8> = Vec::new();
+    push_leb_u32(&mut exp_sec, exports.len() as u32);
+    for (name, kind, idx) in exports {
+        push_wasm_str(&mut exp_sec, name);
+        exp_sec.push(kind);
+        push_leb_u32(&mut exp_sec, idx);
+    }
+    push_wasm_section(&mut module, 7, &exp_sec);
+
+    fn emit_log_trap(body: &mut Vec<u8>, log_len: usize) {
+        body.push(0x41);
+        push_leb_i32(body, GUEST_LOG_LEVEL_ERROR as i32);
+        body.push(0x41);
+        push_leb_i32(body, 0x2000);
+        body.push(0x41);
+        push_leb_i32(body, log_len as i32);
+        body.extend_from_slice(&[0x10, 0x00, 0x00]);
+    }
+
+    let mut bodies: Vec<Vec<u8>> = Vec::with_capacity(10);
+    let mut b_abi: Vec<u8> = vec![0x00];
+    if trap_slot == 1 {
+        emit_log_trap(&mut b_abi, log_bytes.len());
+    } else {
+        b_abi.push(0x41);
+        push_leb_i32(&mut b_abi, GUEST_APP_ABI_VERSION as i32);
+    }
+    b_abi.push(0x0b);
+    bodies.push(b_abi);
+
+    let b_alloc: Vec<u8> = if trap_slot == 2 {
+        let mut b: Vec<u8> = vec![0x00];
+        emit_log_trap(&mut b, log_bytes.len());
+        b.push(0x0b);
+        b
+    } else {
+        let mut b: Vec<u8> = vec![0x01, 0x01, 0x7f];
+        b.extend_from_slice(&[
+            0x23, 0x00, 0x22, 0x02, 0x20, 0x00, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, 0x6a, 0x24,
+            0x00, 0x20, 0x02, 0x0b,
+        ]);
+        b
+    };
+    bodies.push(b_alloc);
+    bodies.push(vec![0x00, 0x01, 0x0b]);
+    bodies.push(vec![0x00, 0x41, 0x00, 0x0b]);
+    bodies.push(vec![0x00, 0x41, 0x00, 0x0b]);
+    bodies.push(vec![0x00, 0x42, 0x00, 0x0b]);
+
+    let mut b_render: Vec<u8> = vec![0x00];
+    if trap_slot == 0 {
+        emit_log_trap(&mut b_render, log_bytes.len());
+    } else {
+        b_render.extend_from_slice(&[0x41, 0x00]);
+    }
+    b_render.push(0x0b);
+    bodies.push(b_render);
+    bodies.push(vec![0x00, 0x41, 0x00, 0x0b]);
+    bodies.push(vec![0x00, 0x41, 0x00, 0x0b]);
+    bodies.push(vec![0x00, 0x01, 0x0b]);
+
+    let mut code_sec: Vec<u8> = Vec::new();
+    push_leb_u32(&mut code_sec, bodies.len() as u32);
+    for body in &bodies {
+        push_leb_u32(&mut code_sec, body.len() as u32);
+        code_sec.extend_from_slice(body);
+    }
+    push_wasm_section(&mut module, 10, &code_sec);
+
+    let mut data_sec: Vec<u8> = Vec::new();
+    push_leb_u32(&mut data_sec, 1);
+    push_data_segment(&mut data_sec, 0x2000, log_bytes);
+    push_wasm_section(&mut module, 11, &data_sec);
+    module
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn guest_runtime_panic_forensics_extraction_and_guest_fullscreen_exit_restore() {
+    let mut rec_file_only: PanicForensicsRecord = PanicForensicsRecord::default();
+    rec_file_only.set_message("file only panic".to_string());
+    rec_file_only.set_location_file("scene.rs".to_string());
+    let mut rec_msg_only: PanicForensicsRecord = PanicForensicsRecord::default();
+    rec_msg_only.set_message("msg only panic".to_string());
+    let rec_empty: PanicForensicsRecord = PanicForensicsRecord::default();
+    let payloads: [(&str, &str); 8] = [
+        (
+            &format!(
+                "{PANIC_FORENSICS_STDERR_PREFIX} {}",
+                to_string(&rec_file_only).expect("rec_file_only")
+            ),
+            "file only panic (scene.rs)",
+        ),
+        (
+            &format!(
+                "{PANIC_FORENSICS_STDERR_PREFIX} {}",
+                to_string(&rec_msg_only).expect("rec_msg_only")
+            ),
+            "msg only panic",
+        ),
+        (
+            &format!(
+                "{PANIC_FORENSICS_STDERR_PREFIX} {}",
+                to_string(&rec_empty).expect("rec_empty")
+            ),
+            PANIC_FORENSICS_STDERR_PREFIX,
+        ),
+        (
+            &format!(
+                "{PANIC_FORENSICS_STDERR_PREFIX} {{\"message\":\"partial boom\",\"location_file\":\"race.rs\",\"location_line\":42,\"location_col\":7}}"
+            ),
+            "partial boom (race.rs:42:7)",
+        ),
+        (
+            &format!("{PANIC_FORENSICS_STDERR_PREFIX} {{\"message\":\"partial msg\"}}"),
+            "partial msg",
+        ),
+        (
+            &format!("{PANIC_FORENSICS_STDERR_PREFIX} {{\"message\":\"\"}}"),
+            PANIC_FORENSICS_STDERR_PREFIX,
+        ),
+        (
+            &format!("{PANIC_FORENSICS_STDERR_PREFIX} {{malformed-json"),
+            "malformed-json",
+        ),
+        ("plain guest failure detail", "plain guest failure detail"),
+    ];
+    let rt_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+    let init: GuestHostInit = sample_host_init("1.0.0");
+    let mut dl: DisplayList = DisplayList::default();
+    for (payload, expected_sub) in payloads {
+        let wasm: Vec<u8> = build_panic_log_trapping_wasm(payload.as_bytes(), 0);
+        let staged: StagedGuestModule = StagedGuestModule::compile(
+            wasm,
+            "1.0.0".to_string(),
+            None,
+            None,
+            None,
+            &HashSet::new(),
+            &rt_cfg,
+        )
+        .expect("compile panic payload guest");
+        let mut rt: GuestAppRuntime = GuestAppRuntime::instantiate(
+            &staged,
+            rt_cfg.clone(),
+            Box::new(NoopGuestHostBridge::new()),
+        )
+        .expect("load panic payload guest");
+        let _: () = rt.init(&init).expect("init panic payload guest");
+        let err: GuestRuntimeError = rt
+            .render_into(Size::new(320.0, 240.0), 1.0, &mut dl)
+            .expect_err("expected render trap");
+        assert!(
+            err.to_string().contains(expected_sub),
+            "expected `{expected_sub}` in `{err}`"
+        );
+    }
+    let abi_trap_wasm: Vec<u8> = build_panic_log_trapping_wasm(b"abi-trap-log", 1);
+    let abi_staged: StagedGuestModule = StagedGuestModule::compile(
+        abi_trap_wasm,
+        "1.0.0".to_string(),
+        None,
+        None,
+        None,
+        &HashSet::new(),
+        &rt_cfg,
+    )
+    .expect("compile abi trap");
+    let abi_err: GuestRuntimeError = match GuestAppRuntime::instantiate(
+        &abi_staged,
+        rt_cfg.clone(),
+        Box::new(NoopGuestHostBridge::new()),
+    ) {
+        Ok(_) => panic!("expected abi trap"),
+        Err(err) => err,
+    };
+    assert!(abi_err.to_string().contains("abi-trap-log"));
+
+    let alloc_trap_wasm: Vec<u8> = build_panic_log_trapping_wasm(b"alloc-trap-log", 2);
+    let alloc_staged: StagedGuestModule = StagedGuestModule::compile(
+        alloc_trap_wasm,
+        "1.0.0".to_string(),
+        None,
+        None,
+        None,
+        &HashSet::new(),
+        &rt_cfg,
+    )
+    .expect("compile alloc trap");
+    let alloc_err: GuestRuntimeError = match GuestAppRuntime::instantiate(
+        &alloc_staged,
+        rt_cfg.clone(),
+        Box::new(NoopGuestHostBridge::new()),
+    ) {
+        Ok(_) => panic!("expected alloc trap"),
+        Err(err) => err,
+    };
+    assert!(alloc_err.to_string().contains("alloc-trap-log"));
+
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("guest fullscreen restore app");
+    let mgr: Rc<RefCell<GuestHotSwapManager>> =
+        Rc::new(RefCell::new(GuestHotSwapManager::new(rt_cfg)));
+    app.enable_guest_hot_swap(Rc::clone(&mgr));
+    let trap_render_wasm: Vec<u8> = build_panic_log_trapping_wasm(b"exit-fullscreen-trap", 0);
+    mgr.borrow_mut()
+        .load_initial(
+            trap_render_wasm,
+            "1.0.0".to_string(),
+            None,
+            None,
+            &init,
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("load trapping guest");
+    app.set_guest_immersive_fullscreen(true);
+    app.get_mut_window_state()
+        .set_fullscreen(FullscreenMode::Borderless);
+    let _: FrameStats = app
+        .step_frame()
+        .expect("trapping guest falls back to native and restores windowed mode");
+    assert!(!app.is_guest_hot_swap_active());
+    assert!(!app.get_guest_immersive_fullscreen());
+    assert_eq!(
+        app.get_window_state().get_fullscreen(),
+        FullscreenMode::Windowed
+    );
 }

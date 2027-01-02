@@ -280,6 +280,7 @@ pub(crate) const VSCODE_KEY_ICON_THEME: &str = "workbench.iconTheme";
 pub(crate) const VSCODE_KEY_COLOR_THEME: &str = "workbench.colorTheme";
 
 /// JSON key `contributes`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VSCODE_KEY_CONTRIBUTES: &str = "contributes";
 
 /// JSON key `iconThemes`.
@@ -290,16 +291,8 @@ pub(crate) const VSCODE_KEY_ICON_THEMES: &str = "iconThemes";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VSCODE_KEY_THEMES: &str = "themes";
 
-/// JSON key `languages`.
-pub(crate) const VSCODE_KEY_LANGUAGES: &str = "languages";
-
-/// JSON key `extensions`.
-pub(crate) const VSCODE_KEY_EXTENSIONS: &str = "extensions";
-
-/// JSON key `filenames`.
-pub(crate) const VSCODE_KEY_FILENAMES: &str = "filenames";
-
 /// JSON key `id`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VSCODE_KEY_ID: &str = "id";
 
 /// JSON key `label`.
@@ -316,45 +309,6 @@ pub(crate) const VSCODE_KEY_PATH: &str = "path";
 
 /// JSON key `colors`.
 pub(crate) const VSCODE_KEY_COLORS: &str = "colors";
-
-/// JSON key `iconDefinitions`.
-pub(crate) const VSCODE_KEY_ICON_DEFS: &str = "iconDefinitions";
-
-/// JSON key `iconPath`.
-pub(crate) const VSCODE_KEY_ICON_PATH: &str = "iconPath";
-
-/// JSON key `file`.
-pub(crate) const VSCODE_KEY_FILE: &str = "file";
-
-/// JSON key `folder`.
-pub(crate) const VSCODE_KEY_FOLDER: &str = "folder";
-
-/// JSON key `folderExpanded`.
-pub(crate) const VSCODE_KEY_FOLDER_EXPANDED: &str = "folderExpanded";
-
-/// JSON key `rootFolder`.
-pub(crate) const VSCODE_KEY_ROOT_FOLDER: &str = "rootFolder";
-
-/// JSON key `rootFolderExpanded`.
-pub(crate) const VSCODE_KEY_ROOT_FOLDER_EXPANDED: &str = "rootFolderExpanded";
-
-/// JSON key `folderNames`.
-pub(crate) const VSCODE_KEY_FOLDER_NAMES: &str = "folderNames";
-
-/// JSON key `folderNamesExpanded`.
-pub(crate) const VSCODE_KEY_FOLDER_NAMES_EXPANDED: &str = "folderNamesExpanded";
-
-/// JSON key `fileExtensions`.
-pub(crate) const VSCODE_KEY_FILE_EXTENSIONS: &str = "fileExtensions";
-
-/// JSON key `fileNames`.
-pub(crate) const VSCODE_KEY_FILE_NAMES: &str = "fileNames";
-
-/// JSON key `languageIds`.
-pub(crate) const VSCODE_KEY_LANGUAGE_IDS: &str = "languageIds";
-
-/// JSON key `light`.
-pub(crate) const VSCODE_KEY_LIGHT: &str = "light";
 
 /// VS Code `uiTheme` identifier for light themes (`vs`).
 #[cfg(not(target_arch = "wasm32"))]
@@ -570,3 +524,38 @@ pub(crate) const PORCELAIN_ADDED: u8 = b'A';
 pub(crate) const PORCELAIN_DELETED: u8 = b'D';
 pub(crate) const PORCELAIN_RENAMED: u8 = b'R';
 pub(crate) const PORCELAIN_MODIFIED: u8 = b'M';
+
+/// Maximum physical icon raster size under `guest-wasm` keeping inline SVG rasterization fast.
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+pub(crate) const VSCODE_EXPLORER_ICON_GUEST_MAX_RASTER_PX: u32 = 32;
+
+/// Semantic vector folder name-to-RGB color pairs used by crisp zero-zlib vector explorer glyphs.
+pub(crate) const VSCODE_SEMANTIC_DIR_COLORS: [(&str, u32); 6] = [
+    ("src", 0x38BDF8),
+    ("tests", 0x34D399),
+    ("docs", 0x60A5FA),
+    ("assets", 0xF472B6),
+    (".github", 0xA78BFA),
+    ("scripts", 0xFBBF24),
+];
+
+/// Semantic vector file extension-to-RGB color pairs used by crisp zero-zlib vector explorer glyphs.
+pub(crate) const VSCODE_SEMANTIC_EXT_COLORS: [(&str, u32); 14] = [
+    ("rs", 0xEA580C),
+    ("toml", 0xD97706),
+    ("lock", 0x92400E),
+    ("ts", 0x3178C6),
+    ("tsx", 0x3178C6),
+    ("js", 0xEAB308),
+    ("json", 0xF59E0B),
+    ("md", 0x38BDF8),
+    ("html", 0xF97316),
+    ("css", 0x06B6D4),
+    ("yml", 0xEC4899),
+    ("yaml", 0xEC4899),
+    ("sql", 0x8B5CF6),
+    ("py", 0x22C55E),
+];
+
+/// Default semantic folder vector tint RGB (`#60A5FA`) when no named folder override matches.
+pub(crate) const VSCODE_SEMANTIC_DEFAULT_DIR_RGB: u32 = 0x60A5FA;

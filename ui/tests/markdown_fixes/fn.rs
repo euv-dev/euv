@@ -4929,7 +4929,24 @@ fn markdown_code_block_live_theme_switch_updates_inline_preview_and_fullscreen_c
             let modal_header: NodeId = modal_children[0];
             let modal_divider: NodeId = modal_children[1];
             let modal_header_children: Vec<NodeId> = tree.children_vec(modal_header);
-            let modal_dots: Vec<NodeId> = tree.children_vec(modal_header_children[0]);
+            let modal_left_children: Vec<NodeId> = tree.children_vec(modal_header_children[0]);
+            let modal_dots: Vec<NodeId> = tree.children_vec(modal_left_children[0]);
+            let modal_right_children: Vec<NodeId> = tree.children_vec(modal_header_children[1]);
+            let modal_badges_ok: bool = modal_left_children.len() >= 3
+                && !modal_right_children.is_empty()
+                && [
+                    modal_left_children[1],
+                    modal_left_children[2],
+                    modal_right_children[0],
+                ]
+                .into_iter()
+                .all(|badge_id: NodeId| {
+                    tree.get_node(badge_id).is_some_and(|node: &SceneNode| {
+                        let paint: PaintStyle = node.style_ref().get_paint();
+                        paint.background_color() == Some(dark_action.get_bg())
+                            && paint.get_border().get_color() == dark_action.get_border()
+                    })
+                });
             let modal_ok: bool = tree.get_node(modal).is_some_and(|node: &SceneNode| {
                 node.style_ref().get_paint().background_color() == Some(dark_eva.get_background())
             }) && tree.get_node(modal_header).is_some_and(
@@ -4941,7 +4958,8 @@ fn markdown_code_block_live_theme_switch_updates_inline_preview_and_fullscreen_c
                     node.style_ref().get_paint().background_color()
                         == Some(dark.get_palette().get_border())
                 },
-            ) && modal_dots.len() == 3
+            ) && modal_badges_ok
+                && modal_dots.len() == 3
                 && tree
                     .get_node(modal_dots[0])
                     .is_some_and(|node: &SceneNode| {

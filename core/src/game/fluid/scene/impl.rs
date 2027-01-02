@@ -31,7 +31,11 @@ impl GyroLiquidSceneState {
         let snapshots: DoubleBufferedSnapshot<FluidSimSnapshot> =
             DoubleBufferedSnapshot::new(init_snap);
         let renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
-        let frame_pool: RenderBufferPool = RenderBufferPool::with_capacity(FLUID_SCENE_POOL_SLOTS);
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        let pool_slots: usize = FLUID_SCENE_POOL_SLOTS.min(2);
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        let pool_slots: usize = FLUID_SCENE_POOL_SLOTS;
+        let frame_pool: RenderBufferPool = RenderBufferPool::with_capacity(pool_slots);
         let mut state: Self = Self {
             solver,
             snapshots,
@@ -641,6 +645,20 @@ impl GameScene for GyroLiquidGameScene {
             LiquidOpticalRenderer::resolve_render_dimensions_with_scale(
                 raw_phys_w, raw_phys_h, res_scale,
             );
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        let (target_phys_w, target_phys_h): (u32, u32) = if !ctx.is_direct_gpu_active() {
+            let max_w: f32 = 320.0;
+            let max_h: f32 = 180.0;
+            let fit: f32 = (max_w / (target_phys_w.max(1) as f32))
+                .min(max_h / (target_phys_h.max(1) as f32))
+                .min(1.0);
+            (
+                ((target_phys_w as f32) * fit).round().clamp(32.0, max_w) as u32,
+                ((target_phys_h as f32) * fit).round().clamp(32.0, max_h) as u32,
+            )
+        } else {
+            (target_phys_w, target_phys_h)
+        };
         node_style.set_last_viewport_bounds(bounds);
         if node_style
             .get_mut_solver()

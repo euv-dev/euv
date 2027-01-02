@@ -2587,7 +2587,13 @@ impl EuvNavigationMenu {
             },
             ([NodeId::default(); 4], Vec::new()),
         );
-        attach_floating_portal_close_keys(&mut ctx, panel_open, &[trigger_row_id, panel_id]);
+        let mut close_targets: Vec<NodeId> = Vec::with_capacity(bound_tabs.len() + 2);
+        close_targets.push(trigger_row_id);
+        close_targets.push(panel_id);
+        for (tab_id, _, _) in bound_tabs.iter() {
+            close_targets.push(*tab_id);
+        }
+        attach_floating_portal_close_keys(&mut ctx, panel_open, close_targets.as_slice());
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let scene_eff: SceneHandle = scene.clone();
@@ -3198,10 +3204,20 @@ impl EuvTrace {
                 let bar_bg: Color = palette
                     .surface(tone_to_surface_role(span.get_tone()))
                     .get_bg();
-                let offset_clamped: f32 = span.get_offset_frac().clamp(0.0, 0.9);
+                let raw_offset: f32 = span.get_offset_frac();
+                let offset_clamped: f32 = if raw_offset.is_nan() {
+                    0.0
+                } else {
+                    raw_offset.clamp(0.0, 0.9)
+                };
                 let max_w: f32 = (1.0 - offset_clamped).max(0.05);
                 let left_pct: f32 = offset_clamped * 100.0;
-                let bar_pct: f32 = span.get_width_frac().clamp(0.05, max_w) * 100.0;
+                let raw_width: f32 = span.get_width_frac();
+                let bar_pct: f32 = if raw_width.is_nan() {
+                    0.05
+                } else {
+                    raw_width.clamp(0.05, max_w)
+                } * 100.0;
                 (
                     span.get_name().clone(),
                     span.get_duration_ms(),

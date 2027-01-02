@@ -57,6 +57,9 @@ QUICK = {
         "tests::showcase::e2e::r#fn::twitter_bottom_nav_swipe_routing_live_fps_drawer_drag_and_dropdown_width_work",
         "tests::showcase::platform_web::r#fn::showcase_history_back_forward_updates_ui_and_clears_overlays_and_fullscreen",
         "tests::showcase::e2e::r#fn::compact_route_menu_theme_scroll_focus_and_resize_regression_flow",
+        "tests::fullscreen_verification::r#fn::fullscreen_enter_realistic_close_and_os_parity_across_routes_normal_and_reduced_motion",
+        "tests::showcase::fullscreen_parity::r#fn::all_showcase_fullscreen_pages_share_unified_icon_only_buttons_across_themes_and_viewports",
+        "tests::error_boundary::r#fn::showcase_updater_phases_actions_topbar_click_and_fallback_route",
     ),
     "euv_ui": (
         "tests::chrome_policy::r#fn::router_route_switch_clears_text_input_focus_and_hides_ime",
@@ -103,6 +106,8 @@ QUICK = {
         "tests::verify_protocol::r#fn::headless_verify_protocol_all_suites_pass_truthfully_under_ten_seconds",
         "tests::verify_protocol::r#fn::independent_visual_reference_matches_live_probe_and_reports_metrics",
         "tests::e2e::r#fn::all_14_platforms_ai_protocol_introspection_actions_uri_and_ui_parity_pass",
+        "tests::anomaly::r#fn::fullscreen_state_parity_catches_desync_and_passes_matched_portal_and_window_state",
+        "tests::anomaly::r#fn::occluded_portal_control_and_realistic_click_catch_occluder_and_pass_clear_button",
     ),
 }
 MATRIX = {
@@ -155,8 +160,10 @@ MATRIX = {
         "tests::showcase::e2e::r#fn::showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables",
         "tests::showcase::e2e::r#fn::showcase_wide_native_mobile_and_web_chrome_auto_hide_contract",
         "tests::showcase::e2e::r#fn::ui_anomaly_auditor_passes_all_23_routes_light_dark_desktop_mobile_and_dynamic_states",
-        "tests::showcase::fullscreen_parity::r#fn::all_showcase_fullscreen_pages_share_unified_icon_only_buttons_across_themes_and_viewports",
+        "tests::fullscreen_verification::r#fn::static_fullscreen_modals_settle_idle_without_continuous_dirty_frames_or_excessive_blur",
         "tests::showcase::fullscreen_parity::r#fn::inline_game_routes_anchor_fullscreen_button_inside_viewport_and_clear_stale_input_focus",
+        "tests::error_boundary::r#fn::showcase_updater_hides_downloads_when_up_to_date_and_reuses_ready_installer",
+        "tests::error_boundary::r#fn::showcase_wasm_hot_update_restores_persisted_module_and_routes_slot_interact",
         "tests::showcase::redesign::r#fn::all_26_pages_and_mixed_cjk_english_symbols_hidpi_2x_painted_text_zero_overlap",
         "tests::showcase::redesign::r#fn::all_26_pages_four_viewports_light_dark_ui_consistency_and_anomaly_audit",
         "tests::showcase::redesign::r#fn::redesign_all_routes_mount_cleanly_with_zero_overflow_across_viewports",
@@ -200,6 +207,9 @@ MATRIX = {
         "tests::verify_protocol::r#fn::live_verify_protocol_preserves_caller_signals_effects_and_scopes",
         "tests::verify_protocol::r#fn::live_verify_request_config_honors_viewports_and_fail_fast",
         "tests::verify_protocol::r#fn::steady_state_alloc_delta_is_zero_without_new_allocations",
+        "tests::anomaly::r#fn::excessive_backdrop_blur_inspects_portal_slice_and_flags_large_overlay_blur_only",
+        "tests::anomaly::r#fn::audit_idle_settle_flags_continuous_dirty_frames_and_passes_static_surface",
+        "tests::verify_protocol::r#fn::verify_protocol_fullscreen_metrics_catch_injected_parity_blur_and_idle_regressions",
     ),
 }
 

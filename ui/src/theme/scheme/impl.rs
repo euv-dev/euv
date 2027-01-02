@@ -126,6 +126,11 @@ impl DesignScheme {
     pub fn register_custom(spec: CustomDesignScheme) -> Self {
         let lock: &RwLock<CustomSchemeRegistry> =
             CUSTOM_DESIGN_SCHEMES.get_or_init(|| RwLock::new(CustomSchemeRegistry::default()));
+        #[cfg(target_arch = "wasm32")]
+        let Ok(mut guard) = lock.try_write() else {
+            return Self::Custom(1);
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let Ok(mut guard) = lock.write() else {
             return Self::Custom(1);
         };
@@ -155,6 +160,11 @@ impl DesignScheme {
         let Some(lock) = CUSTOM_DESIGN_SCHEMES.get() else {
             return false;
         };
+        #[cfg(target_arch = "wasm32")]
+        let Ok(mut guard) = lock.try_write() else {
+            return false;
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let Ok(mut guard) = lock.write() else {
             return false;
         };
@@ -178,6 +188,9 @@ impl DesignScheme {
     #[must_use]
     pub fn custom_spec(id: u16) -> Option<CustomDesignScheme> {
         let lock: &RwLock<CustomSchemeRegistry> = CUSTOM_DESIGN_SCHEMES.get()?;
+        #[cfg(target_arch = "wasm32")]
+        let guard: RwLockReadGuard<'_, CustomSchemeRegistry> = lock.try_read().ok()?;
+        #[cfg(not(target_arch = "wasm32"))]
         let guard: RwLockReadGuard<'_, CustomSchemeRegistry> = lock.read().ok()?;
         guard.get_entries().get(&id).cloned()
     }

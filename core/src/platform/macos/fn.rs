@@ -2971,8 +2971,13 @@ pub(crate) fn macos_translate_single_event(
             macos_point_inside_content_bounds(ui_x, ui_y, logical_w, logical_h);
         match ev_type {
             NS_EVENT_LEFT_MOUSE_DOWN => {
+                let win_ptr: *mut c_void = ns_window as *mut c_void;
+                let is_key_targeted: bool = ev_win == ns_window
+                    && !win_ptr.is_null()
+                    && objc_send_bool0(win_ptr, objc_sel(OBJC_SEL_IS_KEY_WINDOW));
                 let unoccluded: bool = inside_content
-                    && macos_window_is_unoccluded_at_window_point(ns_window as *mut c_void, loc);
+                    && (is_key_targeted
+                        || macos_window_is_unoccluded_at_window_point(win_ptr, loc));
                 if unoccluded {
                     if let Some(rec) = windows.get_mut(&wid) {
                         rec.set_pointer_inside(true);
@@ -4640,6 +4645,65 @@ pub(crate) fn macos_apply_window_background_color(
     }
 }
 
+/// Objective-C callback returning `YES` (`1`) so borderless `EuvNativeWindow` instances always retain key and main window eligibility.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Objective-C `EuvNativeWindow` receiver.
+/// - `*mut c_void` - Objective-C selector (`canBecomeKeyWindow` or `canBecomeMainWindow`).
+///
+/// # Returns
+///
+/// - `i8` - Always `1` (`YES`).
+unsafe extern "C" fn macos_native_window_yes(_self: *mut c_void, _cmd: *mut c_void) -> i8 {
+    1
+}
+
+/// Registers (once per process) and returns the custom `EuvNativeWindow` Objective-C `Class` subclassing `NSWindow` with `canBecomeKeyWindow` and `canBecomeMainWindow` returning `YES`.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Registered `EuvNativeWindow` `Class` pointer, falling back to `NSWindow` if dynamic class registration fails.
+pub(crate) fn macos_native_window_class() -> *mut c_void {
+    let addr: usize = *MACOS_NATIVE_WINDOW_CLASS.get_or_init(|| {
+        let existing: *mut c_void = objc_class(OBJC_CLS_EUV_NATIVE_WINDOW);
+        if !existing.is_null() {
+            return existing as usize;
+        }
+        let super_cls: *mut c_void = objc_class(OBJC_CLS_NS_WINDOW);
+        if super_cls.is_null() {
+            return 0;
+        }
+        // SAFETY: Registers `EuvNativeWindow : NSWindow` once per process with exact `BOOL (id, SEL)` method signatures.
+        unsafe {
+            let cls: *mut c_void = objc_allocateClassPair(
+                super_cls,
+                OBJC_CLS_EUV_NATIVE_WINDOW.as_ptr().cast::<c_char>(),
+                0,
+            );
+            if cls.is_null() {
+                return super_cls as usize;
+            }
+            let enc: *const c_char = OBJC_ENC_BOOL_ID_SEL.as_ptr().cast::<c_char>();
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_CAN_BECOME_KEY_WINDOW),
+                macos_native_window_yes as *const c_void,
+                enc,
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_CAN_BECOME_MAIN_WINDOW),
+                macos_native_window_yes as *const c_void,
+                enc,
+            );
+            objc_registerClassPair(cls);
+            cls as usize
+        }
+    });
+    addr as *mut c_void
+}
+
 /// Creates a native `NSWindow` with an attached `CAMetalLayer` directly via AppKit + QuartzCore FFI.
 ///
 /// # Arguments
@@ -4660,7 +4724,7 @@ pub(crate) fn macos_create_native_window(
         objc_send_void_isize(app, objc_sel(OBJC_SEL_SET_ACTIVATION_POLICY), 0);
         let _: *mut c_void = objc_send_ptr0(app, objc_sel(OBJC_SEL_FINISH_LAUNCHING));
     }
-    let win_cls: *mut c_void = objc_class(OBJC_CLS_NS_WINDOW);
+    let win_cls: *mut c_void = macos_native_window_class();
     if win_cls.is_null() {
         return Err(PlatformError::InitializationFailed(
             ERR_MACOS_APPKIT_MISSING.to_string(),
@@ -5194,6 +5258,96 @@ pub(crate) fn macos_objc_rect(_receiver: *mut c_void, _sel: *mut c_void) -> Opti
     None
 }
 
+/// Queries an `NSEdgeInsets` property (`top, left, bottom, right`) on arm64 macOS via `objc_msgSend`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Objective-C receiver (`NSScreen*`).
+/// - `*mut c_void` - Objective-C selector returning `NSEdgeInsets`.
+///
+/// # Returns
+///
+/// - `(f64, f64, f64, f64)` - Tuple `(top, left, bottom, right)` in logical points.
+#[cfg(target_arch = "aarch64")]
+#[must_use]
+fn macos_objc_edge_insets(receiver: *mut c_void, sel: *mut c_void) -> (f64, f64, f64, f64) {
+    if receiver.is_null() || sel.is_null() {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
+    // SAFETY: On arm64 macOS, 4-`f64` HFA (`NSEdgeInsets`) shares exact ABI layout with `CgRect` in `d0..d3`.
+    let raw: CgRect = unsafe {
+        let func: unsafe extern "C" fn(*mut c_void, *mut c_void) -> CgRect =
+            transmute(objc_msgSend as *const ());
+        func(receiver, sel)
+    };
+    (raw.origin.x, raw.origin.y, raw.size.width, raw.size.height)
+}
+
+/// Queries an `NSEdgeInsets` property (`top, left, bottom, right`) on x86_64 macOS via `objc_msgSend_stret`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Objective-C receiver (`NSScreen*`).
+/// - `*mut c_void` - Objective-C selector returning `NSEdgeInsets`.
+///
+/// # Returns
+///
+/// - `(f64, f64, f64, f64)` - Tuple `(top, left, bottom, right)` in logical points.
+#[cfg(target_arch = "x86_64")]
+#[must_use]
+fn macos_objc_edge_insets(receiver: *mut c_void, sel: *mut c_void) -> (f64, f64, f64, f64) {
+    if receiver.is_null() || sel.is_null() {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
+    let mut raw: CgRect = CgRect::default();
+    // SAFETY: On x86_64 macOS, 32-byte `NSEdgeInsets` uses `objc_msgSend_stret` identically to `CgRect`.
+    unsafe {
+        let func: unsafe extern "C" fn(*mut CgRect, *mut c_void, *mut c_void) =
+            transmute(objc_msgSend_stret as *const ());
+        func(&mut raw, receiver, sel);
+    }
+    (raw.origin.x, raw.origin.y, raw.size.width, raw.size.height)
+}
+
+/// Fallback `NSEdgeInsets` query on unsupported macOS architectures.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Unused receiver.
+/// - `*mut c_void` - Unused selector.
+///
+/// # Returns
+///
+/// - `(f64, f64, f64, f64)` - Always zero insets.
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+#[must_use]
+fn macos_objc_edge_insets(_receiver: *mut c_void, _sel: *mut c_void) -> (f64, f64, f64, f64) {
+    (0.0, 0.0, 0.0, 0.0)
+}
+
+/// Resolves the `NSScreen*` containing `ns_window`, falling back to `NSScreen.mainScreen`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Target `NSWindow*` pointer.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Resolved `NSScreen*` pointer, or null when unavailable.
+#[must_use]
+fn macos_screen_for_window(ns_window: *mut c_void) -> *mut c_void {
+    let mut screen: *mut c_void = if ns_window.is_null() {
+        null_mut()
+    } else {
+        objc_send_ptr0(ns_window, objc_sel(OBJC_SEL_SCREEN))
+    };
+    if screen.is_null() {
+        let screen_cls: *mut c_void = objc_class(OBJC_CLS_NS_SCREEN);
+        screen = objc_send_ptr0(screen_cls, objc_sel(OBJC_SEL_MAIN_SCREEN));
+    }
+    screen
+}
+
 /// Resolves the full screen `CgRect` (`NSScreen.frame`) containing `ns_window`, falling back to `NSScreen.mainScreen`.
 ///
 /// # Arguments
@@ -5205,16 +5359,61 @@ pub(crate) fn macos_objc_rect(_receiver: *mut c_void, _sel: *mut c_void) -> Opti
 /// - `Option<CgRect>` - Active screen frame in global AppKit coordinates.
 #[must_use]
 pub(crate) fn macos_screen_frame_for_window(ns_window: *mut c_void) -> Option<CgRect> {
-    let mut screen: *mut c_void = if ns_window.is_null() {
-        null_mut()
-    } else {
-        objc_send_ptr0(ns_window, objc_sel(OBJC_SEL_SCREEN))
-    };
-    if screen.is_null() {
-        let screen_cls: *mut c_void = objc_class(OBJC_CLS_NS_SCREEN);
-        screen = objc_send_ptr0(screen_cls, objc_sel(OBJC_SEL_MAIN_SCREEN));
-    }
+    let screen: *mut c_void = macos_screen_for_window(ns_window);
     macos_objc_rect(screen, objc_sel(OBJC_SEL_FRAME))
+}
+
+/// Resolves macOS fullscreen `SafeAreaInsets` combining hardware notch `NSScreen.safeAreaInsets`, menu-bar clearance (`frame` minus `visibleFrame`), and `MACOS_FULLSCREEN_MIN_TOP_INSET` so fullscreen headers and exit controls stay safely below the notch and auto-hide menu bar.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Target `NSWindow*` pointer.
+///
+/// # Returns
+///
+/// - `SafeAreaInsets` - Fullscreen safe-area clearance in logical points.
+#[must_use]
+pub(crate) fn macos_fullscreen_safe_area_for_window(ns_window: *mut c_void) -> SafeAreaInsets {
+    let screen: *mut c_void = macos_screen_for_window(ns_window);
+    let mut safe_top: f32 = 0.0;
+    let mut safe_left: f32 = 0.0;
+    let mut safe_bottom: f32 = 0.0;
+    let mut safe_right: f32 = 0.0;
+    if !screen.is_null() {
+        let safe_sel: *mut c_void = objc_sel(OBJC_SEL_SAFE_AREA_INSETS);
+        if objc_responds_to(screen, safe_sel) {
+            let (top, left, bottom, right): (f64, f64, f64, f64) =
+                macos_objc_edge_insets(screen, safe_sel);
+            if top.is_finite() {
+                safe_top = safe_top.max(top.max(0.0) as f32);
+            }
+            if left.is_finite() {
+                safe_left = left.max(0.0) as f32;
+            }
+            if bottom.is_finite() {
+                safe_bottom = bottom.max(0.0) as f32;
+            }
+            if right.is_finite() {
+                safe_right = right.max(0.0) as f32;
+            }
+        }
+        if let (Some(full_frame), Some(vis_frame)) = (
+            macos_objc_rect(screen, objc_sel(OBJC_SEL_FRAME)),
+            macos_objc_rect(screen, objc_sel(OBJC_SEL_VISIBLE_FRAME)),
+        ) {
+            let top_bar_h: f64 = (full_frame.origin.y + full_frame.size.height)
+                - (vis_frame.origin.y + vis_frame.size.height);
+            if top_bar_h.is_finite() && top_bar_h > 0.0 {
+                safe_top = safe_top.max(top_bar_h as f32);
+            }
+        }
+    }
+    SafeAreaInsets::new(
+        safe_top.max(MACOS_FULLSCREEN_MIN_TOP_INSET),
+        safe_right,
+        safe_bottom,
+        safe_left,
+    )
 }
 
 /// Immediately sets `ns_window`'s outer frame via `-[NSWindow setFrame:display:]` without AppKit Space-transition latency.

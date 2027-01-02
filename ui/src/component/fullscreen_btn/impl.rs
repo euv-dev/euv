@@ -335,7 +335,14 @@ impl EuvFullscreenButton {
                 {
                     fg = ov.get_text().get_color();
                 }
-                draw_fullscreen_icon(active_mode, bounds, display_list, fg);
+                match active_mode {
+                    EuvFullscreenButtonMode::Enter => {
+                        draw_fullscreen_expand_icon(bounds, display_list, fg);
+                    }
+                    EuvFullscreenButtonMode::Exit => {
+                        draw_fullscreen_close_icon(bounds, display_list, fg);
+                    }
+                }
             },
         ));
         let icon_canvas: NodeId = tree.create_canvas_with_caching(
@@ -344,6 +351,31 @@ impl EuvFullscreenButton {
             paint_icon,
         );
         tree.append_child(btn_node, icon_canvas);
+        let exit_label_node: Option<NodeId> =
+            if matches!(init_mode, EuvFullscreenButtonMode::Exit) || reactive_mode {
+                let init_exit_surf: SurfaceColors = resolve_fullscreen_button_surface(
+                    init_tok.get_palette(),
+                    EuvFullscreenButtonMode::Exit,
+                    false,
+                    false,
+                );
+                let mut lbl_st: Style = style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Text::Size(Length::Number(13.0))
+                    Text::Weight(FontWeight::SemiBold)
+                    Text::Color(init_exit_surf.get_fg())
+                    Text::Overflow(TextOverflow::Clip)
+                    Text::SelectMode(TextSelectMode::None)
+                };
+                if matches!(init_mode, EuvFullscreenButtonMode::Enter) {
+                    let _: &mut LayoutStyle = lbl_st.get_mut_layout().set_display(Display::None);
+                }
+                let lbl_id: NodeId = tree.create_text(FULLSCREEN_EXIT_BTN_TEXT.to_string(), lbl_st);
+                tree.append_child(btn_node, lbl_id);
+                Some(lbl_id)
+            } else {
+                None
+            };
         let hovered_sig: Signal<bool> = Signal::new(false);
         let pressed_sig: Signal<bool> = Signal::new(false);
         let click_action: EventHandler = {
@@ -456,8 +488,9 @@ impl EuvFullscreenButton {
                 let hidden_changed: bool = prev_hidden_cell.replace(is_hidden) != is_hidden;
                 let live_p: ThemePalette = live_tok.get_palette();
                 let live_g: ThemeGeometry = live_tok.get_geometry();
-                let next_surface: SurfaceColors =
-                    resolve_fullscreen_button_surface(live_p, active_mode, is_hovered, is_pressed);
+                let next_style: Style =
+                    fullscreen_button_base_style(live_tok, active_mode, is_hovered, is_pressed)
+                        .with_overrides(style_override);
                 let next_hover_paint: PaintStyle =
                     fullscreen_button_base_style(live_tok, active_mode, true, false)
                         .with_overrides(style_override)
@@ -471,42 +504,20 @@ impl EuvFullscreenButton {
                 } else {
                     None
                 };
+                let next_surface: SurfaceColors =
+                    resolve_fullscreen_button_surface(live_p, active_mode, is_hovered, is_pressed);
+                let _: ThemeGeometry = live_g;
                 scene.with_write(
                     |scene_tree: &mut SceneTree| {
                         if let Some(node) = scene_tree.get_node_mut(btn_node) {
                             let st: &mut Style = node.get_mut_style();
-                            let _: &mut PaintStyle = st
-                                .get_mut_paint()
-                                .set_background(Some(next_surface.get_bg()))
-                                .set_border(Border::new(
-                                    live_g.get_border_width(),
-                                    next_surface.get_border(),
-                                ))
-                                .set_radius(CornerRadius::all(live_g.get_radius_sm()));
-                            EuvPartStyles::reapply_paint_overrides(
-                                st.get_mut_paint(),
-                                style_override,
-                            );
-                            if theme_changed {
-                                let btn_sz: f32 = live_g.get_control_sm();
-                                let _: &mut LayoutStyle = st
-                                    .get_mut_layout()
-                                    .set_width(Length::Number(btn_sz))
-                                    .set_height(Length::Number(btn_sz));
-                                if let Some(ov) = style_override {
-                                    let ov_l: LayoutStyle = ov.get_layout();
-                                    let dl: LayoutStyle = LayoutStyle::default();
-                                    if ov_l.get_width() != dl.get_width() {
-                                        let _: &mut LayoutStyle =
-                                            st.get_mut_layout().set_width(ov_l.get_width());
-                                    }
-                                    if ov_l.get_height() != dl.get_height() {
-                                        let _: &mut LayoutStyle =
-                                            st.get_mut_layout().set_height(ov_l.get_height());
-                                    }
-                                }
+                            let next_paint: PaintStyle = next_style.get_paint();
+                            *st.get_mut_paint() = next_paint;
+                            if theme_changed || mode_changed {
+                                let next_layout: LayoutStyle = next_style.get_layout();
+                                *st.get_mut_layout() = next_layout;
                             }
-                            if hidden_changed {
+                            if hidden_changed || is_hidden {
                                 let next_display: Display = if is_hidden {
                                     Display::None
                                 } else {
@@ -519,12 +530,28 @@ impl EuvFullscreenButton {
                             if let Some(props) = next_a11y {
                                 let _: &mut SceneNode = node.set_a11y(Some(props));
                             }
-                            let dirty_flags: u16 = if theme_changed || hidden_changed {
+                            let layout_dirty: bool = theme_changed || hidden_changed;
+                            let dirty_flags: u16 = if layout_dirty || mode_changed {
                                 DIRTY_LAYOUT | DIRTY_PAINT
                             } else {
                                 DIRTY_PAINT
                             };
                             scene_tree.mark_dirty(btn_node, dirty_flags);
+                        }
+                        if let Some(lbl_id) = exit_label_node
+                            && (theme_changed || mode_changed)
+                            && let Some(lbl_node) = scene_tree.get_node_mut(lbl_id)
+                        {
+                            let next_lbl_display: Display = match active_mode {
+                                EuvFullscreenButtonMode::Enter => Display::None,
+                                EuvFullscreenButtonMode::Exit => Display::Flex,
+                            };
+                            let lbl_st: &mut Style = lbl_node.get_mut_style();
+                            let _: &mut LayoutStyle =
+                                lbl_st.get_mut_layout().set_display(next_lbl_display);
+                            let _: &mut TextStyle =
+                                lbl_st.get_mut_text().set_color(next_surface.get_fg());
+                            scene_tree.mark_dirty(lbl_id, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
                         if theme_changed || mode_changed {
                             scene_tree.mark_dirty(icon_canvas, DIRTY_PAINT);
@@ -534,7 +561,11 @@ impl EuvFullscreenButton {
                 );
             })
         });
-        mark_theme_owned(tree, &[btn_node, icon_canvas]);
+        if let Some(lbl_id) = exit_label_node {
+            mark_theme_owned(tree, &[btn_node, icon_canvas, lbl_id]);
+        } else {
+            mark_theme_owned(tree, &[btn_node, icon_canvas]);
+        }
         tree.attach_scope(btn_node, scope);
         btn_node
     }
@@ -583,6 +614,17 @@ impl EuvFullscreenButton {
     /// - `Color` - Foreground stroke and bracket fill color.
     pub fn draw_collapse_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
         draw_fullscreen_collapse_icon(bounds, display_list, color)
+    }
+
+    /// Renders a crisp, optically centered vector close (`✕`) icon inside `bounds` for prominent fullscreen exit pill buttons.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Target logical canvas bounding box.
+    /// - `&mut DisplayList` - Destination draw command list.
+    /// - `Color` - Foreground stroke color.
+    pub fn draw_close_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
+        draw_fullscreen_close_icon(bounds, display_list, color)
     }
 
     /// Renders either the expand or collapse fullscreen vector icon selected by `mode`.

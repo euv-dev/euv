@@ -15,9 +15,12 @@ pub struct VerifyAllocGuard {
     pub(crate) start_allocs: u64,
 }
 
-/// Panic-safe atomic spin-lock guard serializing in-process headless verify runs without lock poisoning.
+/// Panic-safe blocking mutex guard serializing in-process headless verify runs without CPU starvation or lock poisoning.
 #[derive(Debug)]
-pub(crate) struct VerifyRunLockGuard;
+pub(crate) struct VerifyRunLockGuard {
+    /// Held process-wide mutex guard released automatically on drop.
+    pub(crate) _guard: MutexGuard<'static, ()>,
+}
 
 /// Structured machine-readable failure record emitted whenever a verification gate or baseline threshold fails.
 #[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
@@ -96,6 +99,12 @@ pub struct InteractionLogicSuiteReport {
     pub(crate) boost_3d_dropout_count: MeasuredValue<u64>,
     /// Count of wall-stuck, zero-progress, or non-finite NPC traffic vehicles in 3D simulation.
     pub(crate) npc_3d_deadlock_count: MeasuredValue<u64>,
+    /// Count of fullscreen OS/Context/portal state parity violations across open and close transitions.
+    #[serde(default = "default_unobservable_suite_skipped_u64")]
+    pub(crate) fullscreen_parity_violations: MeasuredValue<u64>,
+    /// Count of failed realistic multi-frame clicks on fullscreen close/exit controls.
+    #[serde(default = "default_unobservable_suite_skipped_u64")]
+    pub(crate) fullscreen_close_click_failures: MeasuredValue<u64>,
 }
 
 /// Suite 3 report covering real measured frame latency quantiles, cold TTFF, steady-state allocations, and idle FPS/CPU settle.
@@ -135,6 +144,15 @@ pub struct PerfNonRegressionSuiteReport {
     pub(crate) soak_live_node_drift: MeasuredValue<u64>,
     /// Measured 95th-percentile frame latency in milliseconds across the soak-stability window.
     pub(crate) soak_latency_p95_ms: MeasuredValue<f64>,
+    /// Measured 95th-percentile frame latency in milliseconds for opening a fullscreen portal.
+    #[serde(default = "default_unobservable_suite_skipped_f64")]
+    pub(crate) fullscreen_open_p95_ms: MeasuredValue<f64>,
+    /// Count of dirty redraws observed on a settled static fullscreen portal during the idle window (must be `0`).
+    #[serde(default = "default_unobservable_suite_skipped_u64")]
+    pub(crate) fullscreen_idle_redraw_count: MeasuredValue<u64>,
+    /// Count of excessive (`>= 25%` viewport) `DrawCommand::BackdropBlur` commands emitted inside fullscreen portals (must be `0`).
+    #[serde(default = "default_unobservable_suite_skipped_u64")]
+    pub(crate) fullscreen_full_viewport_blur_count: MeasuredValue<u64>,
 }
 
 /// Suite 4 report covering HiDPI edge sharpness, WCAG contrast floor, 3D temporal anti-flicker, SSIM/PSNR, and live GPU/console error counts.

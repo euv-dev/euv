@@ -1854,6 +1854,12 @@ fn macos_ime_hover_event_translation_and_lifecycle_full_coverage() {
                     mock_win_void_ptr as *const c_void,
                     c"v@:@".as_ptr(),
                 );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("makeKeyAndOrderFront:\0"),
+                    mock_win_void_ptr as *const c_void,
+                    c"v@:@".as_ptr(),
+                );
                 objc_registerClassPair(c);
                 c
             }
@@ -4833,6 +4839,12 @@ fn macos_ime_context_bg_color_and_deferred_fullscreen_coverage() {
                 );
                 let _: i8 = class_addMethod(
                     c,
+                    objc_sel("makeKeyAndOrderFront:\0"),
+                    cov2_win_set_title as *const c_void,
+                    c"v@:@".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
                     objc_sel("setOpaque:\0"),
                     cov2_win_set_opaque as *const c_void,
                     c"v@:c".as_ptr(),
@@ -5300,6 +5312,83 @@ fn macos_ime_context_bg_color_and_deferred_fullscreen_coverage() {
         let _: () = mac_plat
             .apply_command(WindowCommand::SetFullscreen(wid, FullscreenMode::Windowed))
             .unwrap();
+        let native_win_cls_a: *mut c_void = macos_native_window_class();
+        let native_win_cls_b: *mut c_void = macos_native_window_class();
+        assert!(!native_win_cls_a.is_null());
+        assert_eq!(native_win_cls_a, native_win_cls_b);
+        let key_imp: *mut c_void = objc_send_ptr1(
+            native_win_cls_a,
+            objc_sel("instanceMethodForSelector:\0"),
+            objc_sel("canBecomeKeyWindow\0"),
+        );
+        assert!(!key_imp.is_null());
+        let yes_res: i8 = unsafe {
+            let f: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i8 = transmute(key_imp);
+            f(null_mut(), objc_sel("canBecomeKeyWindow\0"))
+        };
+        assert_eq!(yes_res, 1);
+        COV2_STYLE_MASK.store(NS_WINDOW_STYLE_BORDERLESS, Ordering::Release);
+        if let Some(rec) = mac_plat.get_mut_windows().get_mut(&wid) {
+            rec.set_saved_windowed_frame(Some(CgRect {
+                origin: CgPoint { x: 20.0, y: 20.0 },
+                size: CgSize {
+                    width: 720.0,
+                    height: 540.0,
+                },
+            }));
+            rec.set_saved_style_mask(NS_WINDOW_STYLE_BORDERLESS);
+        }
+        let _: () = mac_plat
+            .apply_command(WindowCommand::SetFullscreen(wid, FullscreenMode::Windowed))
+            .unwrap();
+        if let Some(rec) = mac_plat.get_mut_windows().get_mut(&wid) {
+            rec.set_saved_windowed_frame(None);
+        }
+        let _: () = mac_plat
+            .apply_command(WindowCommand::SetFullscreen(wid, FullscreenMode::Windowed))
+            .unwrap();
+        if let Some(rec) = mac_plat.get_mut_windows().get_mut(&wid) {
+            rec.get_mut_config().set_decorations(false);
+            rec.get_mut_config().set_resizable(false);
+            rec.set_saved_windowed_frame(None);
+        }
+        let _: () = mac_plat
+            .apply_command(WindowCommand::SetFullscreen(wid, FullscreenMode::Windowed))
+            .unwrap();
+        let zero_wid: WindowId = WindowId::new(9888);
+        let zero_cfg: WindowConfig = WindowConfig::default();
+        let zero_state: WindowState = WindowState::from_config(zero_wid, &zero_cfg, 1.0);
+        let _: Option<MacOsWindowRecord> = mac_plat.get_mut_windows().insert(
+            zero_wid,
+            MacOsWindowRecord {
+                config: zero_cfg,
+                state: zero_state,
+                ns_window: 0,
+                ns_view: 0,
+                metal_layer: 0,
+                ns_delegate: 0,
+                revealed: false,
+                pointer_inside: false,
+                pointer_locked: false,
+                last_screen_ptr: 0,
+                saved_windowed_frame: None,
+                saved_style_mask: 0,
+                presentation_path: MacOsPresentationPath::GpuDirect,
+                cpu_mirror_active: false,
+                last_telemetry: MacOsPresentTelemetry::default(),
+                metal_driver: None,
+                cached_glyph_atlas: (0, 0, 0),
+                cached_image_atlas: (0, 0, 0),
+            },
+        );
+        let _: () = mac_plat
+            .apply_command(WindowCommand::SetFullscreen(
+                zero_wid,
+                FullscreenMode::Windowed,
+            ))
+            .unwrap();
+        let fs_insets: SafeAreaInsets = macos_fullscreen_safe_area_for_window(mock_win);
+        assert!(fs_insets.get_top() >= MACOS_FULLSCREEN_MIN_TOP_INSET);
         macos_dispatch_retained_modal_events(&[
             zoom_tok.1,
             enter_fs_tok.1,

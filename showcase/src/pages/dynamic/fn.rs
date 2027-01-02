@@ -1663,6 +1663,9 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
     };
     let detail_text = move || -> String {
         let st: HotUpdateLiveStatus = live_status_sig.get();
+        if !st.get_last_error().is_empty() {
+            return st.get_last_error().clone();
+        }
         if st.get_active_release_seq() > 0 {
             let short_sha: String = st
                 .get_active_manifest_sha256()
@@ -1679,9 +1682,6 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                 st.get_active_release_seq(),
                 st.get_applied_count()
             );
-        }
-        if !st.get_last_error().is_empty() {
-            return st.get_last_error().clone();
         }
         if st.get_sse_live() {
             return DYNAMIC_PROXY_WAITING_RELEASE_MSG.to_string();

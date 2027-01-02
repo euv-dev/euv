@@ -1,0 +1,29 @@
+{
+  "schema_version": "euv-automation-suite/v1",
+  "id": "guest_wasm_routes",
+  "description": "Real compiled showcase guest WASM 30-route isolated fuel/memory budgets and sequential soak",
+  "tiers": ["gate", "full"],
+  "requires_guest_wasm": true,
+  "lanes": [
+    {
+      "id": "showcase-guest-wasm-isolated",
+      "package": "euv-showcase",
+      "crate": "euv_showcase",
+      "filters": [
+        "tests::guest_wasm_routes::r#fn::real_guest_wasm_all_30_routes_isolated_within_fuel_and_memory_budgets"
+      ],
+      "exact": true,
+      "timeout_sec": 420
+    },
+    {
+      "id": "showcase-guest-wasm-soak",
+      "package": "euv-showcase",
+      "crate": "euv_showcase",
+      "filters": [
+        "tests::guest_wasm_routes::r#fn::real_guest_wasm_sequential_30_route_soak_bounded_memory"
+      ],
+      "exact": true,
+      "timeout_sec": 420
+    }
+  ]
+}

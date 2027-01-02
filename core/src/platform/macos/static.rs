@@ -22,6 +22,9 @@ pub(crate) static MACOS_WEBVIEW_FRAME_CACHE: RwLock<Option<MacOsWebViewFrameCach
 /// Process-wide cached Objective-C `Class` pointer for the dynamically registered `EuvWindowDelegate`.
 pub(crate) static MACOS_WINDOW_DELEGATE_CLASS: OnceLock<usize> = OnceLock::new();
 
+/// Process-wide cached Objective-C `Class` pointer for the dynamically registered `EuvNativeWindow` (`NSWindow` subclass).
+pub(crate) static MACOS_NATIVE_WINDOW_CLASS: OnceLock<usize> = OnceLock::new();
+
 /// Cached Objective-C `Class` pointer for the registered `EuvImeView` (`NSView` + `NSTextInputClient`) subclass.
 pub(crate) static MACOS_IME_VIEW_CLASS: OnceLock<usize> = OnceLock::new();
 

@@ -16,6 +16,12 @@ pub const RELEASE_GUEST_WASM_SUFFIX: &str = "-guest.wasm";
 /// Suffix identifying a gzip-compressed Full-App ABI v2 guest `.wasm.gz` release asset.
 pub const RELEASE_GUEST_WASM_GZ_SUFFIX: &str = "-guest.wasm.gz";
 
+/// Badge label shown on quarantined version history items in updater UIs.
+pub const UPDATER_BADGE_QUARANTINED: &str = "Quarantined";
+
+/// Badge label shown when a Full-App Dynamic WASM update rolled back to a warm LKG runtime.
+pub const UPDATER_BADGE_LKG_FALLBACK: &str = "LKG Fallback Active";
+
 /// Suffix identifying a WebAssembly release tarball.
 pub(crate) const RELEASE_WEB_WASM_TAR_SUFFIX: &str = "-web-wasm.tar.gz";
 
