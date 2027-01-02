@@ -77,6 +77,11 @@ pub struct TileMap {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) cached_chunks: Vec<TileMapChunkBatch>,
+    /// Dense chunk-ID to `cached_chunks` slot lookup (`u32::MAX` when empty) eliminating linear scans during incremental rebuilds.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) chunk_slot_index: Vec<u32>,
     /// Monotonic revision incremented whenever tiles or palette entries change.
     #[get(type(copy))]
     pub(crate) cache_revision: u64,

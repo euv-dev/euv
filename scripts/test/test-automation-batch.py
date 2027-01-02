@@ -303,6 +303,61 @@ class AutomationBatchTests(unittest.TestCase):
             self.assertIn("zero tests executed", lanes_by_id["lane-zero"]["error"])
             self.assertIn(lanes_by_id["lane-slow"]["status"], ("cancelled", "failed"))
 
+    @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
+    def test_ensure_real_guest_wasm_follows_cargo_json_target_dir_override(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="euv-batch-target-") as tmp:
+            root = Path(tmp).resolve()
+            workspace = root / "snapshot"
+            workspace.mkdir()
+            external_target = root / "external-target"
+            external_target.mkdir()
+            actual_target = workspace / "target"
+            actual_euv = actual_target / "cli-fast" / "euv"
+            observed_target_file = root / "observed-target.txt"
+            make_executable(
+                actual_euv,
+                f"#!{sys.executable}\n"
+                "import os, pathlib, sys\n"
+                f"pathlib.Path({str(observed_target_file)!r}).write_text(os.environ.get('CARGO_TARGET_DIR', ''), encoding='utf-8')\n"
+                "out_idx = sys.argv.index('--out') + 1\n"
+                "out_path = pathlib.Path(sys.argv[out_idx])\n"
+                "out_path.parent.mkdir(parents=True, exist_ok=True)\n"
+                "out_path.write_bytes(b'\\x00asm\\x01\\x00\\x00\\x00')\n",
+            )
+            fake_bin = root / "bin"
+            euv_artifact = json.dumps(
+                {
+                    "reason": "compiler-artifact",
+                    "manifest_path": str(workspace / "cli" / "Cargo.toml"),
+                    "target": {"name": "euv", "kind": ["bin"]},
+                    "profile": {"test": False},
+                    "executable": str(actual_euv),
+                    "fresh": True,
+                }
+            )
+            make_executable(
+                fake_bin / "cargo",
+                f"#!{sys.executable}\n"
+                f"print({euv_artifact!r})\n",
+            )
+            env = dict(os.environ)
+            env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
+            env["CARGO_TARGET_DIR"] = str(external_target)
+            out_wasm = batch.ensure_real_guest_wasm(
+                workspace=workspace,
+                work_dir=root / "work",
+                env=env,
+                explicit_wasm=None,
+                explicit_euv_bin=None,
+                profile="cli-fast",
+                timeout_sec=30,
+            )
+            self.assertTrue(out_wasm.is_file())
+            self.assertEqual(
+                Path(observed_target_file.read_text(encoding="utf-8")).resolve(),
+                actual_target.resolve(),
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

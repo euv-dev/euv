@@ -801,8 +801,8 @@ fn verify_protocol_three_d_ghost_unobservable_and_dispatch_new_ops() {
                 .height(Length::Number(180.0))
                 .background(COLOR_WHITE),
         );
-        let eb_cfg: SceneErrorBoundaryConfig =
-            SceneErrorBoundaryConfig::named("vp-eb").with_max_consecutive_faults(1);
+        let mut eb_cfg: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("vp-eb");
+        let _: &mut SceneErrorBoundaryConfig = eb_cfg.set_max_consecutive_faults(1);
         let eb: NodeId = ctx.mount_error_boundary(
             eb_cfg,
             || -> NodeId {

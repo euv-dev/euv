@@ -960,10 +960,12 @@ pub(crate) fn animate_fullscreen_portal_enter(tree: &mut SceneTree, portal: Node
                 .get_mut_paint()
                 .set_opacity(FULLSCREEN_PORTAL_CONTENT_ENTER_OPACITY);
         }
-        let mut content_tr: NodeTransition = NodeTransition::for_node(content_node)
-            .with_duration(dur)
-            .with_opacity(FULLSCREEN_PORTAL_CONTENT_ENTER_OPACITY, 1.0);
-        let _: &mut NodeTransition = content_tr.set_easing(MOTION_EASE_ENTER);
+        let mut content_tr: NodeTransition = NodeTransition::for_node(content_node);
+        let _: &mut NodeTransition = content_tr
+            .set_duration(dur.max(0.016))
+            .set_from_opacity(FULLSCREEN_PORTAL_CONTENT_ENTER_OPACITY.clamp(0.0, 1.0))
+            .set_to_opacity(1.0)
+            .set_easing(MOTION_EASE_ENTER);
         tree.start_transition(content_tr);
     }
 }

@@ -2996,6 +2996,9 @@ fn platform_oblivious_unified_audio_platform_kind_and_storage_parity() {
     let _: AudioRouteKind = PlatformAudioBridge::audio_route_set_force(prev_route);
 
     let capture_cfg: AudioInputConfig = AudioInputConfig::default();
+    PlatformAudioBridge::clear_hooks();
+    assert!(!PlatformAudioBridge::audio_capture_start(capture_cfg));
+    PlatformAudioBridge::audio_capture_enable_fallback_loopback(true);
     assert!(PlatformAudioBridge::audio_capture_start(capture_cfg));
     assert!(PlatformAudioBridge::audio_capture_is_active());
     assert_eq!(
@@ -3008,12 +3011,17 @@ fn platform_oblivious_unified_audio_platform_kind_and_storage_parity() {
         vec![120_i16, -240_i16, 360_i16, -480_i16],
         1_234,
     ));
-    let frame: AudioCaptureFrame =
-        PlatformAudioBridge::audio_capture_read_pcm(2).expect("captured pcm frame");
+    let frame: AudioCaptureFrame = PlatformAudioBridge::audio_capture_read_pcm(2)
+        .expect("read ok")
+        .expect("captured pcm frame");
     assert_eq!(frame.get_samples_i16(), &vec![120_i16, -240_i16]);
     PlatformAudioBridge::audio_capture_stop();
     assert!(!PlatformAudioBridge::audio_capture_is_active());
-    assert!(PlatformAudioBridge::audio_capture_read_pcm(0).is_none());
+    assert_eq!(
+        PlatformAudioBridge::audio_capture_read_pcm(0),
+        Err(AudioCaptureError::NotStarted)
+    );
+    PlatformAudioBridge::clear_hooks();
 
     let started: MonotonicInstant = MonotonicInstant::now();
     let _: f64 = started.elapsed_ms();
@@ -4886,6 +4894,98 @@ fn proxy_dev_sequence_version_persists_across_same_host_cold_restart_and_retires
         .prepare_cold_start_with_policy("0.78.5", None, false)
         .expect("github retired on equal builtin");
     assert_eq!(github_retired, GuestBootDecision::UseBuiltin);
+    let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn active_app_json_clears_history_active_flags_on_retirement_and_rollback() {
+    let dir: PathBuf = make_temp_persistence_dir("history_active_sync");
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(&dir);
+    let wasm_v1: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec::default());
+    let sha_v1: String = sha256_hex(&wasm_v1);
+    let spec_v2: WasmGuestSpec = WasmGuestSpec {
+        extra_padding: 16,
+        ..Default::default()
+    };
+    let wasm_v2: Vec<u8> = build_guest_wasm_module(&spec_v2);
+    let sha_v2: String = sha256_hex(&wasm_v2);
+    let _: GuestPersistenceMetadata = store
+        .record_active_with_source_and_host(
+            "0.78.5",
+            &sha_v1,
+            "",
+            (GUEST_SOURCE_GITHUB, "euv-dev/euv", "0.78.4"),
+            &wasm_v1,
+        )
+        .expect("record v1");
+    let retired: GuestBootDecision = store
+        .prepare_cold_start_with_policy("0.78.5", None, false)
+        .expect("retire v1 for builtin");
+    assert_eq!(retired, GuestBootDecision::UseBuiltin);
+    let after_retire: GuestPersistenceMetadata = store
+        .load_metadata()
+        .expect("load retired metadata")
+        .expect("metadata exists after retirement");
+    assert!(after_retire.get_active_version().is_empty());
+    assert!(
+        after_retire
+            .get_history()
+            .iter()
+            .all(|entry: &GuestVersionHistoryEntry| !entry.get_active()),
+        "history must not retain stale active=true when active_version is cleared on retirement"
+    );
+    let _: GuestPersistenceMetadata = store
+        .record_active_with_source_and_host(
+            "0.78.6",
+            &sha_v1,
+            "",
+            (GUEST_SOURCE_GITHUB, "euv-dev/euv", "0.78.5"),
+            &wasm_v1,
+        )
+        .expect("record lkg candidate");
+    let _: Result<(), GuestRuntimeError> = store.confirm_healthy(&sha_v1);
+    let _: GuestPersistenceMetadata = store
+        .record_active_with_source_and_host(
+            "0.78.7",
+            &sha_v2,
+            "",
+            (GUEST_SOURCE_GITHUB, "euv-dev/euv", "0.78.5"),
+            &wasm_v2,
+        )
+        .expect("record v2");
+    let after_lkg: GuestPersistenceMetadata = store
+        .quarantine_and_rollback(&sha_v2)
+        .expect("rollback v2 to lkg v1");
+    assert_eq!(after_lkg.get_active_version(), "0.78.6");
+    assert!(
+        after_lkg
+            .get_history()
+            .iter()
+            .any(
+                |entry: &GuestVersionHistoryEntry| entry.get_sha256() == &sha_v1
+                    && entry.get_active()
+            ),
+        "promoted LKG history entry must be marked active=true"
+    );
+    assert!(
+        after_lkg
+            .get_history()
+            .iter()
+            .all(|entry: &GuestVersionHistoryEntry| entry.get_active()
+                == (entry.get_sha256() == &sha_v1)),
+        "quarantined history entry must be marked active=false after LKG rollback"
+    );
+    let after_clear: GuestPersistenceMetadata = store
+        .quarantine_and_rollback(&sha_v1)
+        .expect("quarantine remaining lkg");
+    assert!(after_clear.get_active_version().is_empty());
+    assert!(
+        after_clear
+            .get_history()
+            .iter()
+            .all(|entry: &GuestVersionHistoryEntry| !entry.get_active()),
+        "history must clear active=false when rollback clears active_version"
+    );
     let _: Result<(), io::Error> = fs::remove_dir_all(&dir);
 }
 

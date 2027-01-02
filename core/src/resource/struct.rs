@@ -3,10 +3,8 @@ use super::*;
 /// Lock-free atomic activity bitmask and monotonic generation counter allowing the UI thread to inspect background resource/media status in O(1) without locks or syscalls.
 #[derive(Clone, Debug)]
 pub struct ResourceActivityFlag {
-    /// Bitmask of active `RESOURCE_ACTIVITY_*` flags (`0` when idle).
-    pub(crate) bits: Arc<AtomicU8>,
-    /// Monotonic transition counter incremented whenever `bits` changes or an explicit refresh is requested.
-    pub(crate) generation: Arc<AtomicU64>,
+    /// Packed atomic state: low 8 bits store `RESOURCE_ACTIVITY_*` flags (`0` when idle) and high 56 bits store the monotonic generation counter.
+    pub(crate) packed: Arc<AtomicU64>,
 }
 
 /// Deterministic main-thread frame-loop polling governor preventing active audio/media playback from hammering status checks every 120Hz/240Hz frame.
@@ -43,9 +41,9 @@ pub struct ResourceEventSender<T> {
     /// Non-blocking native MPSC sender handle.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) sender: Sender<T>,
-    /// Single-threaded shared queue handle on WebAssembly targets.
+    /// Single-threaded `Send`-safe shared queue handle on WebAssembly targets.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) queue: Rc<RefCell<VecDeque<T>>>,
+    pub(crate) queue: Arc<RwLock<VecDeque<T>>>,
 }
 
 /// Frame-budgeted non-blocking event channel delivering off-thread resource completions to the UI thread without stalling vsync.
@@ -57,9 +55,9 @@ pub struct BudgetedEventChannel<T> {
     /// Receiver half drained exclusively on the UI thread within frame time budgets.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) receiver: Receiver<T>,
-    /// Single-threaded queue used on WebAssembly targets.
+    /// Single-threaded `Send`-safe queue used on WebAssembly targets.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) queue: Rc<RefCell<VecDeque<T>>>,
+    pub(crate) queue: Arc<RwLock<VecDeque<T>>>,
 }
 
 /// Internal prioritized task queue shared between callers and low-priority [`ResourceIsolationPool`] workers.

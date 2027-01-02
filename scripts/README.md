@@ -36,7 +36,6 @@ scripts/
 │   ├── build-wearable.sh          # Wearable host bundles; --install opts into deployment where supported
 │   ├── build-miniapp.sh           # Super-app MiniApp host bundles
 │   ├── build-quickapp.sh          # QuickApp host bundles
-│   ├── wasm-host-common.sh        # Shared zero-DOM WebAssembly host builder
 │   └── write-release-manifest.py  # Deterministic native update inventory
 ├── ci/
 │   └── upload_page_artifact.py    # Authenticated digest-bound chunked static-site uploader with retries

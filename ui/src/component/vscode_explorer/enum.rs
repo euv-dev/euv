@@ -1,3 +1,5 @@
+use super::*;
+
 /// Git decoration status attached to a file or propagated up to a directory in `EuvVscodeExplorer`.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum VscodeGitStatus {
@@ -20,4 +22,6 @@ pub enum VscodeGitStatus {
     Deleted,
     /// Merge conflict (`!` badge).
     Conflicting,
+    /// Caller-defined custom status specifying explicit label foreground `Color` and badge text.
+    Custom(Color, &'static str),
 }

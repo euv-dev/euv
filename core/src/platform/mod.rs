@@ -18,6 +18,7 @@ pub mod viewport;
 mod wearable;
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 mod web;
+mod web_runtime;
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -38,7 +39,7 @@ pub use web::*;
 pub use windows::*;
 pub use {
     audio::*, backend::*, harmony::*, headless::*, info::*, miniapp::*, quickapp::*, terminal::*,
-    viewport::*, wearable::*,
+    viewport::*, wearable::*, web_runtime::*,
 };
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]

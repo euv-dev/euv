@@ -64,7 +64,7 @@ fn find_scope_shortcut_routing_handles_focus_selection_hover_modal_and_escape() 
                 let _: &mut InputNodeState = find_in_st.set_value("alpha".to_string());
                 let _: bool = find_in_st.select_all();
                 let find_in_a: NodeId = tree.create_node(
-                    NodeKind::Input(find_in_st),
+                    NodeKind::Input(Box::new(find_in_st)),
                     Style::default()
                         .width(Length::Number(160.0))
                         .height(Length::Number(26.0)),
@@ -121,7 +121,7 @@ fn find_scope_shortcut_routing_handles_focus_selection_hover_modal_and_escape() 
                 }
                 tree.append_child(scope_b, child_b);
                 let unrelated_in: NodeId = tree.create_node(
-                    NodeKind::Input(InputNodeState::default()),
+                    NodeKind::Input(Box::default()),
                     Style::default()
                         .width(Length::Number(200.0))
                         .height(Length::Number(28.0)),

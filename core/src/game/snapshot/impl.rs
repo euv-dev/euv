@@ -23,6 +23,9 @@ where
             tick: 0,
             discontinuity_tick: 0,
             has_prev: false,
+            cached_tick: 0,
+            cached_alpha_bits: 0,
+            cached_valid: false,
         }
     }
 
@@ -39,6 +42,8 @@ where
         let next_tick: u64 = self.get_tick().wrapping_add(1);
         self.set_tick(next_tick);
         self.set_has_prev(true);
+        let Self { cached_valid, .. } = self;
+        *cached_valid = false;
     }
 
     /// Rotates `curr_state` into `prev_state` and populates the recycled `curr_state` slot in place via `capture_fn` with zero heap allocations.
@@ -54,10 +59,12 @@ where
         let Self {
             prev_state,
             curr_state,
+            cached_valid,
             ..
         } = self;
         swap(prev_state, curr_state);
         capture_fn(curr_state);
+        *cached_valid = false;
         let next_tick: u64 = self.get_tick().wrapping_add(1);
         self.set_tick(next_tick);
         self.set_has_prev(true);
@@ -73,8 +80,13 @@ where
     where
         CallbackFn: FnOnce(&mut TextValue),
     {
-        let Self { curr_state, .. } = self;
+        let Self {
+            curr_state,
+            cached_valid,
+            ..
+        } = self;
         capture_fn(curr_state);
+        *cached_valid = false;
         let next_tick: u64 = self.get_tick().wrapping_add(1);
         self.set_tick(next_tick);
         self.set_discontinuity_tick(next_tick);
@@ -94,6 +106,8 @@ where
         self.set_tick(next_tick);
         self.set_discontinuity_tick(next_tick);
         self.set_has_prev(false);
+        let Self { cached_valid, .. } = self;
+        *cached_valid = false;
     }
 
     /// Samples the render-time state at normalized `alpha` in `[0.0, 1.0]` directly into pre-allocated `out` with zero heap allocations.
@@ -147,15 +161,28 @@ where
         } else {
             1.0
         };
-        let use_curr: bool = !self.get_has_prev()
-            || self.get_discontinuity_tick() == self.get_tick()
-            || clamped >= 1.0;
+        let cur_tick: u64 = self.get_tick();
+        let no_interp: bool = !self.get_has_prev() || self.get_discontinuity_tick() == cur_tick;
+        let use_curr: bool = no_interp || clamped >= 1.0;
+        let effective_alpha_bits: u32 = if use_curr {
+            1.0_f32.to_bits()
+        } else if clamped <= 0.0 {
+            0.0_f32.to_bits()
+        } else {
+            clamped.to_bits()
+        };
         let Self {
             prev_state,
             curr_state,
             interp_scratch,
+            cached_tick,
+            cached_alpha_bits,
+            cached_valid,
             ..
         } = self;
+        if *cached_valid && *cached_tick == cur_tick && *cached_alpha_bits == effective_alpha_bits {
+            return interp_scratch;
+        }
         if use_curr {
             interp_scratch.copy_from_snapshot(curr_state);
         } else if clamped <= 0.0 {
@@ -163,6 +190,9 @@ where
         } else {
             prev_state.interpolate_into(curr_state, clamped, interp_scratch);
         }
+        *cached_tick = cur_tick;
+        *cached_alpha_bits = effective_alpha_bits;
+        *cached_valid = true;
         interp_scratch
     }
 

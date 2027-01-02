@@ -1205,3 +1205,105 @@ fn macos_un_notification_delegate_and_completion_blocks_work() {
     );
     assert_eq!(DID_RECEIVE_HITS.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn web_runtime_and_platform_audio_bridge_capture_errors_are_honest() {
+    let mut queue: WebDeferredEventQueue = WebDeferredEventQueue::default();
+    assert!(queue.is_empty());
+    assert_eq!(queue.len(), 0);
+    assert_eq!(queue.dropped_overflow_count(), 0);
+    for idx in 0..(WEB_DEFERRED_EVENT_CAP + 4) {
+        queue.push(WebDeferredEvent::TextInput(format!("ev-{idx}")));
+    }
+    assert!(!queue.is_empty());
+    assert_eq!(queue.len(), WEB_DEFERRED_EVENT_CAP);
+    assert_eq!(queue.dropped_overflow_count(), 4);
+    let mut drained: Vec<WebDeferredEvent> = Vec::new();
+    let drained_count: usize = queue.drain_into(&mut drained);
+    assert_eq!(drained_count, WEB_DEFERRED_EVENT_CAP);
+    assert!(queue.is_empty());
+    let mut tracker: WebFrameErrorTracker = WebFrameErrorTracker::default();
+    assert!(!tracker.is_paused_at_cap());
+    assert!(!tracker.is_backoff_active(100.0));
+    assert!(!tracker.try_recover_on_wakeup(100.0));
+    let c1: u32 = tracker.record_error(1000.0);
+    assert_eq!(c1, 1);
+    assert!(WebFrameErrorTracker::should_log_error(c1));
+    assert!(tracker.is_backoff_active(1010.0));
+    assert!(!tracker.is_backoff_active(5000.0));
+    let mut last_count: u32 = c1;
+    while last_count < WEB_FRAME_ERROR_BACKOFF_CAP {
+        last_count = tracker.record_error(2000.0);
+    }
+    assert!(tracker.is_paused_at_cap());
+    assert!(tracker.is_backoff_active(999_999.0));
+    assert!(WebFrameErrorTracker::should_log_error(
+        WEB_FRAME_ERROR_BACKOFF_CAP
+    ));
+    assert!(!WebFrameErrorTracker::should_log_error(
+        WEB_FRAME_ERROR_LOG_LIMIT + 1
+    ));
+    assert!(!tracker.try_recover_on_wakeup(2000.0));
+    assert!(tracker.try_recover_on_wakeup(2000.0 + WEB_FRAME_ERROR_BACKOFF_MAX_MS + 10.0));
+    assert!(!tracker.is_paused_at_cap());
+    assert!(!tracker.is_backoff_active(3000.0));
+    let speech_errs: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let speech_errs_c: Rc<RefCell<Vec<String>>> = Rc::clone(&speech_errs);
+    let started_bridge: bool = WebSpeechBridge::web_speech_start_continuous_stt_with_error(
+        "en-US",
+        Rc::new(|_: String, _: bool| {}),
+        Rc::new(move |err: String| {
+            speech_errs_c.borrow_mut().push(err);
+        }),
+    );
+    assert!(!started_bridge);
+    WebSpeechBridge::web_speech_stop();
+    assert_eq!(speech_errs.borrow().len(), 1);
+    assert!(!AudioCaptureError::NotStarted.to_string().is_empty());
+    assert!(!AudioCaptureError::Disconnected.to_string().is_empty());
+    assert!(
+        AudioCaptureError::DeviceError("mic unplugged".to_string())
+            .to_string()
+            .contains("mic unplugged")
+    );
+    PlatformAudioBridge::clear_hooks();
+    assert!(!PlatformAudioBridge::audio_capture_start(
+        AudioInputConfig::default()
+    ));
+    assert_eq!(
+        PlatformAudioBridge::audio_capture_read_pcm(320),
+        Err(AudioCaptureError::NotStarted)
+    );
+    PlatformAudioBridge::audio_capture_enable_fallback_loopback(true);
+    assert!(PlatformAudioBridge::audio_capture_start(
+        AudioInputConfig::default()
+    ));
+    assert_eq!(PlatformAudioBridge::audio_capture_read_pcm(320), Ok(None));
+    PlatformAudioBridge::audio_capture_push_fallback_frame(AudioCaptureFrame::new(
+        16_000,
+        1,
+        vec![100, -100, 200],
+        0,
+    ));
+    let frame_opt: Option<AudioCaptureFrame> =
+        PlatformAudioBridge::audio_capture_read_pcm(320).expect("fallback frame ok");
+    assert_eq!(
+        frame_opt
+            .as_ref()
+            .map(|f: &AudioCaptureFrame| f.get_samples_i16().len()),
+        Some(3)
+    );
+    PlatformAudioBridge::audio_capture_report_error(AudioCaptureError::Disconnected);
+    assert_eq!(
+        PlatformAudioBridge::audio_capture_read_pcm(320),
+        Err(AudioCaptureError::Disconnected)
+    );
+    PlatformAudioBridge::audio_capture_report_error(AudioCaptureError::DeviceError(
+        "overrun".to_string(),
+    ));
+    assert_eq!(
+        PlatformAudioBridge::audio_capture_read_pcm(320),
+        Err(AudioCaptureError::DeviceError("overrun".to_string()))
+    );
+    PlatformAudioBridge::clear_hooks();
+}

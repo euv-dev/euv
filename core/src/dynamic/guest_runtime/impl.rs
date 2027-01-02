@@ -467,6 +467,19 @@ impl GuestPersistenceStore {
         }
     }
 
+    /// Synchronizes every `history` entry's `active` flag with `active_version` and `active_sha256` so `active-app.json` never persists stale active markers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut GuestPersistenceMetadata` - Metadata record to normalize in place.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sync_history_active_flags(meta: &mut GuestPersistenceMetadata) {
+        let has_active: bool = !meta.active_version.is_empty() && !meta.active_sha256.is_empty();
+        for item in meta.history.iter_mut() {
+            item.active = has_active && item.sha256 == meta.active_sha256;
+        }
+    }
+
     /// Atomically persists `meta` to `active-app.json`.
     ///
     /// # Arguments
@@ -485,7 +498,9 @@ impl GuestPersistenceStore {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let json: String = match to_string_pretty(meta) {
+            let mut normalized: GuestPersistenceMetadata = meta.clone();
+            Self::sync_history_active_flags(&mut normalized);
+            let json: String = match to_string_pretty(&normalized) {
                 Ok(content) => content,
                 Err(err) => {
                     return Err(GuestRuntimeError::Abi(GuestAbiError::InvalidJson(
@@ -970,6 +985,7 @@ impl GuestPersistenceStore {
                     let _: Result<(), io::Error> = fs::remove_file(&active_path);
                 }
             }
+            Self::sync_history_active_flags(&mut meta);
             self.save_metadata(&meta)?;
             Ok(meta)
         }
@@ -1014,6 +1030,7 @@ impl GuestPersistenceStore {
                 meta.installed_host_version.clear();
                 meta.boot_attempts = 0;
                 meta.health_confirmed = false;
+                Self::sync_history_active_flags(&mut meta);
                 let active_path: PathBuf = self.active_wasm_path();
                 if active_path.exists() {
                     let _: Result<(), io::Error> = fs::remove_file(&active_path);
@@ -1193,13 +1210,10 @@ impl StagedGuestModule {
     ) -> Result<Self, GuestRuntimeError> {
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
-            let _: Vec<u8> = wasm_bytes;
-            let _: String = version;
-            let _: Option<&str> = expected_sha256;
-            let _: Option<&str> = signature;
-            let _: Option<&[u8]> = verify_key;
-            let _: &HashSet<String> = quarantined;
-            let _: &GuestRuntimeConfig = config;
+            let _: (Vec<u8>, String) = (wasm_bytes, version);
+            let _: (Option<&str>, Option<&str>, Option<&[u8]>) =
+                (expected_sha256, signature, verify_key);
+            let _: (&HashSet<String>, &GuestRuntimeConfig) = (quarantined, config);
             Err(GuestRuntimeError::UnsupportedPlatform)
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
@@ -4786,12 +4800,12 @@ impl GuestHotSwapManager {
             let Some(active_rt) = active.as_ref() else {
                 return;
             };
-            let active_sha256: String = active_rt.sha256.clone();
             *healthy_frames = healthy_frames.saturating_add(1);
             if !*health_confirmed && *healthy_frames >= GUEST_HEALTH_CONFIRM_FRAMES {
                 *health_confirmed = true;
                 if let Some(store) = persistence {
-                    let _: Result<(), GuestRuntimeError> = store.confirm_healthy(&active_sha256);
+                    let _: Result<(), GuestRuntimeError> =
+                        store.confirm_healthy(active_rt.sha256.as_str());
                 }
             }
             true
@@ -4879,11 +4893,22 @@ impl GuestHotSwapManager {
             ..
         } = self;
         if let Some(active_rt) = active {
-            *state = GuestHotSwapState::Active {
-                version: active_rt.version.clone(),
-                sha256: active_rt.sha256.clone(),
-                healthy_frames: *healthy_frames,
-            };
+            if let GuestHotSwapState::Active {
+                version,
+                sha256,
+                healthy_frames: state_frames,
+            } = state
+                && *version == active_rt.version
+                && *sha256 == active_rt.sha256
+            {
+                *state_frames = *healthy_frames;
+            } else {
+                *state = GuestHotSwapState::Active {
+                    version: active_rt.version.clone(),
+                    sha256: active_rt.sha256.clone(),
+                    healthy_frames: *healthy_frames,
+                };
+            }
         } else {
             *state = GuestHotSwapState::Idle;
         }

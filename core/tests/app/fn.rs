@@ -3377,7 +3377,7 @@ fn text_select_mode_none_blocks_drag_and_multi_span_multi_line_select_and_copy()
             let all_b: NodeId = make_span(tree, "_beta");
             tree.append_children(all_box, &[all_badge, all_a, all_b]);
             tree.append_children(col, &[default_txt, code_box, all_box]);
-            tree.replace_children(root, vec![col]);
+            tree.replace_children(root, &[col]);
             (default_txt, g1, s1_a, s1_c, s2_a, s2_b, s3_a, all_a)
         },
         (
@@ -4303,7 +4303,7 @@ fn app_handles_non_finite_events_zero_resize_cycle_rejection_stale_teardown_and_
     assert!(!tree.is_ancestor_of(node_c, node_a));
     tree.append_child(node_c, node_a);
     tree.append_children(node_c, &[node_a, node_b]);
-    tree.replace_children(node_c, vec![node_a]);
+    tree.replace_children(node_c, &[node_a]);
     assert!(tree.children_vec(node_c).is_empty());
     assert_eq!(tree.get_node(node_a).unwrap().parent_id(), Some(root));
     assert!(!axis_can_scroll(f32::NAN, f32::NAN, 10.0));

@@ -145,10 +145,9 @@ impl EuvAutocomplete {
         let max_results: usize = self.get_max_results();
         let open_on_empty: bool = self.get_open_on_empty();
         let disabled: bool = self.get_disabled();
-        let trailing_nodes: Vec<NodeId> = collect_trailing_action_nodes(
-            self.get_trailing(),
-            self.get_trailing_actions().as_slice(),
-        );
+        let trailing_opt: Option<NodeId> = self.get_trailing();
+        let trailing_nodes: Vec<NodeId> =
+            collect_trailing_action_nodes(trailing_opt, self.get_trailing_actions().as_slice());
         let has_trailing: bool = !trailing_nodes.is_empty();
         let Self {
             suggestions,
@@ -445,6 +444,8 @@ impl EuvAutocomplete {
             };
             (raw_id, raw_id)
         };
+        let backdrop: NodeId =
+            mount_floating_portal_backdrop(&mut ctx, open_sig, Z_INDEX_FLOATING, false);
         let root: NodeId = view! {
             column {
                 style: root_style
@@ -456,6 +457,7 @@ impl EuvAutocomplete {
                     a11y_label: AUTOCOMPLETE_OVERLAY_NAME.to_string()
                     bind_children: build_suggestions
                 }
+                { backdrop }
             }
         };
         attach_input_context_menu(input_node, base_tokens);
@@ -526,7 +528,7 @@ impl EuvAutocomplete {
                 FloatingPortalAnchor {
                     trigger: trigger_node,
                     popup: popover_node,
-                    backdrop: None,
+                    backdrop: Some(backdrop),
                     match_trigger_width: true,
                     max_height_cap: FLOATING_PORTAL_MAX_HEIGHT,
                     extra_dirty: None,
@@ -742,10 +744,9 @@ impl EuvSearchBar {
         let value_sig: Signal<String> = self.get_value();
         let static_loading: bool = self.get_loading();
         let disabled: bool = self.get_disabled();
-        let trailing_nodes: Vec<NodeId> = collect_trailing_action_nodes(
-            self.get_trailing(),
-            self.get_trailing_actions().as_slice(),
-        );
+        let trailing_opt: Option<NodeId> = self.get_trailing();
+        let trailing_nodes: Vec<NodeId> =
+            collect_trailing_action_nodes(trailing_opt, self.get_trailing_actions().as_slice());
         let has_trailing: bool = !trailing_nodes.is_empty();
         let Self {
             placeholder,
@@ -1358,10 +1359,9 @@ impl EuvMentionInput {
         };
         let multiline: bool = self.get_multiline();
         let disabled: bool = self.get_disabled();
-        let trailing_nodes: Vec<NodeId> = collect_trailing_action_nodes(
-            self.get_trailing(),
-            self.get_trailing_actions().as_slice(),
-        );
+        let trailing_opt: Option<NodeId> = self.get_trailing();
+        let trailing_nodes: Vec<NodeId> =
+            collect_trailing_action_nodes(trailing_opt, self.get_trailing_actions().as_slice());
         let has_trailing: bool = !trailing_nodes.is_empty();
         let Self {
             candidates,
@@ -1679,6 +1679,8 @@ impl EuvMentionInput {
             };
             (raw_id, raw_id)
         };
+        let backdrop: NodeId =
+            mount_floating_portal_backdrop(&mut ctx, popup_open_sig, Z_INDEX_FLOATING, init_active);
         let root: NodeId = view! {
             column {
                 style: root_style
@@ -1690,6 +1692,7 @@ impl EuvMentionInput {
                     a11y_label: MENTION_OVERLAY_NAME.to_string()
                     bind_children: build_candidates
                 }
+                { backdrop }
             }
         };
         attach_input_context_menu(input_node, base_tokens);
@@ -1765,7 +1768,7 @@ impl EuvMentionInput {
                 FloatingPortalAnchor {
                     trigger: trigger_node,
                     popup: popover_node,
-                    backdrop: None,
+                    backdrop: Some(backdrop),
                     match_trigger_width: true,
                     max_height_cap: FLOATING_PORTAL_MAX_HEIGHT,
                     extra_dirty: None,

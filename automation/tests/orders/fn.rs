@@ -207,9 +207,10 @@ fn orders_negative_delayed_load_consumes_step_timeout_with_virtual_and_monotonic
     })
     .unwrap();
     let short_flow: UiE2eFlowV1 = OrderWorkspaceFixture::happy_path_flow_with_load_timeout(120);
-    let replayer_short: UiE2eReplayer = UiE2eReplayer::for_build("build-delay")
-        .with_virtual_clock(clock_short, 50)
-        .with_max_wait_frames(40);
+    let mut replayer_short: UiE2eReplayer = UiE2eReplayer::for_build("build-delay");
+    let _: &mut UiE2eReplayer = replayer_short
+        .set_virtual_clock_step(clock_short, 50)
+        .set_max_wait_frames(40);
     let short_res: UiE2eResultV1 =
         replayer_short.replay_once(&mut app_short, &short_flow, "run-short-timeout");
     assert_eq!(short_res.get_verdict(), UiE2eVerdict::Failed);
@@ -229,9 +230,10 @@ fn orders_negative_delayed_load_consumes_step_timeout_with_virtual_and_monotonic
     })
     .unwrap();
     let long_flow: UiE2eFlowV1 = OrderWorkspaceFixture::happy_path_flow_with_load_timeout(500);
-    let replayer_long: UiE2eReplayer = UiE2eReplayer::for_build("build-delay")
-        .with_virtual_clock(clock_long, 50)
-        .with_max_wait_frames(40);
+    let mut replayer_long: UiE2eReplayer = UiE2eReplayer::for_build("build-delay");
+    let _: &mut UiE2eReplayer = replayer_long
+        .set_virtual_clock_step(clock_long, 50)
+        .set_max_wait_frames(40);
     let long_res: UiE2eResultV1 =
         replayer_long.replay_once(&mut app_long, &long_flow, "run-long-timeout");
     assert_eq!(long_res.get_verdict(), UiE2eVerdict::Passed);
@@ -243,8 +245,8 @@ fn orders_negative_delayed_load_consumes_step_timeout_with_virtual_and_monotonic
     })
     .unwrap();
     let real_clock_flow: UiE2eFlowV1 = OrderWorkspaceFixture::happy_path_flow_with_load_timeout(2);
-    let real_replayer: UiE2eReplayer =
-        UiE2eReplayer::for_build("build-real-clock").with_max_wait_frames(100_000);
+    let mut real_replayer: UiE2eReplayer = UiE2eReplayer::for_build("build-real-clock");
+    let _: &mut UiE2eReplayer = real_replayer.set_max_wait_frames(100_000);
     let real_res: UiE2eResultV1 =
         real_replayer.replay_once(&mut app_real, &real_clock_flow, "run-real-clock");
     assert_eq!(real_res.get_verdict(), UiE2eVerdict::Failed);
@@ -291,10 +293,11 @@ fn orders_negative_ambiguous_retired_and_flaky_classifications_work() {
     );
     let flaky_flow: UiE2eFlowV1 = OrderWorkspaceFixture::happy_path_flow_with_load_timeout(120);
     let flaky_clock: UiE2eVirtualClock = UiE2eVirtualClock::start_at(0);
-    let flaky_replayer: UiE2eReplayer = UiE2eReplayer::for_build("build-flaky")
-        .with_max_retries(2)
-        .with_virtual_clock(flaky_clock, 50)
-        .with_max_wait_frames(30);
+    let mut flaky_replayer: UiE2eReplayer = UiE2eReplayer::for_build("build-flaky");
+    let _: &mut UiE2eReplayer = flaky_replayer
+        .set_max_retries(2)
+        .set_virtual_clock_step(flaky_clock, 50)
+        .set_max_wait_frames(30);
     let flaky_res: UiE2eResultV1 = flaky_replayer.replay_with_clean_retries(
         &flaky_flow,
         "run-orders-flaky",

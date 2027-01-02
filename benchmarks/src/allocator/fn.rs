@@ -104,7 +104,7 @@ fn run_native_heap_probe_cycle(
     let _: LayoutStats = scene.with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
-            tree.replace_children(root, vec![root_node]);
+            tree.replace_children(root, &[root_node]);
             engine.compute(tree, Size::new(640.0, 360.0))
         },
         LayoutStats::default(),
@@ -114,7 +114,7 @@ fn run_native_heap_probe_cycle(
         |tree: &mut SceneTree| {
             tree.dispose_subtree(root_node);
             let root: NodeId = tree.get_root();
-            tree.replace_children(root, Vec::new());
+            tree.replace_children(root, &Vec::new());
         },
         (),
     );

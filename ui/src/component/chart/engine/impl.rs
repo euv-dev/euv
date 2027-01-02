@@ -395,6 +395,26 @@ impl EuvChartState {
         copy
     }
 
+    /// Returns whether all hover-independent fields of `self` match `other` without cloning.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - First chart state reference.
+    /// - `&Self` - Second chart state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when all non-hover fields are equal.
+    #[must_use]
+    pub(crate) fn matches_without_hover(&self, other: &Self) -> bool {
+        self.get_hidden_series() == other.get_hidden_series()
+            && self.get_zoom_start_pct() == other.get_zoom_start_pct()
+            && self.get_zoom_end_pct() == other.get_zoom_end_pct()
+            && self.get_magic_type() == other.get_magic_type()
+            && self.get_data_view_open() == other.get_data_view_open()
+            && self.selected_pie_slice_opt() == other.selected_pie_slice_opt()
+    }
+
     /// Returns the optional popped-out pie slice index.
     ///
     /// # Arguments
@@ -439,6 +459,90 @@ impl EuvChartRenderResult {
     pub fn slider_rects_opt(&self) -> Option<EuvChartSliderRects> {
         let Self { slider_rects, .. } = *self;
         slider_rects
+    }
+
+    /// Returns a copy of this render result with all logical hit-test coordinates shifted by `(dx, dy)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Source local-origin render result.
+    /// - `f32` - Horizontal shift in logical pixels.
+    /// - `f32` - Vertical shift in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Translated render result aligned with the active canvas origin.
+    #[must_use]
+    pub(crate) fn translated(&self, dx: f32, dy: f32) -> Self {
+        let mut out: Self = self.clone();
+        if dx == 0.0 && dy == 0.0 {
+            return out;
+        }
+        let pr_src: Rect = out.get_plot_rect();
+        let pr: Rect = Rect::new(
+            pr_src.get_x() + dx,
+            pr_src.get_y() + dy,
+            pr_src.get_width(),
+            pr_src.get_height(),
+        );
+        let _: &mut Self = out.set_plot_rect(pr);
+        for hit in out.get_mut_hits().iter_mut() {
+            let cur_a: Point = hit.get_anchor();
+            let next_anchor: Point = Point::new(cur_a.get_x() + dx, cur_a.get_y() + dy);
+            let _: &mut EuvChartDatumHit = hit.set_anchor(next_anchor);
+            if let Some(hr) = hit.hit_rect_opt() {
+                let shifted_hr: Rect = Rect::new(
+                    hr.get_x() + dx,
+                    hr.get_y() + dy,
+                    hr.get_width(),
+                    hr.get_height(),
+                );
+                let _: &mut EuvChartDatumHit = hit.set_hit_rect(Some(shifted_hr));
+            }
+        }
+        for leg in out.get_mut_legend_hits().iter_mut() {
+            let lr: Rect = leg.get_rect();
+            let next_rect: Rect = Rect::new(
+                lr.get_x() + dx,
+                lr.get_y() + dy,
+                lr.get_width(),
+                lr.get_height(),
+            );
+            let _: &mut EuvChartLegendHit = leg.set_rect(next_rect);
+        }
+        if let Some(mut sl) = out.slider_rects_opt() {
+            let tr: Rect = sl.get_track_rect();
+            let wr: Rect = sl.get_window_rect();
+            let lh: Rect = sl.get_left_handle();
+            let rh: Rect = sl.get_right_handle();
+            let _: &mut EuvChartSliderRects = sl
+                .set_track_rect(Rect::new(
+                    tr.get_x() + dx,
+                    tr.get_y() + dy,
+                    tr.get_width(),
+                    tr.get_height(),
+                ))
+                .set_window_rect(Rect::new(
+                    wr.get_x() + dx,
+                    wr.get_y() + dy,
+                    wr.get_width(),
+                    wr.get_height(),
+                ))
+                .set_left_handle(Rect::new(
+                    lh.get_x() + dx,
+                    lh.get_y() + dy,
+                    lh.get_width(),
+                    lh.get_height(),
+                ))
+                .set_right_handle(Rect::new(
+                    rh.get_x() + dx,
+                    rh.get_y() + dy,
+                    rh.get_width(),
+                    rh.get_height(),
+                ));
+            let _: &mut Self = out.set_slider_rects(Some(sl));
+        }
+        out
     }
 }
 
@@ -793,11 +897,11 @@ impl ChartRegionSolver {
     /// # Arguments
     ///
     /// - `&EuvChartOption` - Declarative chart option document.
-    /// - `Rect` - Full logical canvas bounds.
-    /// - `Rect` - Visible scroll viewport clamped inside `bounds`.
+    /// - `(Rect, Rect)` - Full logical canvas `bounds` and clamped visible scroll viewport `vis`.
     /// - `(&[EuvChartSeries], &[bool])` - Effective chart series and visibility flags.
     /// - `&[Color]` - Resolved categorical color palette.
     /// - `Option<&EuvChartVisualEvaluator>` - Optional active visual-map evaluator.
+    /// - `bool` - When `true`, skips canvas title/toolbox reservation (widget header bar owns title).
     /// - `&mut OccupiedLabels` - Global collision registry receiving all committed chrome boxes.
     ///
     /// # Returns
@@ -806,13 +910,14 @@ impl ChartRegionSolver {
     #[must_use]
     pub(crate) fn solve(
         option: &EuvChartOption,
-        bounds: Rect,
-        vis: Rect,
+        rects: (Rect, Rect),
         series_vis: (&[EuvChartSeries], &[bool]),
         palette: &[Color],
         visual_eval: Option<&EuvChartVisualEvaluator>,
+        suppress_title: bool,
         occupied: &mut OccupiedLabels,
     ) -> ChartRegionLayout {
+        let (bounds, vis): (Rect, Rect) = rects;
         let outer_pad: f32 = if bounds.get_width() < 340.0 || bounds.get_height() < 250.0 {
             ENGINE_CANVAS_MIN_PAD
         } else {
@@ -829,9 +934,10 @@ impl ChartRegionSolver {
         let vis_chrome_right: f32 = (vis.right() - outer_pad).min(safe_canvas.right());
         let vis_chrome_w: f32 = (vis_chrome_right - vis_chrome_x).max(20.0);
         let mut remaining: Rect = safe_canvas;
-        let has_title: bool = option.title_opt().is_some_and(|t_cfg: &EuvChartTitle| {
-            !t_cfg.get_text().is_empty() || !t_cfg.get_subtext().is_empty()
-        });
+        let has_title: bool = !suppress_title
+            && option.title_opt().is_some_and(|t_cfg: &EuvChartTitle| {
+                !t_cfg.get_text().is_empty() || !t_cfg.get_subtext().is_empty()
+            });
         let toolbox_rect: Option<Rect> = if has_title {
             resolve_toolbox_reservation(
                 option.toolbox_opt(),

@@ -47,6 +47,10 @@ pub struct CoreRuntimeHooks {
     #[debug(skip)]
     #[get(type(copy))]
     pub(crate) is_owner_tag_in_subtree: Option<fn(u64, u64) -> bool>,
+    /// Disposes a reactive owner scope identified by its raw `owner_tag` without allocating per-node cleanup closures.
+    #[debug(skip)]
+    #[get(type(copy))]
+    pub(crate) dispose_owner_tag: Option<fn(u64)>,
     /// Notified on imperative `Context` field reads so a reactive bridge can lazily track dependencies.
     #[debug(skip)]
     #[get(type(copy))]

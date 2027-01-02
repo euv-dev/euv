@@ -597,8 +597,16 @@ pub(crate) fn active_theme_state() -> Option<UiThemeState> {
 #[must_use]
 pub(crate) fn use_live_tokens(fallback: ThemeTokens) -> ThemeTokens {
     let _: u64 = theme_provider_signal().get();
-    match active_theme_state() {
-        Some(theme) => theme.get_tokens().try_get().unwrap_or(fallback),
+    let tokens_opt: Option<Memo<ThemeTokens>> =
+        ACTIVE_THEME_STATE.with(|slot: &RefCell<Option<UiThemeState>>| {
+            slot.try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, Option<UiThemeState>>| {
+                    guard.as_ref().map(UiThemeState::get_tokens)
+                })
+        });
+    match tokens_opt {
+        Some(tokens) => tokens.try_get().unwrap_or(fallback),
         None => fallback,
     }
 }
@@ -614,14 +622,22 @@ pub(crate) fn use_live_tokens(fallback: ThemeTokens) -> ThemeTokens {
 /// - `ThemeTokens` - Current theme tokens read without reactive tracking.
 #[must_use]
 pub(crate) fn live_tokens_untracked(fallback: ThemeTokens) -> ThemeTokens {
-    match active_theme_state() {
-        Some(theme) => {
-            let tokens: Memo<ThemeTokens> = theme.get_tokens();
-            bind_selection_theme(tokens, None);
-            ReactiveRuntime::untracked(|| tokens.try_get()).unwrap_or(fallback)
-        }
-        None => fallback,
-    }
+    let tokens_opt: Option<Memo<ThemeTokens>> =
+        ACTIVE_THEME_STATE.with(|slot: &RefCell<Option<UiThemeState>>| {
+            slot.try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, Option<UiThemeState>>| {
+                    guard.as_ref().map(UiThemeState::get_tokens)
+                })
+        });
+    let Some(tokens) = tokens_opt else {
+        return fallback;
+    };
+    let Some(resolved) = ReactiveRuntime::untracked(|| tokens.try_get()) else {
+        return fallback;
+    };
+    bind_selection_theme(tokens, None);
+    resolved
 }
 
 /// Remaps one RGB-matched color entry from `pairs` while preserving `color`'s alpha channel.

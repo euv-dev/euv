@@ -76,4 +76,9 @@ pub struct BackgroundTaskScheduler {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) tasks: BTreeMap<u64, BackgroundTaskRecord>,
+    /// Whether the most recent OS background scheduler dispatch was accepted by an active native OS bridge.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) os_backed: bool,
 }

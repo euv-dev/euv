@@ -85,6 +85,16 @@ impl SystemEventSubscription {
             }
         });
     }
+
+    /// Returns `true` when at least one scoped system event hook is registered on the current thread.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when one or more system event listeners are registered.
+    #[must_use]
+    pub fn has_any_hooks() -> bool {
+        has_any_system_event_listeners()
+    }
 }
 
 /// Default upright portrait gravity sample for `DeviceMotionSample`.
@@ -709,6 +719,21 @@ impl SystemEventHub {
         let Self { next_id, listeners } = self;
         listeners.clear();
         *next_id = 0;
+    }
+
+    /// Returns `true` when no system event listeners are registered.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - System event hub reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `listeners` is empty.
+    #[must_use]
+    pub(crate) fn is_empty(&self) -> bool {
+        let Self { listeners, .. } = self;
+        listeners.is_empty()
     }
 
     /// Clones callbacks for all non-frozen listeners so invocation happens outside any hub borrow.

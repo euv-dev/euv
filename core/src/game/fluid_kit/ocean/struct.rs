@@ -165,6 +165,33 @@ pub struct OceanPatchDesc {
     pub(crate) seabed_y: f32,
 }
 
+/// Precomputed per-wave Gerstner dispersion and geometry constants avoiding repeated `sqrt` and divisions across patch vertices.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PreparedGerstnerWave {
+    /// Unit horizontal X propagation component.
+    pub(crate) dx: f32,
+    /// Unit horizontal Z propagation component.
+    pub(crate) dz: f32,
+    /// Spatial wave number `k = 2*pi / wavelength`.
+    pub(crate) k_val: f32,
+    /// Vertical wave amplitude in meters.
+    pub(crate) amp: f32,
+    /// Dimensionless steepness factor `steep`.
+    pub(crate) steep: f32,
+    /// Precomputed horizontal displacement amplitude `steep / k`.
+    pub(crate) horiz_amp: f32,
+    /// Precomputed vertical slope factor `k * amp`.
+    pub(crate) k_amp: f32,
+    /// Precomputed directional product `dx * dx`.
+    pub(crate) dx2: f32,
+    /// Precomputed directional product `dx * dz`.
+    pub(crate) dxz: f32,
+    /// Precomputed directional product `dz * dz`.
+    pub(crate) dz2: f32,
+    /// Precomputed time-shifted phase offset `phase_offset - omega * sim_time`.
+    pub(crate) time_phase: f32,
+}
+
 /// Reusable multi-cascade directional Gerstner + JONSWAP ocean surface synthesis and optics engine.
 #[derive(Clone, Data, Debug, PartialEq)]
 pub struct OceanSurface3D {

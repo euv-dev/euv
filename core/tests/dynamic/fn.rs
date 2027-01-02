@@ -467,47 +467,69 @@ fn make_card_release_manifest(
         .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
         .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
     let _: &mut ReleaseManifest = manifest
-        .insert_artifact(
-            BlobArtifact::new(
+        .insert_artifact({
+            let mut art: BlobArtifact = BlobArtifact::new(
                 "page-a".to_string(),
                 "1.0.0".to_string(),
                 page_a_sha,
                 page_a_bytes.len() as u64,
                 art_kind,
-            )
-            .with_contract("euv:page-a/v1", 1, 1, 1, 1),
-        )
-        .insert_artifact(
-            BlobArtifact::new(
+            );
+            let _: &mut BlobArtifact = art
+                .set_interface_id("euv:page-a/v1".to_string())
+                .set_interface_version(1)
+                .set_state_schema_version(1)
+                .set_min_host_abi(1)
+                .set_max_host_abi(1);
+            art
+        })
+        .insert_artifact({
+            let mut art: BlobArtifact = BlobArtifact::new(
                 "page-b".to_string(),
                 "1.0.0".to_string(),
                 page_b_sha,
                 page_b_bytes.len() as u64,
                 art_kind,
-            )
-            .with_contract("euv:page-b/v1", 1, 1, 1, 1),
-        )
-        .insert_artifact(
-            BlobArtifact::new(
+            );
+            let _: &mut BlobArtifact = art
+                .set_interface_id("euv:page-b/v1".to_string())
+                .set_interface_version(1)
+                .set_state_schema_version(1)
+                .set_min_host_abi(1)
+                .set_max_host_abi(1);
+            art
+        })
+        .insert_artifact({
+            let mut art: BlobArtifact = BlobArtifact::new(
                 "card".to_string(),
                 card_a_ver.to_string(),
                 card_a_sha,
                 card_a_bytes.len() as u64,
                 art_kind,
-            )
-            .with_contract(PRODUCT_CARD_INTERFACE_ID, 1, 1, 1, 1),
-        );
+            );
+            let _: &mut BlobArtifact = art
+                .set_interface_id(PRODUCT_CARD_INTERFACE_ID.to_string())
+                .set_interface_version(1)
+                .set_state_schema_version(1)
+                .set_min_host_abi(1)
+                .set_max_host_abi(1);
+            art
+        });
     if card_b_ver != card_a_ver {
-        let _: &mut ReleaseManifest = manifest.insert_artifact(
-            BlobArtifact::new(
-                "card".to_string(),
-                card_b_ver.to_string(),
-                card_b_sha,
-                card_b_bytes.len() as u64,
-                art_kind,
-            )
-            .with_contract(PRODUCT_CARD_INTERFACE_ID, 1, 1, 1, 1),
+        let mut card_b_art: BlobArtifact = BlobArtifact::new(
+            "card".to_string(),
+            card_b_ver.to_string(),
+            card_b_sha,
+            card_b_bytes.len() as u64,
+            art_kind,
         );
+        let _: &mut BlobArtifact = card_b_art
+            .set_interface_id(PRODUCT_CARD_INTERFACE_ID.to_string())
+            .set_interface_version(1)
+            .set_state_schema_version(1)
+            .set_min_host_abi(1)
+            .set_max_host_abi(1);
+        let _: &mut ReleaseManifest = manifest.insert_artifact(card_b_art);
     }
     let route_a: RouteManifest =
         RouteManifest::new("/route-a".to_string(), "page-a@1.0.0".to_string())

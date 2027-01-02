@@ -560,6 +560,7 @@ pub(crate) fn normalize_op_alias(raw: &str) -> String {
         "tone" => AI_DYNAMIC_OP_PLAY_TONE,
         "prompt" => AI_DYNAMIC_OP_SEND_PROMPT,
         "bus" => AI_DYNAMIC_OP_EMIT_BUS,
+        AI_DYNAMIC_ALIAS_FETCH => AI_DYNAMIC_OP_HTTP_FETCH,
         other => other,
     };
     mapped.to_string()
@@ -744,13 +745,14 @@ pub(crate) fn is_valid_webview_url(url: &str, allow_template: bool) -> bool {
     trimmed.starts_with(AI_DYNAMIC_URL_HTTP) || trimmed.starts_with(AI_DYNAMIC_URL_HTTPS)
 }
 
-/// Recursively validates tree depth, total node budget, handler operation limits, and static WebView URLs.
+/// Recursively validates tree depth, partitioned node budgets, handler operation limits, and static WebView URLs.
 ///
 /// # Arguments
 ///
 /// - `&AiDynamicNode` - Node currently being inspected.
 /// - `usize` - Current 1-based depth.
-/// - `&mut usize` - Running total node counter.
+/// - `&mut usize` - Running node counter for the current eagerly mounted partition (`<= AI_DYNAMIC_MAX_NODES`).
+/// - `&mut usize` - Running cumulative node counter across all partitions (`<= AI_DYNAMIC_MAX_TOTAL_PARTITIONED_NODES`).
 ///
 /// # Returns
 ///
@@ -759,6 +761,7 @@ pub(crate) fn validate_ai_dynamic_node(
     node: &AiDynamicNode,
     depth: usize,
     node_count: &mut usize,
+    total_nodes: &mut usize,
 ) -> Result<(), AiDynamicParseError> {
     if depth > AI_DYNAMIC_MAX_DEPTH {
         return Err(AiDynamicParseError::BudgetExceeded(
@@ -771,17 +774,28 @@ pub(crate) fn validate_ai_dynamic_node(
             AI_DYNAMIC_ERR_NODE_LIMIT.to_string(),
         ));
     }
+    *total_nodes = total_nodes.saturating_add(1);
+    if *total_nodes > AI_DYNAMIC_MAX_TOTAL_PARTITIONED_NODES {
+        return Err(AiDynamicParseError::BudgetExceeded(
+            AI_DYNAMIC_ERR_TOTAL_NODE_LIMIT.to_string(),
+        ));
+    }
     match node {
         AiDynamicNode::Column { children, .. }
         | AiDynamicNode::Row { children, .. }
         | AiDynamicNode::Grid { children, .. }
         | AiDynamicNode::Card { children, .. }
-        | AiDynamicNode::Collapsible { children, .. }
         | AiDynamicNode::Scroll { children, .. }
         | AiDynamicNode::Stack { children, .. }
         | AiDynamicNode::Modal { children, .. } => {
             for child in children {
-                validate_ai_dynamic_node(child, depth + 1, node_count)?;
+                validate_ai_dynamic_node(child, depth + 1, node_count, total_nodes)?;
+            }
+        }
+        AiDynamicNode::Collapsible { children, .. } => {
+            let mut branch_nodes: usize = 0;
+            for child in children {
+                validate_ai_dynamic_node(child, depth + 1, &mut branch_nodes, total_nodes)?;
             }
         }
         AiDynamicNode::Box {
@@ -793,13 +807,14 @@ pub(crate) fn validate_ai_dynamic_node(
                 ));
             }
             for child in children {
-                validate_ai_dynamic_node(child, depth + 1, node_count)?;
+                validate_ai_dynamic_node(child, depth + 1, node_count, total_nodes)?;
             }
         }
         AiDynamicNode::Tabs { tabs, .. } => {
             for tab in tabs {
+                let mut tab_nodes: usize = 0;
                 for child in tab.get_children() {
-                    validate_ai_dynamic_node(child, depth + 1, node_count)?;
+                    validate_ai_dynamic_node(child, depth + 1, &mut tab_nodes, total_nodes)?;
                 }
             }
         }
@@ -809,15 +824,15 @@ pub(crate) fn validate_ai_dynamic_node(
             ..
         } => {
             for child in then_nodes {
-                validate_ai_dynamic_node(child, depth + 1, node_count)?;
+                validate_ai_dynamic_node(child, depth + 1, node_count, total_nodes)?;
             }
             for child in else_nodes {
-                validate_ai_dynamic_node(child, depth + 1, node_count)?;
+                validate_ai_dynamic_node(child, depth + 1, node_count, total_nodes)?;
             }
         }
         AiDynamicNode::Repeat { template, .. } => {
             for child in template {
-                validate_ai_dynamic_node(child, depth + 1, node_count)?;
+                validate_ai_dynamic_node(child, depth + 1, node_count, total_nodes)?;
             }
         }
         AiDynamicNode::Button { on_click, .. } => {
@@ -952,7 +967,8 @@ pub(crate) fn decode_ai_dynamic_value(
     let spec: AiDynamicSpec = from_value(value)
         .map_err(|err: Error| AiDynamicParseError::InvalidJson(err.to_string()))?;
     let mut node_count: usize = 0;
-    validate_ai_dynamic_node(spec.get_root(), 1, &mut node_count)?;
+    let mut total_nodes: usize = 0;
+    validate_ai_dynamic_node(spec.get_root(), 1, &mut node_count, &mut total_nodes)?;
     if count_handler_ops(spec.get_on_mount()) > AI_DYNAMIC_MAX_OPS_PER_HANDLER {
         return Err(AiDynamicParseError::BudgetExceeded(
             AI_DYNAMIC_ERR_OPS_LIMIT.to_string(),
@@ -2037,13 +2053,19 @@ pub(crate) fn apply_ai_dynamic_style_scene_effects(
             let chosen_easing: Easing = spring_easing.unwrap_or(MOTION_EASE_ENTER);
             let with_spring_rise: bool = spring_easing.is_some();
             ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-                let mut transition: NodeTransition = NodeTransition::for_node(node_id)
-                    .with_duration(dur)
-                    .with_opacity(0.0, 1.0);
+                let mut transition: NodeTransition = NodeTransition::for_node(node_id);
+                let _: &mut NodeTransition = transition
+                    .set_duration(dur.max(0.016))
+                    .set_from_opacity(0.0)
+                    .set_to_opacity(1.0);
                 if with_spring_rise {
-                    transition = transition
-                        .with_offset(Point::new(0.0, 10.0), Point::new(0.0, 0.0))
-                        .with_scale(0.96, 1.0);
+                    let _: &mut NodeTransition = transition
+                        .set_from_tx(0.0)
+                        .set_from_ty(10.0)
+                        .set_to_tx(0.0)
+                        .set_to_ty(0.0)
+                        .set_from_scale(0.96)
+                        .set_to_scale(1.0);
                 }
                 let _: &mut NodeTransition = transition.set_easing(chosen_easing);
                 tree.start_transition(transition);
@@ -2064,14 +2086,16 @@ pub(crate) fn start_ai_dynamic_stream_entrance(ctx: &Context, node_id: NodeId) {
         return;
     }
     ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-        let mut transition: NodeTransition = NodeTransition::for_node(node_id)
-            .with_duration(dur)
-            .with_opacity(0.0, 1.0)
-            .with_offset(
-                Point::new(0.0, AI_DYNAMIC_STREAM_ENTER_Y_OFFSET),
-                Point::new(0.0, 0.0),
-            );
-        let _: &mut NodeTransition = transition.set_easing(MOTION_EASE_ENTER);
+        let mut transition: NodeTransition = NodeTransition::for_node(node_id);
+        let _: &mut NodeTransition = transition
+            .set_duration(dur.max(0.016))
+            .set_from_opacity(0.0)
+            .set_to_opacity(1.0)
+            .set_from_tx(0.0)
+            .set_from_ty(AI_DYNAMIC_STREAM_ENTER_Y_OFFSET)
+            .set_to_tx(0.0)
+            .set_to_ty(0.0)
+            .set_easing(MOTION_EASE_ENTER);
         tree.start_transition(transition);
     });
 }
@@ -2140,7 +2164,7 @@ pub(crate) fn mount_ai_dynamic_slot(
             }
             if !child_ids.is_empty() {
                 ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-                    tree.replace_children(host_id, child_ids);
+                    tree.replace_children(host_id, &child_ids);
                 });
             }
             if animate_entrance {
@@ -2252,7 +2276,7 @@ pub(crate) fn reconcile_ai_dynamic_slot(
         if next_ids != old_child_ids {
             let ctx: Context = Context::current();
             ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-                tree.replace_children(host_id, next_ids);
+                tree.replace_children(host_id, &next_ids);
             });
         }
         prev.key = next_key;
@@ -2332,13 +2356,25 @@ where
             }
             let rt_title: Signal<AiDynamicStateMap> = shared_state;
             let rt_sub: Signal<AiDynamicStateMap> = shared_state;
+            let has_title_text: bool = !title_tpl.is_empty();
+            let has_sub_text: bool = !sub_tpl.is_empty();
+            let title_has_tpl: bool = title_tpl.contains("{{");
+            let sub_has_tpl: bool = sub_tpl.contains("{{");
             let title_text = move || -> String {
-                let st: AiDynamicStateMap = rt_title.get();
-                interpolate_ai_dynamic_template(&title_tpl, &st, &AiDynamicEvalScope::default())
+                if !title_has_tpl {
+                    return title_tpl.clone();
+                }
+                rt_title.with_ref(|st: &AiDynamicStateMap| {
+                    interpolate_ai_dynamic_template(&title_tpl, st, &AiDynamicEvalScope::default())
+                })
             };
             let sub_text = move || -> String {
-                let st: AiDynamicStateMap = rt_sub.get();
-                interpolate_ai_dynamic_template(&sub_tpl, &st, &AiDynamicEvalScope::default())
+                if !sub_has_tpl {
+                    return sub_tpl.clone();
+                }
+                rt_sub.with_ref(|st: &AiDynamicStateMap| {
+                    interpolate_ai_dynamic_template(&sub_tpl, st, &AiDynamicEvalScope::default())
+                })
             };
             let head_row_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
@@ -2370,7 +2406,7 @@ where
                 }
             };
             let mut head_items: Vec<NodeId> = Vec::new();
-            if !title_sig.get_untracked().is_empty() {
+            if has_title_text {
                 head_items.push(view! {
                     text {
                         bind_style: title_style
@@ -2378,7 +2414,7 @@ where
                     }
                 });
             }
-            if !subtitle_sig.get_untracked().is_empty() {
+            if has_sub_text {
                 head_items.push(view! {
                     text {
                         bind_style: sub_style
@@ -2587,7 +2623,8 @@ where
         Rc::new(RefCell::new(AiDynamicReconcileState {
             root_slot: None,
             fallback_scope: None,
-            handlers: BTreeMap::new(),
+            handlers: Rc::new(BTreeMap::new()),
+            initial_state: Rc::new(AiDynamicStateMap::new()),
             tokens: None,
             stats: AiDynamicReconcileStats::default(),
         }));
@@ -2616,6 +2653,7 @@ where
                             root_slot: guard.root_slot.take(),
                             fallback_scope: guard.fallback_scope.take(),
                             handlers: take(&mut guard.handlers),
+                            initial_state: take(&mut guard.initial_state),
                             tokens: guard.tokens.take(),
                             stats: guard.stats,
                         },
@@ -2627,6 +2665,7 @@ where
                     mut root_slot,
                     mut fallback_scope,
                     mut handlers,
+                    mut initial_state,
                     mut tokens,
                     mut stats,
                 } = taken_state;
@@ -2654,7 +2693,7 @@ where
                         fallback_scope = Some(fb_scope);
                         tokens = Some(live);
                         eff_ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-                            tree.replace_children(content_host_id, vec![empty_node]);
+                            tree.replace_children(content_host_id, &[empty_node]);
                         });
                     }
                     Some(Err(err_msg)) => {
@@ -2681,7 +2720,7 @@ where
                         fallback_scope = Some(fb_scope);
                         tokens = Some(live);
                         eff_ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-                            tree.replace_children(content_host_id, vec![alert_node]);
+                            tree.replace_children(content_host_id, &[alert_node]);
                         });
                     }
                     Some(Ok((spec, is_streaming))) => {
@@ -2691,20 +2730,44 @@ where
                         if let Some(prev_fb) = fallback_scope.take() {
                             prev_fb.dispose();
                         }
-                        let cur_snap: AiDynamicStateSnapshot = capture_ai_dynamic_state_snapshot(
-                            spec.get_version(),
-                            0,
-                            &shared_state.get_untracked(),
-                        );
-                        let merged_state: AiDynamicStateMap =
-                            migrate_ai_dynamic_state_snapshot(&cur_snap, spec.get_initial_state());
-                        if merged_state != *cur_snap.get_state() {
+                        let needs_state_merge: bool =
+                            shared_state.with_ref_untracked(|cur_map: &AiDynamicStateMap| {
+                                spec.get_initial_state()
+                                    .keys()
+                                    .any(|key: &String| !cur_map.contains_key(key))
+                            });
+                        if needs_state_merge {
+                            let merged_state: AiDynamicStateMap =
+                                shared_state.with_ref_untracked(|cur_map: &AiDynamicStateMap| {
+                                    let cur_snap: AiDynamicStateSnapshot =
+                                        capture_ai_dynamic_state_snapshot(
+                                            spec.get_version(),
+                                            0,
+                                            cur_map,
+                                        );
+                                    migrate_ai_dynamic_state_snapshot(
+                                        &cur_snap,
+                                        spec.get_initial_state(),
+                                    )
+                                });
                             let _: bool = shared_state.set(merged_state);
                         }
+                        let same_handlers: bool = *handlers == *spec.get_handlers();
+                        let handlers_rc: Rc<BTreeMap<String, Vec<AiDynamicOp>>> = if same_handlers {
+                            Rc::clone(&handlers)
+                        } else {
+                            Rc::new(spec.get_handlers().clone())
+                        };
+                        let initial_rc: Rc<AiDynamicStateMap> =
+                            if *initial_state == *spec.get_initial_state() {
+                                Rc::clone(&initial_state)
+                            } else {
+                                Rc::new(spec.get_initial_state().clone())
+                            };
                         let mut runtime: AiDynamicRuntime = base_runtime.clone();
                         let _: &mut AiDynamicRuntime = runtime
-                            .set_initial_state(Rc::new(spec.get_initial_state().clone()))
-                            .set_handlers(Rc::new(spec.get_handlers().clone()));
+                            .set_initial_state(Rc::clone(&initial_rc))
+                            .set_handlers(Rc::clone(&handlers_rc));
                         if !is_streaming {
                             if !spec.get_on_mount().is_empty() && !mounted_on_complete.get() {
                                 mounted_on_complete.set(true);
@@ -2716,8 +2779,7 @@ where
                         } else {
                             mounted_on_complete.set(false);
                         }
-                        let same_env: bool =
-                            handlers == *spec.get_handlers() && tokens == Some(live);
+                        let same_env: bool = same_handlers && tokens == Some(live);
                         let root_key: String = ai_dynamic_node_stable_key(spec.get_root(), 0);
                         let prev_root_id: Option<NodeId> = root_slot
                             .as_ref()
@@ -2729,33 +2791,39 @@ where
                             same_env,
                             animate_new: is_streaming,
                         };
+                        let prev_slot_opt: Option<AiDynamicMountedSlot> = root_slot.take();
                         let next_slot: AiDynamicMountedSlot =
-                            if let Some(prev_slot) = root_slot.take() {
-                                reconcile_ai_dynamic_slot(
-                                    prev_slot,
-                                    spec.get_root(),
-                                    root_key,
-                                    &rctx,
-                                    &mut stats,
-                                )
-                            } else {
-                                mount_ai_dynamic_slot(
-                                    spec.get_root(),
-                                    root_key,
-                                    rctx.runtime,
-                                    rctx.scope,
-                                    rctx.depth,
-                                    rctx.animate_new,
-                                    &mut stats,
-                                )
-                            };
+                            eff_ctx.get_scene().with_mount_batch(|| {
+                                if let Some(prev_slot) = prev_slot_opt {
+                                    reconcile_ai_dynamic_slot(
+                                        prev_slot,
+                                        spec.get_root(),
+                                        root_key,
+                                        &rctx,
+                                        &mut stats,
+                                    )
+                                } else {
+                                    mount_ai_dynamic_slot(
+                                        spec.get_root(),
+                                        root_key,
+                                        rctx.runtime,
+                                        rctx.scope,
+                                        rctx.depth,
+                                        rctx.animate_new,
+                                        &mut stats,
+                                    )
+                                }
+                            });
                         let next_root_id: NodeId = next_slot.node_id;
                         root_slot = Some(next_slot);
-                        handlers = spec.get_handlers().clone();
+                        if !same_handlers {
+                            handlers = handlers_rc;
+                        }
+                        initial_state = initial_rc;
                         tokens = Some(live);
                         if prev_root_id != Some(next_root_id) {
                             eff_ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-                                tree.replace_children(content_host_id, vec![next_root_id]);
+                                tree.replace_children(content_host_id, &[next_root_id]);
                             });
                         }
                     }
@@ -2767,6 +2835,7 @@ where
                         let old_fb: Option<Scope> =
                             replace(&mut guard.fallback_scope, fallback_scope);
                         guard.handlers = handlers;
+                        guard.initial_state = initial_state;
                         guard.tokens = tokens;
                         guard.stats = stats;
                         (old_slot, old_fb)
@@ -3305,6 +3374,7 @@ pub(crate) fn find_ai_dynamic_policy_violation(
             | AiDynamicOp::SendNotification { .. }
             | AiDynamicOp::Haptic { .. }
             | AiDynamicOp::RequestPermission { .. }
+            | AiDynamicOp::HttpFetch { .. }
                 if !policy.get_allow_host_actions() =>
             {
                 return Some(AI_SCRIPT_ERR_POLICY_HOST);
@@ -3755,10 +3825,6 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                     viewport_dims,
                     policy,
                 )?;
-                if exec.get_state_changed() {
-                    *state = exec.get_next_state().clone();
-                    *mutated = true;
-                }
                 for audio_cmd in exec.get_audio_commands().iter() {
                     match audio_cmd {
                         AiScriptAudioCmd::Cue {
@@ -3831,6 +3897,10 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                             });
                         }
                     }
+                }
+                if let Some(next_state) = exec.into_mutated_state() {
+                    *state = next_state;
+                    *mutated = true;
                 }
             }
             AiDynamicOp::CallHandler { handler_id, args } => {
@@ -4068,6 +4138,94 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                     rationale: reason,
                 });
             }
+            AiDynamicOp::HttpFetch {
+                url_expr,
+                method,
+                body_expr,
+                headers,
+                target_key,
+                error_key,
+                loading_key,
+            } => {
+                let url: String = eval_ai_dynamic_text(url_expr, state, scope)
+                    .trim()
+                    .to_string();
+                let norm_method: String = if method.trim().is_empty() {
+                    AI_DYNAMIC_HTTP_METHOD_GET.to_string()
+                } else {
+                    method.trim().to_ascii_uppercase()
+                };
+                if !is_valid_webview_url(&url, false) {
+                    if !error_key.is_empty() {
+                        let _: Option<Value> = state.insert(
+                            error_key.clone(),
+                            Value::String(AI_DYNAMIC_ERR_INVALID_URL.to_string()),
+                        );
+                        *mutated = true;
+                    }
+                    if !loading_key.is_empty() {
+                        let _: Option<Value> =
+                            state.insert(loading_key.clone(), Value::Bool(false));
+                        *mutated = true;
+                    }
+                    *toast_out = Some(AiDynamicToastState::new(
+                        AI_DYNAMIC_ERR_INVALID_URL.to_string(),
+                        AiDynamicTone::Destructive,
+                        0,
+                    ));
+                } else if !HttpFetchClient::is_supported_method(&norm_method) {
+                    if !error_key.is_empty() {
+                        let _: Option<Value> = state.insert(
+                            error_key.clone(),
+                            Value::String(AI_DYNAMIC_ERR_HTTP_METHOD.to_string()),
+                        );
+                        *mutated = true;
+                    }
+                    if !loading_key.is_empty() {
+                        let _: Option<Value> =
+                            state.insert(loading_key.clone(), Value::Bool(false));
+                        *mutated = true;
+                    }
+                    *toast_out = Some(AiDynamicToastState::new(
+                        AI_DYNAMIC_ERR_HTTP_METHOD.to_string(),
+                        AiDynamicTone::Destructive,
+                        0,
+                    ));
+                } else {
+                    let body: Option<String> = if body_expr.trim().is_empty() {
+                        None
+                    } else {
+                        match eval_ai_dynamic_expr(body_expr, state, scope) {
+                            Value::Null => None,
+                            Value::String(s) => Some(s),
+                            other => Some(other.to_string()),
+                        }
+                    };
+                    let mut eval_headers: BTreeMap<String, String> = BTreeMap::new();
+                    for (hk, hv) in headers.iter() {
+                        let resolved_v: String = eval_ai_dynamic_text(hv, state, scope);
+                        let _: Option<String> = eval_headers.insert(hk.clone(), resolved_v);
+                    }
+                    if !loading_key.is_empty() {
+                        let _: Option<Value> = state.insert(loading_key.clone(), Value::Bool(true));
+                        *mutated = true;
+                    }
+                    if !error_key.is_empty() {
+                        let _: Option<Value> =
+                            state.insert(error_key.clone(), Value::String(String::new()));
+                        *mutated = true;
+                    }
+                    events_out.push(AiDynamicHostEvent::HttpFetch {
+                        url,
+                        method: norm_method,
+                        body,
+                        headers: eval_headers,
+                        target_key: target_key.clone(),
+                        error_key: error_key.clone(),
+                        loading_key: loading_key.clone(),
+                    });
+                }
+            }
         }
     }
     Ok(())
@@ -4089,6 +4247,15 @@ pub(crate) fn map_ai_dynamic_tone(tone: AiDynamicTone) -> EuvTone {
         AiDynamicTone::Success => EuvTone::Success,
         AiDynamicTone::Warning => EuvTone::Warning,
         AiDynamicTone::Destructive => EuvTone::Destructive,
+        AiDynamicTone::Custom(rgb) => {
+            let bg: Color = Color::hex(rgb);
+            let fg: Color = if contrast_ratio(COLOR_WHITE, bg) >= contrast_ratio(COLOR_BLACK, bg) {
+                COLOR_WHITE
+            } else {
+                COLOR_BLACK
+            };
+            EuvTone::Custom(SurfaceColors::new(bg, fg, bg))
+        }
     }
 }
 
@@ -4108,6 +4275,15 @@ pub(crate) fn map_ai_dynamic_surface_role(tone: AiDynamicTone) -> SurfaceRole {
         AiDynamicTone::Success => SurfaceRole::Success,
         AiDynamicTone::Warning => SurfaceRole::Warning,
         AiDynamicTone::Destructive => SurfaceRole::Destructive,
+        AiDynamicTone::Custom(rgb) => {
+            let bg: Color = Color::hex(rgb);
+            let fg: Color = if contrast_ratio(COLOR_WHITE, bg) >= contrast_ratio(COLOR_BLACK, bg) {
+                COLOR_WHITE
+            } else {
+                COLOR_BLACK
+            };
+            SurfaceRole::Custom(SurfaceColors::new(bg, fg, bg))
+        }
     }
 }
 
@@ -4127,6 +4303,16 @@ pub(crate) fn map_ai_dynamic_button_variant(variant: AiDynamicButtonVariant) -> 
         AiDynamicButtonVariant::Outline => EuvButtonVariant::Outline,
         AiDynamicButtonVariant::Ghost => EuvButtonVariant::Ghost,
         AiDynamicButtonVariant::Destructive => EuvButtonVariant::Destructive,
+        AiDynamicButtonVariant::Custom(rgb) => {
+            let bg: Color = Color::hex(rgb);
+            let fg: Color = if contrast_ratio(COLOR_WHITE, bg) >= contrast_ratio(COLOR_BLACK, bg) {
+                COLOR_WHITE
+            } else {
+                COLOR_BLACK
+            };
+            let surf: SurfaceColors = SurfaceColors::new(bg, fg, bg);
+            EuvButtonVariant::Custom(CustomInteractionColors::uniform(surf))
+        }
     }
 }
 
@@ -4295,6 +4481,17 @@ pub(crate) fn build_ai_dynamic_chart_option(
                 .smooth(true)
                 .area(0.28),
         ),
+        AiDynamicChartKind::Custom {
+            smooth,
+            area_opacity_pct,
+        } => {
+            let mut series: EuvChartLineSeries =
+                EuvChartLineSeries::from_values(values).smooth(smooth);
+            if area_opacity_pct > 0 {
+                series = series.area((area_opacity_pct.min(100) as f32) / 100.0);
+            }
+            EuvChartSeriesData::Line(series)
+        }
     };
     let mut opt: EuvChartOption = EuvChartOption::default()
         .x_axis(EuvChartAxis::category(categories))
@@ -5199,12 +5396,20 @@ pub(crate) fn mount_ai_dynamic_node(
             };
             let open_sig: Signal<bool> = Signal::new(init_open);
             let resolved_title: String = interpolate_ai_dynamic_template(title, &st_now, &scope);
-            let mounted: Vec<NodeId> = children
-                .iter()
-                .map(|c: &AiDynamicNode| {
-                    mount_ai_dynamic_node(c, runtime.clone(), scope.clone(), depth + 1)
-                })
-                .collect();
+            let children_owned: Vec<AiDynamicNode> = children.clone();
+            let rt_col: AiDynamicRuntime = runtime.clone();
+            let scope_col: AiDynamicEvalScope = scope.clone();
+            let body_children = move || -> Vec<NodeId> {
+                if !open_sig.get() {
+                    return Vec::new();
+                }
+                children_owned
+                    .iter()
+                    .map(|c: &AiDynamicNode| {
+                        mount_ai_dynamic_node(c, rt_col.clone(), scope_col.clone(), depth + 1)
+                    })
+                    .collect()
+            };
             let inner_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Width::Min(Length::Number(0.0))
@@ -5213,7 +5418,7 @@ pub(crate) fn mount_ai_dynamic_node(
             let body: NodeId = view! {
                 column {
                     style: inner_style
-                    ..mounted
+                    bind_children: body_children
                 }
             };
             let root: NodeId = view! {
@@ -5381,6 +5586,16 @@ pub(crate) fn mount_ai_dynamic_node(
                         Paint::Background(pal.get_muted())
                         Paint::Radius(Length::Number(geom.get_radius_sm()))
                         Text::Color(pal.get_foreground())
+                    },
+                    AiDynamicTextStyle::Custom {
+                        size_px,
+                        bold,
+                        mono,
+                    } => style! {
+                        Text::Size(Length::Number((size_px.max(8)) as f32))
+                        Text::Weight(if bold { FontWeight::SemiBold } else { FontWeight::Normal })
+                        Text::Family(if mono { FontFamily::Monospace } else { FontFamily::default() })
+                        Text::Color(color)
                     },
                 }
             };

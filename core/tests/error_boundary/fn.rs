@@ -3390,13 +3390,15 @@ fn system_back_focused_input_and_single_emit_across_harmony_wearable_quickapp() 
 fn stress_uncapped_fps_ceiling_and_immediate_zero_cpu_idle() {
     let mut win: WindowConfig = WindowConfig::default();
     let mut rcfg: RenderConfig = RenderConfig::software();
-    let _: &mut RenderConfig = rcfg.set_present_mode(PresentMode::Immediate);
-    win.set_size(320, 200).set_render(rcfg.with_max_fps(None));
+    let _: &mut RenderConfig = rcfg
+        .set_present_mode(PresentMode::Immediate)
+        .set_max_fps(DEFAULT_MAX_FPS);
+    win.set_size(320, 200).set_render(rcfg);
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let backend: HeadlessPlatform =
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(120.0);
+    let mut backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = backend.set_refresh_rate_hz(120.0);
     let mut app: App = App::with_platform(cfg, Box::new(backend)).expect("uncapped macos app");
     let box_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let box_mount: Rc<Cell<NodeId>> = Rc::clone(&box_cell);
@@ -3739,10 +3741,16 @@ fn platform_audio_bridge_telemetry_storage_kind_and_tui_unified_api_coverage() {
         PlatformAudioBridge::audio_route_set_force(AudioRouteKind::Earpiece),
         AudioRouteKind::Earpiece
     );
-    assert!(PlatformAudioBridge::audio_capture_read_pcm(160).is_none());
+    assert_eq!(
+        PlatformAudioBridge::audio_capture_read_pcm(160),
+        Err(AudioCaptureError::NotStarted)
+    );
+    assert!(!PlatformAudioBridge::audio_capture_start(def_cfg));
+    PlatformAudioBridge::audio_capture_enable_fallback_loopback(true);
     assert!(PlatformAudioBridge::audio_capture_start(def_cfg));
     assert!(PlatformAudioBridge::audio_capture_is_active());
     assert_eq!(PlatformAudioBridge::audio_capture_config(), Some(def_cfg));
+    assert_eq!(PlatformAudioBridge::audio_capture_read_pcm(160), Ok(None));
     for idx in 0..70u64 {
         PlatformAudioBridge::audio_capture_push_fallback_frame(AudioCaptureFrame::new(
             16_000,
@@ -3751,11 +3759,27 @@ fn platform_audio_bridge_telemetry_storage_kind_and_tui_unified_api_coverage() {
             idx,
         ));
     }
-    let popped: AudioCaptureFrame = PlatformAudioBridge::audio_capture_read_pcm(0).expect("frame");
+    let popped: AudioCaptureFrame = PlatformAudioBridge::audio_capture_read_pcm(0)
+        .expect("read ok")
+        .expect("frame");
     assert_eq!(popped.get_samples_i16().len(), 320);
-    let popped_short: AudioCaptureFrame =
-        PlatformAudioBridge::audio_capture_read_pcm(64).expect("short frame");
+    let popped_short: AudioCaptureFrame = PlatformAudioBridge::audio_capture_read_pcm(64)
+        .expect("read short ok")
+        .expect("short frame");
     assert_eq!(popped_short.get_samples_i16().len(), 64);
+    PlatformAudioBridge::audio_capture_report_error(AudioCaptureError::DeviceError(
+        "mic busy".to_string(),
+    ));
+    assert_eq!(
+        PlatformAudioBridge::audio_capture_read_pcm(64),
+        Err(AudioCaptureError::DeviceError("mic busy".to_string()))
+    );
+    PlatformAudioBridge::audio_capture_report_error(AudioCaptureError::Disconnected);
+    assert_eq!(
+        PlatformAudioBridge::audio_capture_read_pcm(64),
+        Err(AudioCaptureError::Disconnected)
+    );
+    assert!(!PlatformAudioBridge::audio_capture_is_active());
     let stop_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let stop_flag_cb: Arc<AtomicBool> = Arc::clone(&stop_flag);
     PlatformAudioBridge::register_capture_hooks(
@@ -3768,8 +3792,9 @@ fn platform_audio_bridge_telemetry_storage_kind_and_tui_unified_api_coverage() {
         })),
     );
     assert!(PlatformAudioBridge::audio_capture_start(def_cfg));
-    let hooked_frame: AudioCaptureFrame =
-        PlatformAudioBridge::audio_capture_read_pcm(16).expect("hooked frame");
+    let hooked_frame: AudioCaptureFrame = PlatformAudioBridge::audio_capture_read_pcm(16)
+        .expect("hooked read ok")
+        .expect("hooked frame");
     assert_eq!(hooked_frame.get_samples_i16().len(), 16);
     PlatformAudioBridge::audio_capture_stop();
     assert!(!PlatformAudioBridge::audio_capture_is_active());
@@ -6727,4 +6752,16 @@ fn guest_bridge_async_http_start_cancel_and_updater_sync_state_branches() {
         .step_frame()
         .expect("transition active guest -> native clears ime");
     let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn audio_capture_start_without_os_hook_returns_false_honestly() {
+    PlatformAudioBridge::clear_hooks();
+    PlatformAudioBridge::audio_capture_stop();
+    let cfg: AudioInputConfig = AudioInputConfig::default();
+    assert!(
+        !PlatformAudioBridge::audio_capture_start(cfg),
+        "audio_capture_start must return false honestly when no OS capture hook is registered"
+    );
+    assert!(!PlatformAudioBridge::audio_capture_is_active());
 }

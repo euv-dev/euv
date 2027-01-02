@@ -851,6 +851,12 @@ impl TsrUpscaler {
                                     core::arch::aarch64::vdupq_n_f32(0.15);
                                 let ones_v: core::arch::aarch64::float32x4_t =
                                     core::arch::aarch64::vdupq_n_f32(1.0);
+                                let min_ox_v: core::arch::aarch64::float32x4_t =
+                                    core::arch::aarch64::vdupq_n_f32(-0.5);
+                                let max_ox_v: core::arch::aarch64::float32x4_t =
+                                    core::arch::aarch64::vdupq_n_f32(max_ox);
+                                let max_oy_v: core::arch::aarch64::float32x4_t =
+                                    core::arch::aarch64::vdupq_n_f32(max_oy);
                                 let sharp_v: core::arch::aarch64::int16x8_t =
                                     core::arch::aarch64::vdupq_n_s16(sharp_i32 as i16);
                                 while dst_x <= x_fast_end {
@@ -955,10 +961,7 @@ impl TsrUpscaler {
                                                 step_cw_v,
                                             );
                                         let cw_v: core::arch::aarch64::float32x4_t =
-                                            core::arch::aarch64::vaddq_f32(
-                                                rcw_v,
-                                                core::arch::aarch64::vmulq_f32(cam_cw_v, dil_v),
-                                            );
+                                            core::arch::aarch64::vfmaq_f32(rcw_v, cam_cw_v, dil_v);
                                         let cw_ok: core::arch::aarch64::uint32x4_t =
                                             core::arch::aarch64::vandq_u32(
                                                 geom_mask_u32,
@@ -971,152 +974,160 @@ impl TsrUpscaler {
                                             let safe_cw: core::arch::aarch64::float32x4_t =
                                                 core::arch::aarch64::vbslq_f32(cw_ok, cw_v, ones_v);
                                             let inv_cw_v: core::arch::aarch64::float32x4_t =
-                                                core::arch::aarch64::vdivq_f32(ones_v, safe_cw);
+                                                Renderer3D::neon_rcp_4x(safe_cw);
                                             let pox_v: core::arch::aarch64::float32x4_t =
                                                 core::arch::aarch64::vmulq_f32(
-                                                    core::arch::aarch64::vaddq_f32(
-                                                        rsx_v,
-                                                        core::arch::aarch64::vmulq_f32(
-                                                            cam_sx_v, dil_v,
-                                                        ),
+                                                    core::arch::aarch64::vfmaq_f32(
+                                                        rsx_v, cam_sx_v, dil_v,
                                                     ),
                                                     inv_cw_v,
                                                 );
                                             let poy_v: core::arch::aarch64::float32x4_t =
                                                 core::arch::aarch64::vmulq_f32(
-                                                    core::arch::aarch64::vaddq_f32(
-                                                        rsy_v,
-                                                        core::arch::aarch64::vmulq_f32(
-                                                            cam_sy_v, dil_v,
-                                                        ),
+                                                    core::arch::aarch64::vfmaq_f32(
+                                                        rsy_v, cam_sy_v, dil_v,
                                                     ),
                                                     inv_cw_v,
                                                 );
-                                            let mut ok_arr: [u32; 4] = [0; 4];
-                                            let mut dil_arr: [f32; 4] = [0.0; 4];
-                                            let mut pox_arr: [f32; 4] = [0.0; 4];
-                                            let mut poy_arr: [f32; 4] = [0.0; 4];
-                                            let mut out_arr: [u8; 16] = [0; 16];
-                                            let mut min_arr: [u8; 16] = [0; 16];
-                                            let mut max_arr: [u8; 16] = [0; 16];
-                                            core::arch::aarch64::vst1q_u32(
-                                                ok_arr.as_mut_ptr(),
-                                                cw_ok,
-                                            );
-                                            core::arch::aarch64::vst1q_f32(
-                                                dil_arr.as_mut_ptr(),
-                                                dil_v,
-                                            );
-                                            core::arch::aarch64::vst1q_f32(
-                                                pox_arr.as_mut_ptr(),
-                                                pox_v,
-                                            );
-                                            core::arch::aarch64::vst1q_f32(
-                                                poy_arr.as_mut_ptr(),
-                                                poy_v,
-                                            );
-                                            core::arch::aarch64::vst1q_u8(
-                                                out_arr.as_mut_ptr(),
-                                                out_v,
-                                            );
-                                            core::arch::aarch64::vst1q_u8(
-                                                min_arr.as_mut_ptr(),
-                                                min_v,
-                                            );
-                                            core::arch::aarch64::vst1q_u8(
-                                                max_arr.as_mut_ptr(),
-                                                max_v,
-                                            );
-                                            for lane in 0..4 {
-                                                if ok_arr[lane] == 0 {
-                                                    continue;
-                                                }
-                                                let prev_ox: f32 = pox_arr[lane];
-                                                let prev_oy: f32 = poy_arr[lane];
-                                                if !((-0.5..=max_ox).contains(&prev_ox)
-                                                    && (-0.5..=max_oy).contains(&prev_oy))
-                                                {
-                                                    continue;
-                                                }
-                                                let px_i: usize = ((prev_ox + 0.5).max(0.0)
-                                                    as usize)
-                                                    .min(dst_w_max);
-                                                let py_i: usize = ((prev_oy + 0.5).max(0.0)
-                                                    as usize)
-                                                    .min(dst_h_max);
-                                                let prev_stored_inv_w: f32 =
-                                                    *hist_depth_ptr.add(py_i * dst_w + px_i);
-                                                let d_cur: f32 = dil_arr[lane];
-                                                if prev_stored_inv_w > 1.0e-6
-                                                    && (d_cur - prev_stored_inv_w).abs()
-                                                        <= d_cur.max(prev_stored_inv_w)
-                                                            * TSR_DISOCCLUSION_REL_DEPTH
-                                                {
-                                                    let cx: f32 =
-                                                        prev_ox.clamp(0.0, dst_w_max as f32);
-                                                    let cy: f32 =
-                                                        prev_oy.clamp(0.0, dst_h_max as f32);
-                                                    let hx0: usize = cx as usize;
-                                                    let hy0: usize = cy as usize;
-                                                    let hx1: usize = (hx0 + 1).min(dst_w_max);
-                                                    let hy1: usize = (hy0 + 1).min(dst_h_max);
-                                                    let hwx: u64 =
-                                                        ((cx - (hx0 as f32)) * 256.0) as u64;
-                                                    let hwy: u64 =
-                                                        ((cy - (hy0 as f32)) * 256.0) as u64;
-                                                    let (hr, hg, hb): (u32, u32, u32) =
-                                                        Self::sample_swar_rows_ptr(
-                                                            hist_ptr,
-                                                            (
-                                                                hy0 * dst_row_bytes,
-                                                                hy1 * dst_row_bytes,
-                                                                hwy,
-                                                            ),
-                                                            (hx0 * 4, hx1 * 4, hwx),
+                                            let in_x_v: core::arch::aarch64::uint32x4_t =
+                                                core::arch::aarch64::vandq_u32(
+                                                    core::arch::aarch64::vcgeq_f32(pox_v, min_ox_v),
+                                                    core::arch::aarch64::vcleq_f32(pox_v, max_ox_v),
+                                                );
+                                            let in_y_v: core::arch::aarch64::uint32x4_t =
+                                                core::arch::aarch64::vandq_u32(
+                                                    core::arch::aarch64::vcgeq_f32(poy_v, min_ox_v),
+                                                    core::arch::aarch64::vcleq_f32(poy_v, max_oy_v),
+                                                );
+                                            let valid_ok: core::arch::aarch64::uint32x4_t =
+                                                core::arch::aarch64::vandq_u32(
+                                                    cw_ok,
+                                                    core::arch::aarch64::vandq_u32(in_x_v, in_y_v),
+                                                );
+                                            if core::arch::aarch64::vmaxvq_u32(valid_ok) != 0 {
+                                                let mut ok_arr: [u32; 4] = [0; 4];
+                                                let mut dil_arr: [f32; 4] = [0.0; 4];
+                                                let mut pox_arr: [f32; 4] = [0.0; 4];
+                                                let mut poy_arr: [f32; 4] = [0.0; 4];
+                                                let mut out_arr: [u8; 16] = [0; 16];
+                                                let mut min_arr: [u8; 16] = [0; 16];
+                                                let mut max_arr: [u8; 16] = [0; 16];
+                                                core::arch::aarch64::vst1q_u32(
+                                                    ok_arr.as_mut_ptr(),
+                                                    valid_ok,
+                                                );
+                                                core::arch::aarch64::vst1q_f32(
+                                                    dil_arr.as_mut_ptr(),
+                                                    dil_v,
+                                                );
+                                                core::arch::aarch64::vst1q_f32(
+                                                    pox_arr.as_mut_ptr(),
+                                                    pox_v,
+                                                );
+                                                core::arch::aarch64::vst1q_f32(
+                                                    poy_arr.as_mut_ptr(),
+                                                    poy_v,
+                                                );
+                                                core::arch::aarch64::vst1q_u8(
+                                                    out_arr.as_mut_ptr(),
+                                                    out_v,
+                                                );
+                                                core::arch::aarch64::vst1q_u8(
+                                                    min_arr.as_mut_ptr(),
+                                                    min_v,
+                                                );
+                                                core::arch::aarch64::vst1q_u8(
+                                                    max_arr.as_mut_ptr(),
+                                                    max_v,
+                                                );
+                                                for lane in 0..4 {
+                                                    if ok_arr[lane] == 0 {
+                                                        continue;
+                                                    }
+                                                    let prev_ox: f32 = pox_arr[lane];
+                                                    let prev_oy: f32 = poy_arr[lane];
+                                                    let px_i: usize = ((prev_ox + 0.5).max(0.0)
+                                                        as usize)
+                                                        .min(dst_w_max);
+                                                    let py_i: usize = ((prev_oy + 0.5).max(0.0)
+                                                        as usize)
+                                                        .min(dst_h_max);
+                                                    let prev_stored_inv_w: f32 =
+                                                        *hist_depth_ptr.add(py_i * dst_w + px_i);
+                                                    let d_cur: f32 = dil_arr[lane];
+                                                    if prev_stored_inv_w > 1.0e-6
+                                                        && (d_cur - prev_stored_inv_w).abs()
+                                                            <= d_cur.max(prev_stored_inv_w)
+                                                                * TSR_DISOCCLUSION_REL_DEPTH
+                                                    {
+                                                        let cx: f32 =
+                                                            prev_ox.clamp(0.0, dst_w_max as f32);
+                                                        let cy: f32 =
+                                                            prev_oy.clamp(0.0, dst_h_max as f32);
+                                                        let hx0: usize = cx as usize;
+                                                        let hy0: usize = cy as usize;
+                                                        let hx1: usize = (hx0 + 1).min(dst_w_max);
+                                                        let hy1: usize = (hy0 + 1).min(dst_h_max);
+                                                        let hwx: u64 =
+                                                            ((cx - (hx0 as f32)) * 256.0) as u64;
+                                                        let hwy: u64 =
+                                                            ((cy - (hy0 as f32)) * 256.0) as u64;
+                                                        let (hr, hg, hb): (u32, u32, u32) =
+                                                            Self::sample_swar_rows_ptr(
+                                                                hist_ptr,
+                                                                (
+                                                                    hy0 * dst_row_bytes,
+                                                                    hy1 * dst_row_bytes,
+                                                                    hwy,
+                                                                ),
+                                                                (hx0 * 4, hx1 * 4, hwx),
+                                                            );
+                                                        let lb: usize = lane * 4;
+                                                        let clamped_r: u32 = hr.clamp(
+                                                            min_arr[lb] as u32,
+                                                            max_arr[lb] as u32,
                                                         );
-                                                    let lb: usize = lane * 4;
-                                                    let clamped_r: u32 = hr.clamp(
-                                                        min_arr[lb] as u32,
-                                                        max_arr[lb] as u32,
-                                                    );
-                                                    let clamped_g: u32 = hg.clamp(
-                                                        min_arr[lb + 1] as u32,
-                                                        max_arr[lb + 1] as u32,
-                                                    );
-                                                    let clamped_b: u32 = hb.clamp(
-                                                        min_arr[lb + 2] as u32,
-                                                        max_arr[lb + 2] as u32,
-                                                    );
-                                                    let motion_px: f32 = (prev_ox
-                                                        - ((dst_x + lane) as f32))
-                                                        .abs()
-                                                        .max((prev_oy - (dst_y as f32)).abs());
-                                                    let motion_t: f32 =
-                                                        (motion_px * 0.12).clamp(0.0, 1.0);
-                                                    let hw: u32 = (delta_hist_w * motion_t
-                                                        + base_hist_w)
-                                                        as u32;
-                                                    let cw_i: u32 = 256 - hw;
-                                                    out_arr[lb] = (((out_arr[lb] as u32) * cw_i
-                                                        + clamped_r * hw
-                                                        + 128)
-                                                        >> 8)
-                                                        as u8;
-                                                    out_arr[lb + 1] = (((out_arr[lb + 1] as u32)
-                                                        * cw_i
-                                                        + clamped_g * hw
-                                                        + 128)
-                                                        >> 8)
-                                                        as u8;
-                                                    out_arr[lb + 2] = (((out_arr[lb + 2] as u32)
-                                                        * cw_i
-                                                        + clamped_b * hw
-                                                        + 128)
-                                                        >> 8)
-                                                        as u8;
+                                                        let clamped_g: u32 = hg.clamp(
+                                                            min_arr[lb + 1] as u32,
+                                                            max_arr[lb + 1] as u32,
+                                                        );
+                                                        let clamped_b: u32 = hb.clamp(
+                                                            min_arr[lb + 2] as u32,
+                                                            max_arr[lb + 2] as u32,
+                                                        );
+                                                        let motion_px: f32 = (prev_ox
+                                                            - ((dst_x + lane) as f32))
+                                                            .abs()
+                                                            .max((prev_oy - (dst_y as f32)).abs());
+                                                        let motion_t: f32 =
+                                                            (motion_px * 0.12).clamp(0.0, 1.0);
+                                                        let hw: u32 = (delta_hist_w * motion_t
+                                                            + base_hist_w)
+                                                            as u32;
+                                                        let cw_i: u32 = 256 - hw;
+                                                        out_arr[lb] = (((out_arr[lb] as u32)
+                                                            * cw_i
+                                                            + clamped_r * hw
+                                                            + 128)
+                                                            >> 8)
+                                                            as u8;
+                                                        out_arr[lb + 1] =
+                                                            (((out_arr[lb + 1] as u32) * cw_i
+                                                                + clamped_g * hw
+                                                                + 128)
+                                                                >> 8)
+                                                                as u8;
+                                                        out_arr[lb + 2] =
+                                                            (((out_arr[lb + 2] as u32) * cw_i
+                                                                + clamped_b * hw
+                                                                + 128)
+                                                                >> 8)
+                                                                as u8;
+                                                    }
                                                 }
+                                                out_v =
+                                                    core::arch::aarch64::vld1q_u8(out_arr.as_ptr());
                                             }
-                                            out_v = core::arch::aarch64::vld1q_u8(out_arr.as_ptr());
                                         }
                                     }
                                     if sharp_i32 > 1 {
@@ -1729,8 +1740,12 @@ impl TsrUpscaler {
                         // clamped to `0..=dst_w_max`/`0..=dst_h_max`, and row output slices are disjoint.
                         #[cfg(target_arch = "aarch64")]
                         unsafe {
+                            let alpha_mask_bytes: [u8; 16] =
+                                [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255];
                             let lane_v: core::arch::aarch64::float32x4_t =
                                 core::arch::aarch64::vld1q_f32(lane_offsets.as_ptr());
+                            let alpha_ff: core::arch::aarch64::uint8x16_t =
+                                core::arch::aarch64::vld1q_u8(alpha_mask_bytes.as_ptr());
                             let step_sx_v: core::arch::aarch64::float32x4_t =
                                 core::arch::aarch64::vmulq_f32(
                                     lane_v,
@@ -1758,12 +1773,18 @@ impl TsrUpscaler {
                                 core::arch::aarch64::vdupq_n_f32(0.15);
                             let ones_v: core::arch::aarch64::float32x4_t =
                                 core::arch::aarch64::vdupq_n_f32(1.0);
+                            let min_ox_v: core::arch::aarch64::float32x4_t =
+                                core::arch::aarch64::vdupq_n_f32(-0.5);
+                            let max_ox_v: core::arch::aarch64::float32x4_t =
+                                core::arch::aarch64::vdupq_n_f32(max_ox);
+                            let max_oy_v: core::arch::aarch64::float32x4_t =
+                                core::arch::aarch64::vdupq_n_f32(max_oy);
+                            let sharp_v: core::arch::aarch64::int16x8_t =
+                                core::arch::aarch64::vdupq_n_s16(sharp_i32 as i16);
                             while dst_x + 4 <= dst_w {
                                 let mut dil_arr: [f32; 4] = [0.0; 4];
                                 let mut ix_arr: [usize; 4] = [0; 4];
-                                let mut out_r4: [u32; 4] = [0; 4];
-                                let mut out_g4: [u32; 4] = [0; 4];
-                                let mut out_b4: [u32; 4] = [0; 4];
+                                let mut out_arr: [u8; 16] = [255; 16];
                                 let mut lane_sx: f32 = sx_f;
                                 for lane in 0..4 {
                                     let csx: f32 = lane_sx.clamp(0.0, src_w_max_f);
@@ -1775,9 +1796,10 @@ impl TsrUpscaler {
                                         (src_row0_b, src_row1_b, wy_src),
                                         (sx0 * 4, sx1 * 4, wx_s),
                                     );
-                                    out_r4[lane] = sr;
-                                    out_g4[lane] = sg;
-                                    out_b4[lane] = sb;
+                                    let lb: usize = lane * 4;
+                                    out_arr[lb] = sr as u8;
+                                    out_arr[lb + 1] = sg as u8;
+                                    out_arr[lb + 2] = sb as u8;
                                     let ix: usize = ((csx + 0.5) as usize).min(src_w_max);
                                     ix_arr[lane] = ix;
                                     let lt_ix: usize = ix.saturating_sub(1);
@@ -1792,26 +1814,8 @@ impl TsrUpscaler {
                                 let dil_v: core::arch::aarch64::float32x4_t =
                                     core::arch::aarch64::vld1q_f32(dil_arr.as_ptr());
                                 if core::arch::aarch64::vmaxvq_f32(dil_v) <= 1.0e-6 {
-                                    let quad_bytes: [u8; 16] = [
-                                        out_r4[0] as u8,
-                                        out_g4[0] as u8,
-                                        out_b4[0] as u8,
-                                        255,
-                                        out_r4[1] as u8,
-                                        out_g4[1] as u8,
-                                        out_b4[1] as u8,
-                                        255,
-                                        out_r4[2] as u8,
-                                        out_g4[2] as u8,
-                                        out_b4[2] as u8,
-                                        255,
-                                        out_r4[3] as u8,
-                                        out_g4[3] as u8,
-                                        out_b4[3] as u8,
-                                        255,
-                                    ];
                                     let packed_v: core::arch::aarch64::uint8x16_t =
-                                        core::arch::aarch64::vld1q_u8(quad_bytes.as_ptr());
+                                        core::arch::aarch64::vld1q_u8(out_arr.as_ptr());
                                     core::arch::aarch64::vst1q_u8(
                                         out_row_ptr.add(dst_x * 4),
                                         packed_v,
@@ -1831,12 +1835,75 @@ impl TsrUpscaler {
                                     dst_x += 4;
                                     continue;
                                 }
-                                let mut ok_arr: [u32; 4] = [0; 4];
-                                let mut pox_arr: [f32; 4] = [0.0; 4];
-                                let mut poy_arr: [f32; 4] = [0.0; 4];
+                                let mut p0_4: [u32; 4] = [0; 4];
+                                let mut p1_4: [u32; 4] = [0; 4];
+                                let mut p2_4: [u32; 4] = [0; 4];
+                                let mut p3_4: [u32; 4] = [0; 4];
+                                let mut p4_4: [u32; 4] = [0; 4];
+                                for lane in 0..4 {
+                                    let ix: usize = ix_arr[lane];
+                                    let lt_ix: usize = ix.saturating_sub(1);
+                                    let rt_ix: usize = (ix + 1).min(src_w_max);
+                                    p0_4[lane] = src_ptr
+                                        .add((row_iy + ix) * 4)
+                                        .cast::<u32>()
+                                        .read_unaligned();
+                                    p1_4[lane] = src_ptr
+                                        .add((row_up + ix) * 4)
+                                        .cast::<u32>()
+                                        .read_unaligned();
+                                    p2_4[lane] = src_ptr
+                                        .add((row_dn + ix) * 4)
+                                        .cast::<u32>()
+                                        .read_unaligned();
+                                    p3_4[lane] = src_ptr
+                                        .add((row_iy + lt_ix) * 4)
+                                        .cast::<u32>()
+                                        .read_unaligned();
+                                    p4_4[lane] = src_ptr
+                                        .add((row_iy + rt_ix) * 4)
+                                        .cast::<u32>()
+                                        .read_unaligned();
+                                }
+                                let c_v: core::arch::aarch64::uint8x16_t =
+                                    core::arch::aarch64::vreinterpretq_u8_u32(
+                                        core::arch::aarch64::vld1q_u32(p0_4.as_ptr()),
+                                    );
+                                let u_v: core::arch::aarch64::uint8x16_t =
+                                    core::arch::aarch64::vreinterpretq_u8_u32(
+                                        core::arch::aarch64::vld1q_u32(p1_4.as_ptr()),
+                                    );
+                                let d_v: core::arch::aarch64::uint8x16_t =
+                                    core::arch::aarch64::vreinterpretq_u8_u32(
+                                        core::arch::aarch64::vld1q_u32(p2_4.as_ptr()),
+                                    );
+                                let l_v: core::arch::aarch64::uint8x16_t =
+                                    core::arch::aarch64::vreinterpretq_u8_u32(
+                                        core::arch::aarch64::vld1q_u32(p3_4.as_ptr()),
+                                    );
+                                let r_v: core::arch::aarch64::uint8x16_t =
+                                    core::arch::aarch64::vreinterpretq_u8_u32(
+                                        core::arch::aarch64::vld1q_u32(p4_4.as_ptr()),
+                                    );
+                                let min_v: core::arch::aarch64::uint8x16_t =
+                                    core::arch::aarch64::vminq_u8(
+                                        core::arch::aarch64::vminq_u8(
+                                            core::arch::aarch64::vminq_u8(c_v, u_v),
+                                            core::arch::aarch64::vminq_u8(d_v, l_v),
+                                        ),
+                                        r_v,
+                                    );
+                                let max_v: core::arch::aarch64::uint8x16_t =
+                                    core::arch::aarch64::vmaxq_u8(
+                                        core::arch::aarch64::vmaxq_u8(
+                                            core::arch::aarch64::vmaxq_u8(c_v, u_v),
+                                            core::arch::aarch64::vmaxq_u8(d_v, l_v),
+                                        ),
+                                        r_v,
+                                    );
+                                let geom_mask_u32: core::arch::aarch64::uint32x4_t =
+                                    core::arch::aarch64::vcgtq_f32(dil_v, eps_v);
                                 if has_hist {
-                                    let geom_mask: core::arch::aarch64::uint32x4_t =
-                                        core::arch::aarch64::vcgtq_f32(dil_v, eps_v);
                                     let rsx_v: core::arch::aarch64::float32x4_t =
                                         core::arch::aarch64::vaddq_f32(
                                             core::arch::aarch64::vdupq_n_f32(ray_sx),
@@ -1853,13 +1920,10 @@ impl TsrUpscaler {
                                             step_cw_v,
                                         );
                                     let cw_v: core::arch::aarch64::float32x4_t =
-                                        core::arch::aarch64::vaddq_f32(
-                                            rcw_v,
-                                            core::arch::aarch64::vmulq_f32(cam_cw_v, dil_v),
-                                        );
+                                        core::arch::aarch64::vfmaq_f32(rcw_v, cam_cw_v, dil_v);
                                     let cw_ok: core::arch::aarch64::uint32x4_t =
                                         core::arch::aarch64::vandq_u32(
-                                            geom_mask,
+                                            geom_mask_u32,
                                             core::arch::aarch64::vcgtq_f32(
                                                 cw_v,
                                                 core::arch::aarch64::vmulq_f32(dil_v, cw_min_v),
@@ -1869,90 +1933,68 @@ impl TsrUpscaler {
                                         let safe_cw: core::arch::aarch64::float32x4_t =
                                             core::arch::aarch64::vbslq_f32(cw_ok, cw_v, ones_v);
                                         let inv_cw_v: core::arch::aarch64::float32x4_t =
-                                            core::arch::aarch64::vdivq_f32(ones_v, safe_cw);
+                                            Renderer3D::neon_rcp_4x(safe_cw);
                                         let pox_v: core::arch::aarch64::float32x4_t =
                                             core::arch::aarch64::vmulq_f32(
-                                                core::arch::aarch64::vaddq_f32(
-                                                    rsx_v,
-                                                    core::arch::aarch64::vmulq_f32(cam_sx_v, dil_v),
+                                                core::arch::aarch64::vfmaq_f32(
+                                                    rsx_v, cam_sx_v, dil_v,
                                                 ),
                                                 inv_cw_v,
                                             );
                                         let poy_v: core::arch::aarch64::float32x4_t =
                                             core::arch::aarch64::vmulq_f32(
-                                                core::arch::aarch64::vaddq_f32(
-                                                    rsy_v,
-                                                    core::arch::aarch64::vmulq_f32(cam_sy_v, dil_v),
+                                                core::arch::aarch64::vfmaq_f32(
+                                                    rsy_v, cam_sy_v, dil_v,
                                                 ),
                                                 inv_cw_v,
                                             );
-                                        core::arch::aarch64::vst1q_u32(ok_arr.as_mut_ptr(), cw_ok);
-                                        core::arch::aarch64::vst1q_f32(pox_arr.as_mut_ptr(), pox_v);
-                                        core::arch::aarch64::vst1q_f32(poy_arr.as_mut_ptr(), poy_v);
-                                    }
-                                }
-                                let mut quad_bytes: [u8; 16] = [255; 16];
-                                for lane in 0..4 {
-                                    let mut out_r: u32 = out_r4[lane];
-                                    let mut out_g: u32 = out_g4[lane];
-                                    let mut out_b: u32 = out_b4[lane];
-                                    let d_cur: f32 = dil_arr[lane];
-                                    if d_cur > 1.0e-6 {
-                                        let ix: usize = ix_arr[lane];
-                                        let lt_ix: usize = ix.saturating_sub(1);
-                                        let rt_ix: usize = (ix + 1).min(src_w_max);
-                                        let p0: u32 = src_ptr
-                                            .add((row_iy + ix) * 4)
-                                            .cast::<u32>()
-                                            .read_unaligned()
-                                            .to_le();
-                                        let p1: u32 = src_ptr
-                                            .add((row_up + ix) * 4)
-                                            .cast::<u32>()
-                                            .read_unaligned()
-                                            .to_le();
-                                        let p2: u32 = src_ptr
-                                            .add((row_dn + ix) * 4)
-                                            .cast::<u32>()
-                                            .read_unaligned()
-                                            .to_le();
-                                        let p3: u32 = src_ptr
-                                            .add((row_iy + lt_ix) * 4)
-                                            .cast::<u32>()
-                                            .read_unaligned()
-                                            .to_le();
-                                        let p4: u32 = src_ptr
-                                            .add((row_iy + rt_ix) * 4)
-                                            .cast::<u32>()
-                                            .read_unaligned()
-                                            .to_le();
-                                        let r0: u32 = p0 & 0xFF;
-                                        let r1: u32 = p1 & 0xFF;
-                                        let r2: u32 = p2 & 0xFF;
-                                        let r3: u32 = p3 & 0xFF;
-                                        let r4: u32 = p4 & 0xFF;
-                                        let g0: u32 = (p0 >> 8) & 0xFF;
-                                        let g1: u32 = (p1 >> 8) & 0xFF;
-                                        let g2: u32 = (p2 >> 8) & 0xFF;
-                                        let g3: u32 = (p3 >> 8) & 0xFF;
-                                        let g4: u32 = (p4 >> 8) & 0xFF;
-                                        let b0: u32 = (p0 >> 16) & 0xFF;
-                                        let b1: u32 = (p1 >> 16) & 0xFF;
-                                        let b2: u32 = (p2 >> 16) & 0xFF;
-                                        let b3: u32 = (p3 >> 16) & 0xFF;
-                                        let b4: u32 = (p4 >> 16) & 0xFF;
-                                        let min_r: u32 = r0.min(r1).min(r2).min(r3).min(r4);
-                                        let max_r: u32 = r0.max(r1).max(r2).max(r3).max(r4);
-                                        let min_g: u32 = g0.min(g1).min(g2).min(g3).min(g4);
-                                        let max_g: u32 = g0.max(g1).max(g2).max(g3).max(g4);
-                                        let min_b: u32 = b0.min(b1).min(b2).min(b3).min(b4);
-                                        let max_b: u32 = b0.max(b1).max(b2).max(b3).max(b4);
-                                        if ok_arr[lane] != 0 {
-                                            let prev_ox: f32 = pox_arr[lane];
-                                            let prev_oy: f32 = poy_arr[lane];
-                                            if (-0.5..=max_ox).contains(&prev_ox)
-                                                && (-0.5..=max_oy).contains(&prev_oy)
-                                            {
+                                        let in_x_v: core::arch::aarch64::uint32x4_t =
+                                            core::arch::aarch64::vandq_u32(
+                                                core::arch::aarch64::vcgeq_f32(pox_v, min_ox_v),
+                                                core::arch::aarch64::vcleq_f32(pox_v, max_ox_v),
+                                            );
+                                        let in_y_v: core::arch::aarch64::uint32x4_t =
+                                            core::arch::aarch64::vandq_u32(
+                                                core::arch::aarch64::vcgeq_f32(poy_v, min_ox_v),
+                                                core::arch::aarch64::vcleq_f32(poy_v, max_oy_v),
+                                            );
+                                        let valid_ok: core::arch::aarch64::uint32x4_t =
+                                            core::arch::aarch64::vandq_u32(
+                                                cw_ok,
+                                                core::arch::aarch64::vandq_u32(in_x_v, in_y_v),
+                                            );
+                                        if core::arch::aarch64::vmaxvq_u32(valid_ok) != 0 {
+                                            let mut ok_arr: [u32; 4] = [0; 4];
+                                            let mut pox_arr: [f32; 4] = [0.0; 4];
+                                            let mut poy_arr: [f32; 4] = [0.0; 4];
+                                            let mut min_arr: [u8; 16] = [0; 16];
+                                            let mut max_arr: [u8; 16] = [0; 16];
+                                            core::arch::aarch64::vst1q_u32(
+                                                ok_arr.as_mut_ptr(),
+                                                valid_ok,
+                                            );
+                                            core::arch::aarch64::vst1q_f32(
+                                                pox_arr.as_mut_ptr(),
+                                                pox_v,
+                                            );
+                                            core::arch::aarch64::vst1q_f32(
+                                                poy_arr.as_mut_ptr(),
+                                                poy_v,
+                                            );
+                                            core::arch::aarch64::vst1q_u8(
+                                                min_arr.as_mut_ptr(),
+                                                min_v,
+                                            );
+                                            core::arch::aarch64::vst1q_u8(
+                                                max_arr.as_mut_ptr(),
+                                                max_v,
+                                            );
+                                            for lane in 0..4 {
+                                                if ok_arr[lane] == 0 {
+                                                    continue;
+                                                }
+                                                let prev_ox: f32 = pox_arr[lane];
+                                                let prev_oy: f32 = poy_arr[lane];
                                                 let px_i: usize = ((prev_ox + 0.5).max(0.0)
                                                     as usize)
                                                     .min(dst_w_max);
@@ -1961,6 +2003,7 @@ impl TsrUpscaler {
                                                     .min(dst_h_max);
                                                 let prev_stored_inv_w: f32 =
                                                     *hist_depth_ptr.add(py_i * dst_w + px_i);
+                                                let d_cur: f32 = dil_arr[lane];
                                                 if prev_stored_inv_w > 1.0e-6
                                                     && (d_cur - prev_stored_inv_w).abs()
                                                         <= d_cur.max(prev_stored_inv_w)
@@ -1988,9 +2031,19 @@ impl TsrUpscaler {
                                                             ),
                                                             (hx0 * 4, hx1 * 4, hwx),
                                                         );
-                                                    let clamped_r: u32 = hr.clamp(min_r, max_r);
-                                                    let clamped_g: u32 = hg.clamp(min_g, max_g);
-                                                    let clamped_b: u32 = hb.clamp(min_b, max_b);
+                                                    let lb: usize = lane * 4;
+                                                    let clamped_r: u32 = hr.clamp(
+                                                        min_arr[lb] as u32,
+                                                        max_arr[lb] as u32,
+                                                    );
+                                                    let clamped_g: u32 = hg.clamp(
+                                                        min_arr[lb + 1] as u32,
+                                                        max_arr[lb + 1] as u32,
+                                                    );
+                                                    let clamped_b: u32 = hb.clamp(
+                                                        min_arr[lb + 2] as u32,
+                                                        max_arr[lb + 2] as u32,
+                                                    );
                                                     let motion_px: f32 = (prev_ox
                                                         - ((dst_x + lane) as f32))
                                                         .abs()
@@ -2001,43 +2054,140 @@ impl TsrUpscaler {
                                                         + base_hist_w)
                                                         as u32;
                                                     let cw_i: u32 = 256 - hw;
-                                                    out_r =
-                                                        (out_r * cw_i + clamped_r * hw + 128) >> 8;
-                                                    out_g =
-                                                        (out_g * cw_i + clamped_g * hw + 128) >> 8;
-                                                    out_b =
-                                                        (out_b * cw_i + clamped_b * hw + 128) >> 8;
+                                                    out_arr[lb] = (((out_arr[lb] as u32) * cw_i
+                                                        + clamped_r * hw
+                                                        + 128)
+                                                        >> 8)
+                                                        as u8;
+                                                    out_arr[lb + 1] = (((out_arr[lb + 1] as u32)
+                                                        * cw_i
+                                                        + clamped_g * hw
+                                                        + 128)
+                                                        >> 8)
+                                                        as u8;
+                                                    out_arr[lb + 2] = (((out_arr[lb + 2] as u32)
+                                                        * cw_i
+                                                        + clamped_b * hw
+                                                        + 128)
+                                                        >> 8)
+                                                        as u8;
                                                 }
                                             }
                                         }
-                                        if sharp_i32 > 1 {
-                                            let avg_r: i32 =
-                                                (((r0 + r1 + r2 + r3 + r4 + 2) * 52_429) >> 18)
-                                                    as i32;
-                                            let avg_g: i32 =
-                                                (((g0 + g1 + g2 + g3 + g4 + 2) * 52_429) >> 18)
-                                                    as i32;
-                                            let avg_b: i32 =
-                                                (((b0 + b1 + b2 + b3 + b4 + 2) * 52_429) >> 18)
-                                                    as i32;
-                                            let sr: i32 = (out_r as i32)
-                                                + ((((out_r as i32) - avg_r) * sharp_i32) >> 8);
-                                            let sg: i32 = (out_g as i32)
-                                                + ((((out_g as i32) - avg_g) * sharp_i32) >> 8);
-                                            let sb: i32 = (out_b as i32)
-                                                + ((((out_b as i32) - avg_b) * sharp_i32) >> 8);
-                                            out_r = sr.clamp(min_r as i32, max_r as i32) as u32;
-                                            out_g = sg.clamp(min_g as i32, max_g as i32) as u32;
-                                            out_b = sb.clamp(min_b as i32, max_b as i32) as u32;
-                                        }
                                     }
-                                    let lb: usize = lane * 4;
-                                    quad_bytes[lb] = out_r as u8;
-                                    quad_bytes[lb + 1] = out_g as u8;
-                                    quad_bytes[lb + 2] = out_b as u8;
+                                }
+                                let mut out_v: core::arch::aarch64::uint8x16_t =
+                                    core::arch::aarch64::vld1q_u8(out_arr.as_ptr());
+                                if sharp_i32 > 1 {
+                                    let sum_lo: core::arch::aarch64::uint16x8_t =
+                                        core::arch::aarch64::vaddw_u8(
+                                            core::arch::aarch64::vaddw_u8(
+                                                core::arch::aarch64::vaddw_u8(
+                                                    core::arch::aarch64::vaddl_u8(
+                                                        core::arch::aarch64::vget_low_u8(c_v),
+                                                        core::arch::aarch64::vget_low_u8(u_v),
+                                                    ),
+                                                    core::arch::aarch64::vget_low_u8(d_v),
+                                                ),
+                                                core::arch::aarch64::vget_low_u8(l_v),
+                                            ),
+                                            core::arch::aarch64::vget_low_u8(r_v),
+                                        );
+                                    let sum_hi: core::arch::aarch64::uint16x8_t =
+                                        core::arch::aarch64::vaddw_u8(
+                                            core::arch::aarch64::vaddw_u8(
+                                                core::arch::aarch64::vaddw_u8(
+                                                    core::arch::aarch64::vaddl_u8(
+                                                        core::arch::aarch64::vget_high_u8(c_v),
+                                                        core::arch::aarch64::vget_high_u8(u_v),
+                                                    ),
+                                                    core::arch::aarch64::vget_high_u8(d_v),
+                                                ),
+                                                core::arch::aarch64::vget_high_u8(l_v),
+                                            ),
+                                            core::arch::aarch64::vget_high_u8(r_v),
+                                        );
+                                    let avg_lo: core::arch::aarch64::int16x8_t =
+                                        Self::neon_div5_round_u16x8(sum_lo);
+                                    let avg_hi: core::arch::aarch64::int16x8_t =
+                                        Self::neon_div5_round_u16x8(sum_hi);
+                                    let out_lo: core::arch::aarch64::int16x8_t =
+                                        core::arch::aarch64::vreinterpretq_s16_u16(
+                                            core::arch::aarch64::vmovl_u8(
+                                                core::arch::aarch64::vget_low_u8(out_v),
+                                            ),
+                                        );
+                                    let out_hi: core::arch::aarch64::int16x8_t =
+                                        core::arch::aarch64::vreinterpretq_s16_u16(
+                                            core::arch::aarch64::vmovl_u8(
+                                                core::arch::aarch64::vget_high_u8(out_v),
+                                            ),
+                                        );
+                                    let diff_lo: core::arch::aarch64::int16x8_t =
+                                        core::arch::aarch64::vshrq_n_s16::<8>(
+                                            core::arch::aarch64::vmulq_s16(
+                                                core::arch::aarch64::vsubq_s16(out_lo, avg_lo),
+                                                sharp_v,
+                                            ),
+                                        );
+                                    let diff_hi: core::arch::aarch64::int16x8_t =
+                                        core::arch::aarch64::vshrq_n_s16::<8>(
+                                            core::arch::aarch64::vmulq_s16(
+                                                core::arch::aarch64::vsubq_s16(out_hi, avg_hi),
+                                                sharp_v,
+                                            ),
+                                        );
+                                    let min_lo: core::arch::aarch64::int16x8_t =
+                                        core::arch::aarch64::vreinterpretq_s16_u16(
+                                            core::arch::aarch64::vmovl_u8(
+                                                core::arch::aarch64::vget_low_u8(min_v),
+                                            ),
+                                        );
+                                    let min_hi: core::arch::aarch64::int16x8_t =
+                                        core::arch::aarch64::vreinterpretq_s16_u16(
+                                            core::arch::aarch64::vmovl_u8(
+                                                core::arch::aarch64::vget_high_u8(min_v),
+                                            ),
+                                        );
+                                    let max_lo: core::arch::aarch64::int16x8_t =
+                                        core::arch::aarch64::vreinterpretq_s16_u16(
+                                            core::arch::aarch64::vmovl_u8(
+                                                core::arch::aarch64::vget_low_u8(max_v),
+                                            ),
+                                        );
+                                    let max_hi: core::arch::aarch64::int16x8_t =
+                                        core::arch::aarch64::vreinterpretq_s16_u16(
+                                            core::arch::aarch64::vmovl_u8(
+                                                core::arch::aarch64::vget_high_u8(max_v),
+                                            ),
+                                        );
+                                    let sh_lo: core::arch::aarch64::int16x8_t =
+                                        core::arch::aarch64::vminq_s16(
+                                            core::arch::aarch64::vmaxq_s16(
+                                                core::arch::aarch64::vaddq_s16(out_lo, diff_lo),
+                                                min_lo,
+                                            ),
+                                            max_lo,
+                                        );
+                                    let sh_hi: core::arch::aarch64::int16x8_t =
+                                        core::arch::aarch64::vminq_s16(
+                                            core::arch::aarch64::vmaxq_s16(
+                                                core::arch::aarch64::vaddq_s16(out_hi, diff_hi),
+                                                min_hi,
+                                            ),
+                                            max_hi,
+                                        );
+                                    let sharp_u8: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vcombine_u8(
+                                            core::arch::aarch64::vqmovun_s16(sh_lo),
+                                            core::arch::aarch64::vqmovun_s16(sh_hi),
+                                        );
+                                    let geom_u8: core::arch::aarch64::uint8x16_t =
+                                        core::arch::aarch64::vreinterpretq_u8_u32(geom_mask_u32);
+                                    out_v = core::arch::aarch64::vbslq_u8(geom_u8, sharp_u8, out_v);
                                 }
                                 let packed_v: core::arch::aarch64::uint8x16_t =
-                                    core::arch::aarch64::vld1q_u8(quad_bytes.as_ptr());
+                                    core::arch::aarch64::vorrq_u8(out_v, alpha_ff);
                                 core::arch::aarch64::vst1q_u8(out_row_ptr.add(dst_x * 4), packed_v);
                                 core::arch::aarch64::vst1q_u8(
                                     next_hist_row_ptr.add(dst_x * 4),

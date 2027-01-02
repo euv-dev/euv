@@ -10,6 +10,8 @@ pub(crate) const LOG_LVL_INFO: &str = "INFO";
 pub(crate) const LOG_LVL_WARN: &str = "WARN";
 /// Filter chip label for Error entries.
 pub(crate) const LOG_LVL_ERROR: &str = "ERROR";
+/// Fallback chip label for `LogLevel::Custom` when the caller supplies an empty tag.
+pub(crate) const LOG_LVL_CUSTOM: &str = "CUSTOM";
 /// Toggle label when auto-following the log tail is active.
 pub(crate) const LOG_BTN_FOLLOWING: &str = "Following";
 /// Toggle label when auto-following is paused.

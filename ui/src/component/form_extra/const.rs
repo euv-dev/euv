@@ -22,3 +22,16 @@ pub(crate) const COLOR_PICKER_DEFAULTS: [u32; 10] = [
     0x18181B, 0x2563EB, 0x0EA5E9, 0x10B981, 0x22C55E, 0xEAB308, 0xF97316, 0xEF4444, 0xEC4899,
     0x8B5CF6,
 ];
+/// Precomputed unit-circle `(cos, sin, is_outer)` coordinates for the 10 vertices of a 5-point `EuvRating` star.
+pub(crate) const RATING_STAR_UNIT_VERTS: [(f32, f32, bool); 10] = [
+    (0.0, -1.0, true),
+    (0.587_785_24, -0.809_017, false),
+    (0.951_056_54, -0.309_017, true),
+    (0.951_056_54, 0.309_017, false),
+    (0.587_785_24, 0.809_017, true),
+    (0.0, 1.0, false),
+    (-0.587_785_24, 0.809_017, true),
+    (-0.951_056_54, 0.309_017, false),
+    (-0.951_056_54, -0.309_017, true),
+    (-0.587_785_24, -0.809_017, false),
+];

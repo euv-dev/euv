@@ -478,3 +478,24 @@ pub(crate) const ABI_FIELD_DASH_GAP: &str = "dash_gap";
 
 /// Diagnostic field/category label `dash_phase` for Guest ABI v2 validation.
 pub(crate) const ABI_FIELD_DASH_PHASE: &str = "dash_phase";
+
+/// Diagnostic field/category label `text` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_TEXT_RUN: &str = "text";
+
+/// Diagnostic field/category label `caret_text` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_CARET_TEXT: &str = "caret_text";
+
+/// Diagnostic field/category label `fill_rect` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_FILL_RECT: &str = "fill_rect";
+
+/// Diagnostic field/category label `caret_multiline` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_CARET_MULTILINE: &str = "caret_multiline";
+
+/// Diagnostic field/category label `circle_center` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_CIRCLE_CENTER: &str = "circle_center";
+
+/// Diagnostic field/category label `circle_radius` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_CIRCLE_RADIUS: &str = "circle_radius";
+
+/// Diagnostic field/category label `DrawCommand` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_DRAW_COMMAND: &str = "DrawCommand";

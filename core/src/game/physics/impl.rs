@@ -136,13 +136,13 @@ impl PhysicsWorld2D {
         if raw == u64::MAX { u64::MAX - 1 } else { raw }
     }
 
-    /// Evaluates narrow-phase contact and applies Baumgarte separation and impulse response for one deduplicated entity pair.
+    /// Evaluates narrow-phase contact directly from L1-hot `BodyGridBounds` and applies Baumgarte separation and impulse response only when contact occurs.
     ///
     /// # Arguments
     ///
     /// - `&mut [EntityRecord]` - Mutable ECS entity slice.
-    /// - `usize` - First entity arena index.
-    /// - `usize` - Second entity arena index.
+    /// - `BodyGridBounds` - First cached body bounds and collider descriptor.
+    /// - `BodyGridBounds` - Second cached body bounds and collider descriptor.
     /// - `f32` - Baumgarte positional correction factor.
     /// - `&mut Vec<CollisionEvent>` - Output contact event buffer.
     ///
@@ -152,50 +152,20 @@ impl PhysicsWorld2D {
     #[inline]
     fn resolve_pair(
         entities: &mut [EntityRecord],
-        ia: usize,
-        ib: usize,
+        ba: BodyGridBounds,
+        bb: BodyGridBounds,
         pos_corr: f32,
         events: &mut Vec<CollisionEvent>,
     ) -> Option<(f32, f32, f32, f32)> {
-        let (id_a, pos_a, vel_a, body_a, col_a): (
-            EntityId,
-            Point,
-            Velocity2D,
-            RigidBody2D,
-            Collider2D,
-        ) = {
-            let ent: &EntityRecord = &entities[ia];
-            let col: Collider2D = ent.collider_component()?;
-            (
-                ent.get_id(),
-                ent.get_transform().get_position(),
-                ent.get_velocity(),
-                ent.body_component()
-                    .unwrap_or_else(|| RigidBody2D::static_body(0.5)),
-                col,
-            )
-        };
-        let (id_b, pos_b, vel_b, body_b, col_b): (
-            EntityId,
-            Point,
-            Velocity2D,
-            RigidBody2D,
-            Collider2D,
-        ) = {
-            let ent: &EntityRecord = &entities[ib];
-            let col: Collider2D = ent.collider_component()?;
-            (
-                ent.get_id(),
-                ent.get_transform().get_position(),
-                ent.get_velocity(),
-                ent.body_component()
-                    .unwrap_or_else(|| RigidBody2D::static_body(0.5)),
-                col,
-            )
-        };
+        let pos_a: Point = Point::new(ba.pos_x, ba.pos_y);
+        let pos_b: Point = Point::new(bb.pos_x, bb.pos_y);
         let (normal, penetration): (Point, f32) =
-            Self::narrow_phase(pos_a, col_a.get_shape(), pos_b, col_b.get_shape())?;
-        let is_trigger: bool = col_a.get_is_trigger() || col_b.get_is_trigger();
+            Self::narrow_phase(pos_a, ba.shape, pos_b, bb.shape)?;
+        let ia: usize = ba.entity_idx as usize;
+        let ib: usize = bb.entity_idx as usize;
+        let id_a: EntityId = entities[ia].get_id();
+        let id_b: EntityId = entities[ib].get_id();
+        let is_trigger: bool = ba.is_trigger || bb.is_trigger;
         events.push(CollisionEvent::new(
             id_a,
             id_b,
@@ -206,12 +176,15 @@ impl PhysicsWorld2D {
         if is_trigger {
             return None;
         }
-        let inv_a: f32 = body_a.get_inv_mass();
-        let inv_b: f32 = body_b.get_inv_mass();
+        let inv_a: f32 = ba.inv_mass;
+        let inv_b: f32 = bb.inv_mass;
         let inv_sum: f32 = inv_a + inv_b;
-        if !inv_sum.is_finite() || inv_sum <= 0.0 || !penetration.is_finite() {
+        let invalid_inv: bool = !inv_sum.is_finite() || inv_sum <= 0.0;
+        if invalid_inv || !penetration.is_finite() {
             return None;
         }
+        let vel_a: Velocity2D = entities[ia].get_velocity();
+        let vel_b: Velocity2D = entities[ib].get_velocity();
         let corr_mag: f32 = (penetration / inv_sum) * pos_corr;
         let nx_n: f32 = normal.get_x();
         let ny_n: f32 = normal.get_y();
@@ -221,19 +194,15 @@ impl PhysicsWorld2D {
         let shift_ay: f32 = -corr_y * inv_a;
         let shift_bx: f32 = corr_x * inv_b;
         let shift_by: f32 = corr_y * inv_b;
-        let next_pos_a: Point = Point::new(pos_a.get_x() + shift_ax, pos_a.get_y() + shift_ay);
-        let next_pos_b: Point = Point::new(pos_b.get_x() + shift_bx, pos_b.get_y() + shift_by);
+        let next_pos_a: Point = Point::new(ba.pos_x + shift_ax, ba.pos_y + shift_ay);
+        let next_pos_b: Point = Point::new(bb.pos_x + shift_bx, bb.pos_y + shift_by);
         let rvx: f32 = vel_b.get_vx() - vel_a.get_vx();
         let rvy: f32 = vel_b.get_vy() - vel_a.get_vy();
         let vel_along_normal: f32 = rvx * nx_n + rvy * ny_n;
         let mut next_vel_a: Velocity2D = vel_a;
         let mut next_vel_b: Velocity2D = vel_b;
         if vel_along_normal < 0.0 {
-            let event_ref: f32 = safe_clamp_f32(
-                body_a.get_restitution().min(body_b.get_restitution()),
-                0.0,
-                1.0,
-            );
+            let event_ref: f32 = safe_clamp_f32(ba.restitution.min(bb.restitution), 0.0, 1.0);
             let inner_index: f32 = -(1.0 + event_ref) * vel_along_normal / inv_sum;
             let imp_x: f32 = inner_index * nx_n;
             let imp_y: f32 = inner_index * ny_n;
@@ -249,7 +218,7 @@ impl PhysicsWorld2D {
         Some((shift_ax, shift_ay, shift_bx, shift_by))
     }
 
-    /// Shifts a cached broad-phase world AABB entry by `(dx, dy)` after positional separation.
+    /// Shifts a cached broad-phase world AABB and center position by `(dx, dy)` after positional separation.
     ///
     /// # Arguments
     ///
@@ -262,6 +231,8 @@ impl PhysicsWorld2D {
         bounds.max_x += dx;
         bounds.min_y += dy;
         bounds.max_y += dy;
+        bounds.pos_x += dx;
+        bounds.pos_y += dy;
     }
 
     /// Evaluates narrow-phase resolution for every unique overlapping pair in one spatial-grid bucket.
@@ -304,13 +275,8 @@ impl PhysicsWorld2D {
                         && bb.max_x > ba.min_x
                         && ba.max_y > bb.min_y
                         && bb.max_y > ba.min_y
-                        && let Some((dx_a, dy_a, dx_b, dy_b)) = Self::resolve_pair(
-                            entities,
-                            ba.entity_idx as usize,
-                            bb.entity_idx as usize,
-                            pos_corr,
-                            events,
-                        )
+                        && let Some((dx_a, dy_a, dx_b, dy_b)) =
+                            Self::resolve_pair(entities, ba, bb, pos_corr, events)
                     {
                         if dx_a != 0.0 || dy_a != 0.0 {
                             Self::shift_body_bounds(&mut ba, dx_a, dy_a);
@@ -403,7 +369,8 @@ impl PhysicsWorld2D {
             if !ent.get_alive() {
                 continue;
             }
-            if let Some(body) = ent.body_component() {
+            let body_opt: Option<RigidBody2D> = ent.body_component();
+            if let Some(body) = body_opt {
                 match body.get_kind() {
                     BodyKind::Static => {}
                     BodyKind::Kinematic => {
@@ -474,7 +441,8 @@ impl PhysicsWorld2D {
                 }
             }
             if let Some(col) = ent.collider_component() {
-                let bounds_rect: Rect = col.world_bounds(ent.get_transform().get_position());
+                let ent_pos: Point = ent.get_transform().get_position();
+                let bounds_rect: Rect = col.world_bounds(ent_pos);
                 let min_x: f32 = bounds_rect.get_x();
                 let min_y: f32 = bounds_rect.get_y();
                 let max_x: f32 = bounds_rect.right();
@@ -494,8 +462,8 @@ impl PhysicsWorld2D {
                 let max_cy: i32 = (max_y * inv_cell).floor() as i32;
                 let span_x_i64: i64 = (max_cx as i64) - (min_cx as i64) + 1;
                 let span_y_i64: i64 = (max_cy as i64) - (min_cy as i64) + 1;
-                if span_x_i64 <= 0
-                    || span_y_i64 <= 0
+                let bad_span: bool = span_x_i64 <= 0 || span_y_i64 <= 0;
+                if bad_span
                     || span_x_i64.saturating_mul(span_y_i64) > SPARSE_GRID_MAX_CELLS_PER_BODY
                 {
                     continue;
@@ -506,6 +474,10 @@ impl PhysicsWorld2D {
                 grid_max_cy = grid_max_cy.max(max_cy);
                 total_cell_refs = total_cell_refs
                     .saturating_add((span_x_i64 as usize).saturating_mul(span_y_i64 as usize));
+                let (inv_mass, restitution): (f32, f32) = match body_opt {
+                    Some(body) => (body.get_inv_mass(), body.get_restitution()),
+                    None => (0.0, 0.5),
+                };
                 body_bounds.push(BodyGridBounds {
                     entity_idx: idx as u32,
                     min_cx,
@@ -516,8 +488,14 @@ impl PhysicsWorld2D {
                     min_y,
                     max_x,
                     max_y,
+                    pos_x: ent_pos.get_x(),
+                    pos_y: ent_pos.get_y(),
+                    inv_mass,
+                    restitution,
+                    shape: col.get_shape(),
                     layer: col.get_layer(),
                     mask: col.get_mask(),
+                    is_trigger: col.get_is_trigger(),
                 });
             }
         }
@@ -558,15 +536,24 @@ impl PhysicsWorld2D {
                     let rx1: usize = (blue_val.max_cx - grid_min_cx) as usize;
                     let ry0: usize = (blue_val.min_cy - grid_min_cy) as usize;
                     let ry1: usize = (blue_val.max_cy - grid_min_cy) as usize;
-                    for ry in ry0..=ry1 {
-                        let row_off: usize = ry * grid_w;
-                        for rx in rx0..=rx1 {
-                            let cidx: usize = row_off + rx;
-                            let prev: u32 = dense_cells[cidx].start;
-                            if prev == 0 {
-                                touched_dense_cells.push(cidx);
+                    if rx0 == rx1 && ry0 == ry1 {
+                        let cidx: usize = ry0 * grid_w + rx0;
+                        let prev: u32 = dense_cells[cidx].start;
+                        if prev == 0 {
+                            touched_dense_cells.push(cidx);
+                        }
+                        dense_cells[cidx].start = prev + 1;
+                    } else {
+                        for ry in ry0..=ry1 {
+                            let row_off: usize = ry * grid_w;
+                            for rx in rx0..=rx1 {
+                                let cidx: usize = row_off + rx;
+                                let prev: u32 = dense_cells[cidx].start;
+                                if prev == 0 {
+                                    touched_dense_cells.push(cidx);
+                                }
+                                dense_cells[cidx].start = prev + 1;
                             }
-                            dense_cells[cidx].start = prev + 1;
                         }
                     }
                 }
@@ -593,14 +580,22 @@ impl PhysicsWorld2D {
                     let rx1: usize = (byte_val.max_cx - grid_min_cx) as usize;
                     let ry0: usize = (byte_val.min_cy - grid_min_cy) as usize;
                     let ry1: usize = (byte_val.max_cy - grid_min_cy) as usize;
-                    for ry in ry0..=ry1 {
-                        let row_off: usize = ry * grid_w;
-                        for rx in rx0..=rx1 {
-                            let cidx: usize = row_off + rx;
-                            let cell: &mut DenseGridCell = &mut dense_cells[cidx];
-                            let dst: usize = cell.end as usize;
-                            cell_items[dst] = slot_u32;
-                            cell.end = (dst + 1) as u32;
+                    if rx0 == rx1 && ry0 == ry1 {
+                        let cidx: usize = ry0 * grid_w + rx0;
+                        let cell: &mut DenseGridCell = &mut dense_cells[cidx];
+                        let dst: usize = cell.end as usize;
+                        cell_items[dst] = slot_u32;
+                        cell.end = (dst + 1) as u32;
+                    } else {
+                        for ry in ry0..=ry1 {
+                            let row_off: usize = ry * grid_w;
+                            for rx in rx0..=rx1 {
+                                let cidx: usize = row_off + rx;
+                                let cell: &mut DenseGridCell = &mut dense_cells[cidx];
+                                let dst: usize = cell.end as usize;
+                                cell_items[dst] = slot_u32;
+                                cell.end = (dst + 1) as u32;
+                            }
                         }
                     }
                 }

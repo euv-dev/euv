@@ -452,6 +452,59 @@ impl VehicleMeshBuilder {
         self.recompute_smooth_group(vert_start, tri_start, None);
     }
 
+    /// Appends a smooth row-major lofted surface from a flat contiguous `rows * cols` grid buffer without nested per-row allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[Vec3]` - Flat row-major point buffer of length `>= rows * cols`.
+    /// - `usize` - Number of longitudinal rows (`>= 2`).
+    /// - `usize` - Number of cross-section columns (`>= 2`).
+    /// - `u16` - Sub-material slot index.
+    pub(crate) fn push_smooth_flat_grid(
+        &mut self,
+        points: &[Vec3],
+        rows: usize,
+        cols: usize,
+        slot: u16,
+    ) {
+        let too_small: bool = rows < 2 || cols < 2;
+        if too_small || points.len() < rows.saturating_mul(cols) {
+            return;
+        }
+        let vert_start: usize = self.get_vertices().len();
+        let tri_start: usize = self.get_indices().len();
+        let row_denom: f32 = (rows - 1) as f32;
+        let col_denom: f32 = (cols - 1) as f32;
+        self.get_mut_vertices().reserve(rows * cols);
+        self.get_mut_indices().reserve((rows - 1) * (cols - 1) * 2);
+        for r_idx in 0..rows {
+            let v_uv: f32 = (r_idx as f32) / row_denom;
+            let row_slice: &[Vec3] = &points[(r_idx * cols)..((r_idx + 1) * cols)];
+            for (c_idx, &pt) in row_slice.iter().enumerate() {
+                let u_uv: f32 = (c_idx as f32) / col_denom;
+                self.get_mut_vertices().push(Self::make_vertex(
+                    pt,
+                    Vec3::new(0.0, 1.0, 0.0),
+                    [u_uv, v_uv],
+                ));
+            }
+        }
+        for r_idx in 0..(rows - 1) {
+            let row0: u32 = (vert_start + r_idx * cols) as u32;
+            let row1: u32 = (vert_start + (r_idx + 1) * cols) as u32;
+            for c_idx in 0..(cols - 1) {
+                let cu: u32 = c_idx as u32;
+                let v00: u32 = row0 + cu;
+                let v10: u32 = row0 + cu + 1;
+                let v01: u32 = row1 + cu;
+                let v11: u32 = row1 + cu + 1;
+                self.push_checked_tri([v00, v01, v11], slot);
+                self.push_checked_tri([v00, v11, v10], slot);
+            }
+        }
+        self.recompute_smooth_group(vert_start, tri_start, None);
+    }
+
     /// Appends a smooth closed cross-section cap fan centered at `center_pt` oriented along `outward_dir`.
     ///
     /// # Arguments
@@ -680,18 +733,22 @@ impl VehicleMeshBuilder {
             }
         }
         sampled.push(controls[count - 1]);
-        let mut upper_grid: Vec<Vec<Vec3>> = Vec::with_capacity(sampled.len());
-        let mut under_grid: Vec<Vec<Vec3>> = Vec::with_capacity(sampled.len());
+        let station_count: usize = sampled.len();
+        let upper_cols: usize = if high_detail { 15 } else { 11 };
+        let under_cols: usize = 9;
+        let mut upper_flat: Vec<Vec3> = Vec::with_capacity(station_count * upper_cols);
+        let mut under_flat: Vec<Vec3> = Vec::with_capacity(station_count * under_cols);
         for station in sampled.iter() {
             let (u_row, b_row): (Vec<Vec3>, Vec<Vec3>) =
                 Self::sample_body_station_rings(station, front_wheel, rear_wheel, high_detail);
-            upper_grid.push(u_row);
-            under_grid.push(b_row);
+            upper_flat.extend_from_slice(u_row.as_slice());
+            under_flat.extend_from_slice(b_row.as_slice());
         }
         let (body_slot, under_slot, rear_cap_slot): (u16, u16, u16) = slots;
-        self.push_smooth_grid(upper_grid.as_slice(), body_slot);
-        self.push_smooth_grid(under_grid.as_slice(), under_slot);
-        let front_ring: Vec<Vec3> = Self::join_closed_perimeter(&upper_grid[0], &under_grid[0]);
+        self.push_smooth_flat_grid(upper_flat.as_slice(), station_count, upper_cols, body_slot);
+        self.push_smooth_flat_grid(under_flat.as_slice(), station_count, under_cols, under_slot);
+        let front_ring: Vec<Vec3> =
+            Self::join_closed_perimeter(&upper_flat[..upper_cols], &under_flat[..under_cols]);
         let front_center: Vec3 =
             Self::ring_centroid(front_ring.as_slice()).add(Vec3::new(0.0, 0.0, -0.06));
         self.push_domed_cap(
@@ -700,9 +757,12 @@ impl VehicleMeshBuilder {
             Vec3::new(0.0, 0.0, -1.0),
             body_slot,
         );
-        let last_idx: usize = upper_grid.len() - 1;
-        let rear_ring: Vec<Vec3> =
-            Self::join_closed_perimeter(&upper_grid[last_idx], &under_grid[last_idx]);
+        let last_u_off: usize = (station_count - 1) * upper_cols;
+        let last_b_off: usize = (station_count - 1) * under_cols;
+        let rear_ring: Vec<Vec3> = Self::join_closed_perimeter(
+            &upper_flat[last_u_off..(last_u_off + upper_cols)],
+            &under_flat[last_b_off..(last_b_off + under_cols)],
+        );
         let rear_center: Vec3 =
             Self::ring_centroid(rear_ring.as_slice()).add(Vec3::new(0.0, 0.0, 0.03));
         self.push_domed_cap(
@@ -796,92 +856,112 @@ impl VehicleMeshBuilder {
                 seg_end += 1;
             }
             let slice: &[CanopyStation] = &sampled[seg_start..=seg_end];
+            let slice_len: usize = slice.len();
             if cur_top == cur_side {
-                let mut full_grid: Vec<Vec<Vec3>> = Vec::with_capacity(slice.len());
+                let mut full_flat: Vec<Vec3> = Vec::with_capacity(slice_len * 9);
                 for st in slice.iter() {
-                    full_grid.push(Self::sample_canopy_full_arch(st));
+                    let arch: [Vec3; 9] = Self::sample_canopy_full_arch_arr(st);
+                    full_flat.extend_from_slice(&arch);
                 }
-                self.push_smooth_grid(full_grid.as_slice(), cur_top);
+                self.push_smooth_flat_grid(full_flat.as_slice(), slice_len, 9, cur_top);
             } else {
-                let mut left_grid: Vec<Vec<Vec3>> = Vec::with_capacity(slice.len());
-                let mut roof_grid: Vec<Vec<Vec3>> = Vec::with_capacity(slice.len());
-                let mut right_grid: Vec<Vec<Vec3>> = Vec::with_capacity(slice.len());
+                let mut left_flat: Vec<Vec3> = Vec::with_capacity(slice_len * 3);
+                let mut roof_flat: Vec<Vec3> = Vec::with_capacity(slice_len * 5);
+                let mut right_flat: Vec<Vec3> = Vec::with_capacity(slice_len * 3);
                 for st in slice.iter() {
-                    let (left_r, roof_r, right_r): (Vec<Vec3>, Vec<Vec3>, Vec<Vec3>) =
-                        Self::sample_canopy_split_arch(st);
-                    left_grid.push(left_r);
-                    roof_grid.push(roof_r);
-                    right_grid.push(right_r);
+                    let arch: [Vec3; 9] = Self::sample_canopy_full_arch_arr(st);
+                    left_flat.extend_from_slice(&arch[0..3]);
+                    roof_flat.extend_from_slice(&arch[2..7]);
+                    right_flat.extend_from_slice(&arch[6..9]);
                 }
-                self.push_smooth_grid(left_grid.as_slice(), cur_side);
-                self.push_smooth_grid(roof_grid.as_slice(), cur_top);
-                self.push_smooth_grid(right_grid.as_slice(), cur_side);
+                self.push_smooth_flat_grid(left_flat.as_slice(), slice_len, 3, cur_side);
+                self.push_smooth_flat_grid(roof_flat.as_slice(), slice_len, 5, cur_top);
+                self.push_smooth_flat_grid(right_flat.as_slice(), slice_len, 3, cur_side);
             }
             seg_start = seg_end;
         }
-        let mut floor_grid: Vec<Vec<Vec3>> = Vec::with_capacity(sampled.len());
-        let mut left_collar: Vec<Vec<Vec3>> = Vec::with_capacity(sampled.len());
-        let mut right_collar: Vec<Vec<Vec3>> = Vec::with_capacity(sampled.len());
+        let canopy_rows: usize = sampled.len();
+        let mut floor_flat: Vec<Vec3> = Vec::with_capacity(canopy_rows * 3);
+        let mut left_collar: Vec<Vec3> = Vec::with_capacity(canopy_rows * 2);
+        let mut right_collar: Vec<Vec3> = Vec::with_capacity(canopy_rows * 2);
         for st in sampled.iter() {
             let z: f32 = st.get_z();
             let yb: f32 = st.get_y_base();
             let hwb: f32 = st.get_half_w_base();
             let skirt_y: f32 = yb - 0.045;
-            floor_grid.push(vec![
-                Vec3::new(hwb, skirt_y, z),
-                Vec3::new(0.0, skirt_y - 0.02, z),
-                Vec3::new(-hwb, skirt_y, z),
-            ]);
-            left_collar.push(vec![Vec3::new(-hwb, skirt_y, z), Vec3::new(-hwb, yb, z)]);
-            right_collar.push(vec![Vec3::new(hwb, yb, z), Vec3::new(hwb, skirt_y, z)]);
+            floor_flat.push(Vec3::new(hwb, skirt_y, z));
+            floor_flat.push(Vec3::new(0.0, skirt_y - 0.02, z));
+            floor_flat.push(Vec3::new(-hwb, skirt_y, z));
+            left_collar.push(Vec3::new(-hwb, skirt_y, z));
+            left_collar.push(Vec3::new(-hwb, yb, z));
+            right_collar.push(Vec3::new(hwb, yb, z));
+            right_collar.push(Vec3::new(hwb, skirt_y, z));
         }
-        self.push_smooth_grid(left_collar.as_slice(), closure_slot);
-        self.push_smooth_grid(right_collar.as_slice(), closure_slot);
-        self.push_smooth_grid(floor_grid.as_slice(), closure_slot);
-        let front_arch: Vec<Vec3> = Self::sample_canopy_full_arch(&sampled[0]);
-        let mut front_closed: Vec<Vec3> = Vec::with_capacity(front_arch.len() + 2);
-        front_closed.extend_from_slice(front_arch.as_slice());
-        front_closed.push(Vec3::new(
-            sampled[0].get_half_w_base(),
-            sampled[0].get_y_base() - 0.045,
-            sampled[0].get_z(),
-        ));
-        front_closed.push(Vec3::new(
-            -sampled[0].get_half_w_base(),
-            sampled[0].get_y_base() - 0.045,
-            sampled[0].get_z(),
-        ));
-        let front_center: Vec3 = Self::ring_centroid(front_closed.as_slice());
+        self.push_smooth_flat_grid(left_collar.as_slice(), canopy_rows, 2, closure_slot);
+        self.push_smooth_flat_grid(right_collar.as_slice(), canopy_rows, 2, closure_slot);
+        self.push_smooth_flat_grid(floor_flat.as_slice(), canopy_rows, 3, closure_slot);
+        let front_arch: [Vec3; 9] = Self::sample_canopy_full_arch_arr(&sampled[0]);
+        let front_closed: [Vec3; 11] = [
+            front_arch[0],
+            front_arch[1],
+            front_arch[2],
+            front_arch[3],
+            front_arch[4],
+            front_arch[5],
+            front_arch[6],
+            front_arch[7],
+            front_arch[8],
+            Vec3::new(
+                sampled[0].get_half_w_base(),
+                sampled[0].get_y_base() - 0.045,
+                sampled[0].get_z(),
+            ),
+            Vec3::new(
+                -sampled[0].get_half_w_base(),
+                sampled[0].get_y_base() - 0.045,
+                sampled[0].get_z(),
+            ),
+        ];
+        let front_center: Vec3 = Self::ring_centroid(&front_closed);
         self.push_domed_cap(
-            front_closed.as_slice(),
+            &front_closed,
             front_center,
             Vec3::new(0.0, 0.0, -1.0),
             sampled[0].get_top_slot(),
         );
         let last_st: &CanopyStation = &sampled[sampled.len() - 1];
-        let rear_arch: Vec<Vec3> = Self::sample_canopy_full_arch(last_st);
-        let mut rear_closed: Vec<Vec3> = Vec::with_capacity(rear_arch.len() + 2);
-        rear_closed.extend_from_slice(rear_arch.as_slice());
-        rear_closed.push(Vec3::new(
-            last_st.get_half_w_base(),
-            last_st.get_y_base() - 0.045,
-            last_st.get_z(),
-        ));
-        rear_closed.push(Vec3::new(
-            -last_st.get_half_w_base(),
-            last_st.get_y_base() - 0.045,
-            last_st.get_z(),
-        ));
-        let rear_center: Vec3 = Self::ring_centroid(rear_closed.as_slice());
+        let rear_arch: [Vec3; 9] = Self::sample_canopy_full_arch_arr(last_st);
+        let rear_closed: [Vec3; 11] = [
+            rear_arch[0],
+            rear_arch[1],
+            rear_arch[2],
+            rear_arch[3],
+            rear_arch[4],
+            rear_arch[5],
+            rear_arch[6],
+            rear_arch[7],
+            rear_arch[8],
+            Vec3::new(
+                last_st.get_half_w_base(),
+                last_st.get_y_base() - 0.045,
+                last_st.get_z(),
+            ),
+            Vec3::new(
+                -last_st.get_half_w_base(),
+                last_st.get_y_base() - 0.045,
+                last_st.get_z(),
+            ),
+        ];
+        let rear_center: Vec3 = Self::ring_centroid(&rear_closed);
         self.push_domed_cap(
-            rear_closed.as_slice(),
+            &rear_closed,
             rear_center,
             Vec3::new(0.0, 0.0, 1.0),
             last_st.get_top_slot(),
         );
     }
 
-    /// Samples a continuous 9-point left-to-right arched canopy cross-section for a single `CanopyStation`.
+    /// Samples a stack-allocated 9-point left-to-right arched canopy cross-section for a single `CanopyStation`.
     ///
     /// # Arguments
     ///
@@ -889,9 +969,9 @@ impl VehicleMeshBuilder {
     ///
     /// # Returns
     ///
-    /// - `Vec<Vec3>` - Ordered 9-point cross-section from left base over roof crown to right base.
+    /// - `[Vec3; 9]` - Ordered 9-point cross-section from left base over roof crown to right base.
     #[must_use]
-    fn sample_canopy_full_arch(st: &CanopyStation) -> Vec<Vec3> {
+    fn sample_canopy_full_arch_arr(st: &CanopyStation) -> [Vec3; 9] {
         let z: f32 = st.get_z();
         let yb: f32 = st.get_y_base();
         let yc: f32 = st.get_y_cantrail();
@@ -902,7 +982,7 @@ impl VehicleMeshBuilder {
         let mid_y: f32 = yb + (yc - yb) * 0.56;
         let roof_mid_w: f32 = hwc * 0.52;
         let roof_mid_y: f32 = yc + (yt - yc) * 0.78;
-        vec![
+        [
             Vec3::new(-hwb, yb, z),
             Vec3::new(-mid_w, mid_y, z),
             Vec3::new(-hwc, yc, z),
@@ -913,24 +993,6 @@ impl VehicleMeshBuilder {
             Vec3::new(mid_w, mid_y, z),
             Vec3::new(hwb, yb, z),
         ]
-    }
-
-    /// Samples split left-window, roof-dome, and right-window rows for a `CanopyStation` with distinct roof and side materials.
-    ///
-    /// # Arguments
-    ///
-    /// - `&CanopyStation` - Interpolated canopy station.
-    ///
-    /// # Returns
-    ///
-    /// - `(Vec<Vec3>, Vec<Vec3>, Vec<Vec3>)` - `(left_side_row, roof_arc_row, right_side_row)`.
-    #[must_use]
-    fn sample_canopy_split_arch(st: &CanopyStation) -> (Vec<Vec3>, Vec<Vec3>, Vec<Vec3>) {
-        let full: Vec<Vec3> = Self::sample_canopy_full_arch(st);
-        let left: Vec<Vec3> = vec![full[0], full[1], full[2]];
-        let roof: Vec<Vec3> = vec![full[2], full[3], full[4], full[5], full[6]];
-        let right: Vec<Vec3> = vec![full[6], full[7], full[8]];
-        (left, roof, right)
     }
 
     /// Sweeps a smooth elliptical or polygonal curved tube along a 3D spine with twist-free parallel-transport Bishop frames and smooth outward normals.
@@ -1919,6 +1981,7 @@ impl VehicleMeshBuilder {
             Vec3::new(-0.265, plate_elev + 0.072, bz_front),
         ];
         let bz_grid: [Vec<Vec3>; 2] = [
+            vec![bz_ring[0], bz_ring[1], bz_ring[2], bz_ring[3], bz_ring[0]],
             vec![
                 Vec3::new(-0.265, plate_elev - 0.072, bz_back),
                 Vec3::new(0.265, plate_elev - 0.072, bz_back),
@@ -1926,7 +1989,6 @@ impl VehicleMeshBuilder {
                 Vec3::new(-0.265, plate_elev + 0.072, bz_back),
                 Vec3::new(-0.265, plate_elev - 0.072, bz_back),
             ],
-            vec![bz_ring[0], bz_ring[1], bz_ring[2], bz_ring[3], bz_ring[0]],
         ];
         self.push_smooth_grid(&bz_grid, trim_slot);
         self.push_domed_cap(

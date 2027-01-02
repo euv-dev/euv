@@ -45,7 +45,9 @@ use platform::{
 #[cfg(target_arch = "aarch64")]
 use std::arch::aarch64::{
     float32x4_t, uint32x4_t, vaddq_f32, vaddvq_f32, vaddvq_u32, vandq_u32, vcgeq_f32, vcleq_f32,
-    vdupq_n_f32, vld1q_f32, vld1q_u32, vmlaq_f32, vorrq_u32, vst1q_f32,
+    vcvtq_u32_f32, vdupq_n_f32, vdupq_n_u32, vld1q_f32, vld1q_u32, vmaxq_f32, vminq_f32, vmlaq_f32,
+    vmulq_f32, vorrq_u32, vreinterpretq_u8_u32, vrndmq_f32, vshlq_n_u32, vst1q_f32, vst1q_u8,
+    vsubq_f32,
 };
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 use std::arch::wasm32::{
@@ -70,20 +72,14 @@ use std::ffi::c_void;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use std::mem::size_of_val;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-use std::net::TcpListener;
+use std::net::{Shutdown, TcpListener};
 #[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
 #[cfg(target_os = "linux")]
 use std::process::ChildStdout;
-#[cfg(all(
-    test,
-    not(any(
-        target_arch = "wasm32",
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "windows"
-    ))
-))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 use std::process::Output;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
@@ -148,6 +144,12 @@ use storage::{
     KV_GUEST_STORAGE_OP_CLEAR, KV_GUEST_STORAGE_OP_GET, KV_GUEST_STORAGE_OP_REMOVE,
     KV_GUEST_STORAGE_OP_SET, encode_guest_storage_op,
 };
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use system::{
+    HttpFetchResult, authority_with_default_http_port, build_curl_https_args,
+    decode_http_fetch_chunked_body, normalize_http_fetch_method, parse_curl_https_output,
+    parse_http_fetch_url, sanitize_http_header_token, schedule_native_http_fetch_poll,
+};
 #[cfg(any(test, windows, target_os = "android", target_os = "linux"))]
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -179,9 +181,9 @@ use {
     wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure},
     web_sys::{
         self, CanvasRenderingContext2d, Document, DomRect, Element, HtmlCanvasElement, HtmlElement,
-        ImageData, MediaQueryList, Navigator, Node, Performance, Response, Storage,
-        WebGl2RenderingContext, WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer,
-        WebGlShader, WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject, Window, console,
-        window,
+        ImageData, MediaQueryList, Navigator, Node, Performance, RequestInit, RequestMode,
+        Response, Storage, WebGl2RenderingContext, WebGlBuffer, WebGlFramebuffer, WebGlProgram,
+        WebGlRenderbuffer, WebGlShader, WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject,
+        Window, console, window,
     },
 };

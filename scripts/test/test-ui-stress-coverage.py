@@ -33,7 +33,7 @@ ROUTER_FACTORY_USAGE: dict[str, tuple[str, ...]] = {
 
 
 def discover_renderable_widgets() -> set[str]:
-    """Return every public `Euv*` struct whose crate subtree defines `pub fn render` or `pub fn mount_with`."""
+    """Return every public `Euv*` struct whose subtree defines `pub fn render` or `pub fn mount_with`."""
     declared: set[str] = set()
     all_texts: list[str] = []
     for root in COMPONENT_ROOTS:
@@ -46,8 +46,9 @@ def discover_renderable_widgets() -> set[str]:
 
     renderable: set[str] = set()
     for blob in all_texts:
-        # Match every `impl EuvFoo { ... }` block across component/router sub-modules
-        # and check whether it defines `pub fn render` or `pub fn mount_with`.
+        # Match every `impl EuvFoo { ... }` block across all component/router sub-modules
+        # (including split-dir widgets such as `mermaid/{model,widget}`) and check whether
+        # it defines `pub fn render` or `pub fn mount_with`.
         for match in IMPL_WIDGET_RE.finditer(blob):
             name = match.group(1)
             if name not in declared:

@@ -404,7 +404,7 @@ fn run_stress_layout_2000(entry: &mut StressCaseResult) {
     scene.with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
-            tree.replace_children(root, vec![page]);
+            tree.replace_children(root, &[page]);
         },
         (),
     );
@@ -1128,7 +1128,7 @@ fn run_stress_macro_mount(entry: &mut StressCaseResult) {
             scene.with_write(
                 |tree: &mut SceneTree| {
                     let root: NodeId = tree.get_root();
-                    tree.replace_children(root, vec![tree_root]);
+                    tree.replace_children(root, &[tree_root]);
                     let node_style: LayoutStats = engine.compute(tree, Size::new(1000.0, 800.0));
                     last_nodes = node_style.get_nodes_computed();
                 },

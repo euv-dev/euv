@@ -1064,7 +1064,7 @@ fn layout_single_pass_and_translation_cache_skip_clean_sibling_subtrees() {
     scene.with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
-            tree.replace_children(root, vec![page]);
+            tree.replace_children(root, &[page]);
         },
         (),
     );
@@ -1124,7 +1124,7 @@ fn aspect_ratio_and_auto_height_centered_column_keep_children_visible_inside_bou
     scene.with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
-            tree.replace_children(root, vec![page]);
+            tree.replace_children(root, &[page]);
         },
         (),
     );
@@ -1703,7 +1703,7 @@ fn fractional_scroll_keeps_card_height_and_text_offset_strictly_invariant_across
     scene.with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
-            tree.replace_children(root, vec![node_id]);
+            tree.replace_children(root, &[node_id]);
         },
         (),
     );
@@ -1819,7 +1819,7 @@ fn hierarchical_transform_propagates_to_children_and_hit_test_in_pixel_lockstep(
     scene.with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
-            tree.replace_children(root, vec![panel]);
+            tree.replace_children(root, &[panel]);
         },
         (),
     );
@@ -1944,7 +1944,7 @@ fn scroll_transitions_and_fixed_size_text_updates_trigger_zero_layout_recomputat
     scene.with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
-            tree.replace_children(root, vec![root_col]);
+            tree.replace_children(root, &[root_col]);
         },
         (),
     );
@@ -1986,7 +1986,7 @@ fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() 
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
             let id: NodeId = tree.create_node(
-                NodeKind::Input(inp_state),
+                NodeKind::Input(Box::new(inp_state)),
                 Style::default()
                     .width(Length::Number(240.0))
                     .height(Length::Number(38.0))
@@ -2289,7 +2289,7 @@ fn multiline_and_narrow_input_placeholder_stays_stationary_on_focus() {
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
             let mid: NodeId = tree.create_node(
-                NodeKind::Input(multi_state),
+                NodeKind::Input(Box::new(multi_state)),
                 Style::default()
                     .width(Length::Number(220.0))
                     .height(Length::Number(88.0))
@@ -2299,7 +2299,7 @@ fn multiline_and_narrow_input_placeholder_stays_stationary_on_focus() {
                     .font_size(14.0),
             );
             let nid: NodeId = tree.create_node(
-                NodeKind::Input(narrow_state),
+                NodeKind::Input(Box::new(narrow_state)),
                 Style::default()
                     .width(Length::Number(6.0))
                     .height(Length::Number(24.0))
@@ -2517,7 +2517,7 @@ fn input_pointer_hit_test_respects_leading_caret_clearance() {
             tree.append_child(col, nid);
             tree.append_child(col, mid);
             tree.append_child(col, tid);
-            tree.replace_children(root, vec![col]);
+            tree.replace_children(root, &[col]);
             (nid, mid, tid)
         },
         (NodeId::default(), NodeId::default(), NodeId::default()),
@@ -2673,7 +2673,7 @@ fn selectable_text_drag_double_triple_click_highlight_and_clipboard_copy() {
             tree.append_child(sel_box, opt_out);
             tree.append_child(col, locked);
             tree.append_child(col, sel_box);
-            tree.replace_children(root, vec![col]);
+            tree.replace_children(root, &[col]);
             (locked, sel, opt_out)
         },
         (NodeId::default(), NodeId::default(), NodeId::default()),
@@ -3075,7 +3075,7 @@ fn viewport_and_scroll_clip_culling_preserves_bit_exact_parity_and_emits_zero_of
     scene.with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
-            tree.replace_children(root, vec![root_col]);
+            tree.replace_children(root, &[root_col]);
         },
         (),
     );
@@ -3322,7 +3322,7 @@ fn flex_wrap_row_distributes_flex_grow_per_wrapped_line_without_trailing_gap() {
     scene.with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
-            tree.replace_children(root, vec![wrap_row]);
+            tree.replace_children(root, &[wrap_row]);
         },
         (),
     );
@@ -3394,7 +3394,7 @@ fn gpu_direct_draw_skips_steady_state_cpu_rgba_mirror_and_supports_on_demand_rea
     scene.with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
-            tree.replace_children(root, vec![card]);
+            tree.replace_children(root, &[card]);
         },
         (),
     );
@@ -3940,9 +3940,8 @@ fn renderer_single_backend_lazy_fallback_zero_cpu_fb_and_software_reference_conf
     let default_cfg: RenderConfig = RenderConfig::default();
     assert_eq!(default_cfg.max_fps_limit(), None);
     assert_eq!(default_cfg.get_max_frames_in_flight(), 1);
-    let capped_cfg: RenderConfig = default_cfg
-        .with_max_fps(Some(240))
-        .with_max_frames_in_flight(2);
+    let mut capped_cfg: RenderConfig = default_cfg;
+    let _: &mut RenderConfig = capped_cfg.set_max_fps(240).set_max_frames_in_flight(2);
     assert_eq!(capped_cfg.max_fps_limit(), Some(240));
     assert_eq!(capped_cfg.get_max_frames_in_flight(), 2);
     let sw_ref_cfg: RenderConfig = RenderConfig::software();
@@ -6808,14 +6807,16 @@ fn uncapped_fps_default_present_mode_plumbing_and_sub_ms_transition_accuracy() {
     let default_cfg: RenderConfig = RenderConfig::default();
     assert_eq!(default_cfg.get_present_mode(), PresentMode::VSync);
     assert_eq!(default_cfg.max_fps_limit(), None);
-    let mut immediate_cfg: RenderConfig = default_cfg.with_max_fps(Some(240));
-    let _: &mut RenderConfig = immediate_cfg.set_present_mode(PresentMode::Immediate);
+    let mut immediate_cfg: RenderConfig = default_cfg;
+    let _: &mut RenderConfig = immediate_cfg
+        .set_max_fps(240)
+        .set_present_mode(PresentMode::Immediate);
     assert_eq!(immediate_cfg.get_present_mode(), PresentMode::Immediate);
     assert_eq!(immediate_cfg.max_fps_limit(), Some(240));
     let mut win_cfg: WindowConfig = WindowConfig::default();
-    win_cfg
-        .set_size(320, 240)
-        .set_render(RenderConfig::software().with_max_fps(Some(1440)));
+    let mut sw_cfg: RenderConfig = RenderConfig::software();
+    let _: &mut RenderConfig = sw_cfg.set_max_fps(1440);
+    win_cfg.set_size(320, 240).set_render(sw_cfg);
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
     let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
@@ -6841,12 +6842,13 @@ fn uncapped_fps_default_present_mode_plumbing_and_sub_ms_transition_accuracy() {
     let mut tree: SceneTree = SceneTree::default();
     let node_id: NodeId = tree.create_node(NodeKind::View, Style::default());
     tree.append_child(tree.get_root(), node_id);
-    tree.start_transition(
-        *NodeTransition::for_node(node_id)
-            .with_duration(1.0)
-            .with_opacity(0.0, 1.0)
-            .set_easing(Easing::Linear),
-    );
+    let mut transition: NodeTransition = NodeTransition::for_node(node_id);
+    let _: &mut NodeTransition = transition
+        .set_duration(1.0)
+        .set_from_opacity(0.0)
+        .set_to_opacity(1.0)
+        .set_easing(Easing::Linear);
+    tree.start_transition(transition);
     for _ in 0..500usize {
         let _: bool = tree.tick_transitions(0.000_2);
     }
@@ -8688,7 +8690,7 @@ fn input_emoji_grapheme_editing_color_render_and_caret_alignment_parity() {
         .background(COLOR_WHITE)
         .color(Color::rgb(15, 23, 42))
         .font_size(14.0);
-    let input_id: NodeId = tree.create_node(NodeKind::Input(input_state), input_style);
+    let input_id: NodeId = tree.create_node(NodeKind::Input(Box::new(input_state)), input_style);
     tree.append_child(root, input_id);
     let mut layout: LayoutEngine = LayoutEngine::default();
     let viewport: Size = Size::new(400.0, 80.0);
@@ -8831,7 +8833,7 @@ fn input_emoji_grapheme_editing_color_render_and_caret_alignment_parity() {
             .background(COLOR_WHITE)
             .color(Color::rgb(15, 23, 42))
             .font_size(14.0);
-        let p_id: NodeId = prefix_tree.create_node(NodeKind::Input(p_state), p_style);
+        let p_id: NodeId = prefix_tree.create_node(NodeKind::Input(Box::new(p_state)), p_style);
         prefix_tree.append_child(p_root, p_id);
         let mut p_layout: LayoutEngine = LayoutEngine::default();
         let p_vp: Size = Size::new(380.0, 60.0);
@@ -9027,7 +9029,7 @@ fn input_scene_software_and_hardware_emoji_complex_paths_coverage() {
             .background(COLOR_WHITE),
     );
     let pwd_id: NodeId = tree.create_node(
-        NodeKind::Input(pwd_st),
+        NodeKind::Input(Box::new(pwd_st)),
         Style::default()
             .width(Length::Number(220.0))
             .height(Length::Number(28.0))
@@ -9038,7 +9040,7 @@ fn input_scene_software_and_hardware_emoji_complex_paths_coverage() {
     let mut ime_st: InputNodeState = InputNodeState::text("hi👨‍👩‍👧‍👦");
     let _: &mut InputNodeState = ime_st.set_preedit("ni".to_string());
     let ime_id: NodeId = tree.create_node(
-        NodeKind::Input(ime_st),
+        NodeKind::Input(Box::new(ime_st)),
         Style::default()
             .width(Length::Number(220.0))
             .height(Length::Number(28.0))
@@ -9047,7 +9049,7 @@ fn input_scene_software_and_hardware_emoji_complex_paths_coverage() {
             .color(COLOR_BLACK),
     );
     let tight_id: NodeId = tree.create_node(
-        NodeKind::Input(InputNodeState::text("x😀")),
+        NodeKind::Input(Box::new(InputNodeState::text("x😀"))),
         Style::default()
             .width(Length::Number(140.0))
             .height(Length::Number(14.0))
@@ -9232,7 +9234,7 @@ fn renderer_invalidate_gpu_surface_resources_forces_full_atlas_reupload_and_scal
     let img_style: Style = Style::default()
         .width(Length::Number(16.0))
         .height(Length::Number(16.0));
-    let img_id: NodeId = tree.create_node(NodeKind::Image(img_buf), img_style);
+    let img_id: NodeId = tree.create_node(NodeKind::Image(Box::new(img_buf)), img_style);
     tree.append_child(root, img_id);
     let mut layout: LayoutEngine = LayoutEngine::default();
     let vp: Size = Size::new(320.0, 240.0);
@@ -10234,7 +10236,7 @@ fn input_single_line_caret_and_ime_preedit_emit_expected_draw_commands() {
     let _: &mut InputNodeState = input_state.set_selection_anchor(Some(0));
     let _: &mut InputNodeState = input_state.set_preedit("ni".to_string());
     let input_node: NodeId = tree.create_node(
-        NodeKind::Input(input_state),
+        NodeKind::Input(Box::new(input_state)),
         Style::default()
             .width(Length::Number(140.0))
             .height(Length::Number(36.0))
@@ -13669,17 +13671,19 @@ fn layout_hit_test_portal_ordering_z_sorted_children_and_scene_dispose_guards() 
     );
     let mut cleanups: Vec<Box<dyn FnOnce()>> = Vec::new();
     let mut observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = Vec::new();
-    tree.dispose_subtree_collect_into(root, &mut cleanups, &mut observers);
+    let mut owner_tags: Vec<u64> = Vec::new();
+    tree.dispose_subtree_collect_into(root, &mut cleanups, &mut observers, &mut owner_tags);
     assert!(cleanups.is_empty());
     assert!(observers.is_empty());
+    assert!(owner_tags.is_empty());
     let mut big_children: Vec<NodeId> = Vec::with_capacity(40);
     for _ in 0..40_usize {
         big_children.push(tree.create_view(Style::default()));
     }
     let container: NodeId = tree.create_view(Style::default());
     tree.append_child(root, container);
-    tree.replace_children(container, big_children.clone());
-    tree.replace_children(container, big_children[..20].to_vec());
+    tree.replace_children(container, &big_children.clone());
+    tree.replace_children(container, &big_children[..20]);
     assert_eq!(tree.children_vec(container).len(), 20);
 }
 

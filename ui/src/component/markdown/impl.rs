@@ -93,7 +93,7 @@ impl EuvCodeLanguage {
     /// - `CodeLang` - Pre-resolved syntax tokenizer language.
     #[inline(always)]
     #[must_use]
-    pub fn to_code_lang(&self) -> CodeLang {
+    pub(crate) fn to_code_lang(&self) -> CodeLang {
         match self {
             Self::Rust => CodeLang::Rust,
             Self::Diff => CodeLang::Diff,
@@ -603,7 +603,7 @@ impl CodeBlockVirtualIndex {
     ///
     /// - `Self` - Indexed virtual code table with initial checkpoint at line `0`.
     #[must_use]
-    pub fn new(code: Rc<str>, lang: CodeLang) -> Self {
+    pub(crate) fn new(code: Rc<str>, lang: CodeLang) -> Self {
         let bytes: &[u8] = code.as_bytes();
         let est_lines: usize = (bytes.len() / 32).max(1);
         let mut line_ranges: Vec<(usize, usize)> = Vec::with_capacity(est_lines);
@@ -1435,9 +1435,9 @@ impl EuvCodeBlock {
         let modal_copy_slot_ref: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(modal_copy_slot);
         let init_i18n: UiI18nStrings = UiI18nStrings::current();
         let init_copy_label: String = if copied_cell.get() {
-            init_i18n.get_copied().clone()
+            init_i18n.get_copied().to_string()
         } else {
-            init_i18n.get_copy().clone()
+            init_i18n.get_copy().to_string()
         };
         let modal_copy_btn_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
         let modal_copy_btn_cb: Rc<Cell<NodeId>> = Rc::clone(&modal_copy_btn_cell);
@@ -1452,7 +1452,7 @@ impl EuvCodeBlock {
             let payload: String = selected_opt.unwrap_or_else(|| m_copy_str.to_string());
             let _: bool = m_ctx.copy_to_clipboard(payload.as_str());
             m_copied.set(true);
-            let copied_lbl: String = UiI18nStrings::current().get_copied().clone();
+            let copied_lbl: String = UiI18nStrings::current().get_copied().to_string();
             let m_btn: NodeId = modal_copy_btn_cb.get();
             let m_icon: NodeId = modal_copy_icon_cb.get();
             m_ctx.get_scene().with_write(
@@ -1475,7 +1475,7 @@ impl EuvCodeBlock {
             let reset_modal_slot: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(&modal_copy_slot_ref);
             schedule_copy_feedback_reset(&m_ctx, &modal_timer_slot, move || {
                 reset_copied.set(false);
-                let copy_lbl: String = UiI18nStrings::current().get_copy().clone();
+                let copy_lbl: String = UiI18nStrings::current().get_copy().to_string();
                 let (active_modal_btn, active_modal_icon): (NodeId, NodeId) =
                     reset_modal_slot.get();
                 reset_scene.with_write(
@@ -1529,7 +1529,7 @@ impl EuvCodeBlock {
             let _: bool = fs_open.set_if_changed(false);
         };
         let close_fs_btn: NodeId = EuvFullscreenButton::exit(tokens)
-            .a11y_label(init_i18n.get_close().as_str())
+            .a11y_label(init_i18n.get_close().as_ref())
             .on_click(on_close_btn)
             .mount();
         let mut top_bar_node: NodeId = NodeId::default();
@@ -1787,9 +1787,13 @@ impl EuvCodeBlock {
                     (),
                 );
             });
+            let safe_first_run: Cell<bool> = Cell::new(true);
             Effect::new(move || {
                 let fs_lay: FullscreenSafeLayout =
                     resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
+                if safe_first_run.replace(false) {
+                    return;
+                }
                 let next_hdr_pad: Edges = fs_lay.get_header_padding();
                 let fs_body: Edges = fs_lay.get_body_padding();
                 let next_extra_bottom: f32 = SPACE_MD + fs_body.get_bottom();
@@ -2173,9 +2177,9 @@ impl EuvCodeBlock {
         let i18n_code: UiI18nStrings = UiI18nStrings::current();
         let toggle_btn_pair: Option<(NodeId, NodeId)> = if show_collapse_toggle {
             let init_toggle_label: &str = if init_collapsed {
-                i18n_code.get_expand().as_str()
+                i18n_code.get_expand().as_ref()
             } else {
-                i18n_code.get_collapse().as_str()
+                i18n_code.get_collapse().as_ref()
             };
             let on_toggle_btn: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
                 let next: bool = !collapsed_sig.get_untracked();
@@ -2299,9 +2303,9 @@ impl EuvCodeBlock {
             let p_hover_paint: PaintStyle =
                 toolbar_action_button_style(tokens, false, true, false).get_paint();
             let init_preview_label: &str = if init_preview {
-                i18n_code.get_code().as_str()
+                i18n_code.get_code().as_ref()
             } else {
-                i18n_code.get_preview().as_str()
+                i18n_code.get_preview().as_ref()
             };
             let p_btn: NodeId = tree.create_view(p_btn_st);
             let mut p_lbl_st: Style = Style::default();
@@ -2409,6 +2413,7 @@ impl EuvCodeBlock {
                     eager_rows_opt.unwrap_or_default();
                 mount_code_split_body_in_tree(
                     tree,
+                    ctx.get_scene().downgrade(),
                     eva,
                     (gutter_w, show_nums, select_mode, fill_parent_height),
                     (gutter_nodes, code_nodes),
@@ -2552,7 +2557,7 @@ impl EuvCodeBlock {
             let payload: String = selected_opt.unwrap_or_else(|| code_for_copy.to_string());
             let _: bool = ctx_copy.copy_to_clipboard(payload.as_str());
             copied_for_copy.set(true);
-            let copied_lbl: String = UiI18nStrings::current().get_copied().clone();
+            let copied_lbl: String = UiI18nStrings::current().get_copied().to_string();
             let (inline_btn, inline_icon): (NodeId, NodeId) = inline_copy_slot_cb.get();
             let (active_modal_btn, active_modal_icon): (NodeId, NodeId) = modal_slot_for_copy.get();
             ctx_copy.get_scene().with_write(
@@ -2580,7 +2585,7 @@ impl EuvCodeBlock {
             let reset_inline_slot: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(&inline_copy_slot_cb);
             schedule_copy_feedback_reset(&ctx_copy, &timer_for_copy, move || {
                 reset_copied.set(false);
-                let copy_lbl: String = UiI18nStrings::current().get_copy().clone();
+                let copy_lbl: String = UiI18nStrings::current().get_copy().to_string();
                 let (reset_btn, reset_icon): (NodeId, NodeId) = reset_inline_slot.get();
                 let (modal_btn, modal_icon): (NodeId, NodeId) = reset_modal_slot.get();
                 reset_scene.with_write(
@@ -2629,7 +2634,7 @@ impl EuvCodeBlock {
                 tree,
                 ctx.get_scene().clone(),
                 base_tokens,
-                i18n_code.get_copy().as_str(),
+                i18n_code.get_copy().as_ref(),
                 on_copy_handler,
                 paint_copy_icon,
             );
@@ -2768,7 +2773,7 @@ impl EuvCodeBlock {
         } else {
             highlight_lines.clone()
         };
-        let modal_code_rc: Rc<str> = code_rc;
+        let modal_code_rc: Rc<str> = Rc::clone(&code_rc);
         let modal_on_copy: Option<MarkdownStrCallback> = on_copy.clone();
         let ctx_fs: Context = ctx.clone();
         let on_open_fs_handler: EventHandler = build_markdown_fullscreen_open_handler(
@@ -2804,7 +2809,7 @@ impl EuvCodeBlock {
         );
         let handle_collapse: SceneHandle = ctx.get_scene().clone();
         let ctx_preview: Context = ctx.clone();
-        let code_for_preview: Rc<str> = Rc::from(code.as_str());
+        let code_for_preview: Rc<str> = code_rc;
         let prev_view_state: Rc<Cell<(bool, bool)>> =
             Rc::new(Cell::new((init_collapsed, init_preview)));
         let (collapse_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -2859,14 +2864,14 @@ impl EuvCodeBlock {
                 };
                 let cur_i18n: UiI18nStrings = UiI18nStrings::use_global().get();
                 let next_toggle_lbl: String = if is_collapsed {
-                    cur_i18n.get_expand().clone()
+                    cur_i18n.get_expand().to_string()
                 } else {
-                    cur_i18n.get_collapse().clone()
+                    cur_i18n.get_collapse().to_string()
                 };
                 let next_preview_lbl: String = if is_preview {
-                    cur_i18n.get_code().clone()
+                    cur_i18n.get_code().to_string()
                 } else {
-                    cur_i18n.get_preview().clone()
+                    cur_i18n.get_preview().to_string()
                 };
                 handle_collapse.with_write(
                     |scene_tree: &mut SceneTree| {
@@ -2965,7 +2970,7 @@ impl EuvCodeBlock {
         right_children.push(copy_btn);
         if show_fullscreen_btn {
             let fs_btn: NodeId = EuvFullscreenButton::enter(base_tokens)
-                .a11y_label(i18n_code.get_fullscreen().as_str())
+                .a11y_label(i18n_code.get_fullscreen().as_ref())
                 .on_click_handler(on_open_fs_handler)
                 .mount_in_tree(tree, ctx.get_scene().clone());
             right_children.push(fs_btn);
@@ -4068,9 +4073,9 @@ impl EuvMarkdownParagraph {
                                 (&alt_c, tokens, false, active_lb),
                             );
                             if let Some(lb_portal) = active_lb {
-                                scene_tree.replace_children(host_id, vec![img_node, lb_portal]);
+                                scene_tree.replace_children(host_id, &[img_node, lb_portal]);
                             } else {
-                                scene_tree.replace_children(host_id, vec![img_node]);
+                                scene_tree.replace_children(host_id, &[img_node]);
                             }
                             Context::notify_frame_needed();
                         },
@@ -6271,7 +6276,7 @@ impl EuvMarkdownTable {
             let _: bool = fs_open.set_if_changed(false);
         };
         let close_fs_btn: NodeId = EuvFullscreenButton::exit(tokens)
-            .a11y_label(UiI18nStrings::current().get_close().as_str())
+            .a11y_label(UiI18nStrings::current().get_close().as_ref())
             .on_click(on_close_click)
             .mount();
         let mut top_bar_node: NodeId = NodeId::default();
@@ -6354,9 +6359,13 @@ impl EuvMarkdownTable {
         };
         let handle_safe: SceneHandle = ctx.get_scene().clone();
         let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let safe_first_run: Cell<bool> = Cell::new(true);
             Effect::new(move || {
                 let fs_lay: FullscreenSafeLayout =
                     resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
+                if safe_first_run.replace(false) {
+                    return;
+                }
                 let next_hdr_pad: Edges = fs_lay.get_header_padding();
                 let fs_body: Edges = fs_lay.get_body_padding();
                 let next_body_pad: Edges = Edges::new(
@@ -6542,7 +6551,7 @@ impl EuvMarkdownTable {
             },
         );
         let fs_btn: NodeId = EuvFullscreenButton::enter(base_tokens)
-            .a11y_label(UiI18nStrings::current().get_fullscreen().as_str())
+            .a11y_label(UiI18nStrings::current().get_fullscreen().as_ref())
             .on_click_handler(on_open_fs)
             .mount_in_tree(tree, ctx.get_scene().clone());
         tree.append_children(toolbar_row, &[title_node, fs_btn]);
@@ -7114,7 +7123,7 @@ impl EuvMarkdownImage {
             Some(buf) => Self::build_loaded_figure_children(tree, ctx, buf, alt, tokens, lb_portal),
             None => vec![lb_portal],
         };
-        tree.replace_children(root, kids);
+        tree.replace_children(root, &kids);
         let dirty_mask: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
         tree.mark_dirty(root, dirty_mask);
         Context::notify_frame_needed();
@@ -8087,7 +8096,7 @@ impl EuvMarkdown {
     /// # Arguments
     ///
     /// - `&str` - Source line to tokenize.
-    /// - `CodeLang` - Pre-resolved language hint.
+    /// - `&EuvCodeLanguage` - Source language identifier.
     /// - `&mut CodeTokenizerState` - Mutable cross-line tokenizer state.
     ///
     /// # Returns
@@ -8096,25 +8105,25 @@ impl EuvMarkdown {
     #[must_use]
     pub fn tokenize_code_line_stateful(
         line: &str,
-        lang: CodeLang,
+        lang: &EuvCodeLanguage,
         state: &mut CodeTokenizerState,
     ) -> Vec<CodeSpan> {
-        tokenize_code_line_stateful(line, lang, state)
+        tokenize_code_line_stateful(line, lang.to_code_lang(), state)
     }
 
-    /// Tokenizes a single source-code line into coalesced syntax-highlighted `CodeSpan` runs using a pre-resolved `CodeLang`.
+    /// Tokenizes a single source-code line into coalesced syntax-highlighted `CodeSpan` runs using an `EuvCodeLanguage`.
     ///
     /// # Arguments
     ///
     /// - `&str` - Source line to tokenize.
-    /// - `CodeLang` - Pre-resolved language hint.
+    /// - `&EuvCodeLanguage` - Source language identifier.
     ///
     /// # Returns
     ///
     /// - `Vec<CodeSpan>` - Contiguous coalesced syntax-classified spans covering the full line.
     #[must_use]
-    pub fn tokenize_code_line_with_lang(line: &str, lang: CodeLang) -> Vec<CodeSpan> {
-        tokenize_code_line_with_lang(line, lang)
+    pub fn tokenize_code_line_with_lang(line: &str, lang: &EuvCodeLanguage) -> Vec<CodeSpan> {
+        tokenize_code_line_with_lang(line, lang.to_code_lang())
     }
 
     /// Tokenizes a single source-code line into syntax-highlighted `CodeSpan` runs for VS Code Eva theming.

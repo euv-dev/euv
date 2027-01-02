@@ -1,7 +1,11 @@
 use super::*;
 
-/// Collected disposal cleanups and lifecycle observers gathered during subtree disposal for post-borrow finalization.
-pub type DisposedSubtreePayload = (Vec<Box<dyn FnOnce()>>, Vec<(NodeId, Rc<dyn Lifecycle>)>);
+/// Collected disposal cleanups, lifecycle observers, and owner scope tags gathered during subtree disposal for post-borrow finalization.
+pub type DisposedSubtreePayload = (
+    Vec<Box<dyn FnOnce()>>,
+    Vec<(NodeId, Rc<dyn Lifecycle>)>,
+    Vec<u64>,
+);
 
 /// Collected lifecycle observers and opaque owner tags for a mounted subtree.
 pub type SubtreeLifecycleTargets = (Vec<(NodeId, Rc<dyn Lifecycle>)>, Vec<u64>);

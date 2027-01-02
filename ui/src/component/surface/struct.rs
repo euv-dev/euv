@@ -92,6 +92,10 @@ pub struct EuvScrollArea {
     /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
     #[new(skip)]
     pub(crate) parts: EuvPartStyles,
+    /// When `true`, blocks boundary overscroll from chaining into enclosing scroll containers (`Interact::StopScroll(Toggle::On)`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) contain_scroll: bool,
 }
 
 /// Two-pane split layout with proportional primary ratio.

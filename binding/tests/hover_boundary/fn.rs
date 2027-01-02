@@ -386,9 +386,9 @@ fn touch_event(pid: u64, pos_x: f32, pos_y: f32, pressure: f32) -> PointerEvent 
 
 fn build_emulated_hover_app(kind: PlatformKind, width: u32, height: u32) -> (App, WindowId) {
     ReactiveRuntime::reset();
-    let backend: HeadlessPlatform =
-        HeadlessPlatform::emulating(kind, 1.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(60.0);
+    let mut backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(kind, 1.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = backend.set_refresh_rate_hz(60.0);
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win
         .set_size(width, height)
@@ -934,7 +934,8 @@ fn test_window_resize_and_live_resize_always_render_non_blank_pixels() {
 
 #[test]
 fn test_context_system_prefers_dark_initializes_and_reacts_to_live_theme_changes() {
-    let dark_backend: HeadlessPlatform = HeadlessPlatform::default().with_system_dark_mode(true);
+    let mut dark_backend: HeadlessPlatform = HeadlessPlatform::default();
+    let _: &mut HeadlessPlatform = dark_backend.set_theme(ThemeMode::Dark);
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut WindowConfig = cfg.get_mut_window().set_width(400).set_height(300);
     let mut app: App = App::with_platform(cfg.clone(), Box::new(dark_backend)).unwrap();

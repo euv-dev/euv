@@ -280,7 +280,7 @@ impl ErrorBoundary {
         let next_consecutive: u32 = self.get_consecutive_faults().saturating_add(1);
         self.set_consecutive_faults(next_consecutive);
         let next_state: ErrorBoundaryState =
-            if next_consecutive >= self.get_max_consecutive_faults() {
+            if next_consecutive >= self.get_max_consecutive_faults().max(1) {
                 ErrorBoundaryState::Tripped
             } else {
                 ErrorBoundaryState::Degraded
@@ -439,36 +439,19 @@ impl SceneErrorBoundaryConfig {
         cfg
     }
 
-    /// Sets the consecutive-fault threshold before the boundary trips its circuit breaker.
+    /// Attaches or clears the isolated notification callback invoked whenever a fault is intercepted.
     ///
     /// # Arguments
     ///
-    /// - `Self` - Configuration value.
-    /// - `u32` - Maximum consecutive faults (`>= 1`).
+    /// - `&Self` - Mutable configuration reference.
+    /// - `Option<ErrorBoundaryNoticeFn>` - Optional fault notification callback.
     ///
     /// # Returns
     ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_max_consecutive_faults(mut self, max_faults: u32) -> Self {
-        self.set_max_consecutive_faults(max_faults.max(1));
-        self
-    }
-
-    /// Attaches an isolated notification callback invoked whenever a fault is intercepted.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Configuration value.
-    /// - `ErrorBoundaryNoticeFn` - Fault notification callback.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_on_error(mut self, on_error: ErrorBoundaryNoticeFn) -> Self {
-        let Self { on_error: slot, .. } = &mut self;
-        *slot = Some(on_error);
+    /// - `&mut Self` - Mutable configuration reference for chaining.
+    pub fn set_on_error(&mut self, value: Option<ErrorBoundaryNoticeFn>) -> &mut Self {
+        let Self { on_error, .. } = self;
+        *on_error = value;
         self
     }
 

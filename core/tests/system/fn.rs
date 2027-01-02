@@ -909,10 +909,9 @@ fn a11y_tree_sync_in_place_matches_full_diff_across_mutations_and_structure_chan
     }
     let btn_txt: NodeId = tree.create_node(NodeKind::Text("Save".to_string()), Style::default());
     tree.append_child(btn, btn_txt);
-    let inp: NodeId =
-        tree.create_node(NodeKind::Input(InputNodeState::default()), Style::default());
+    let inp: NodeId = tree.create_node(NodeKind::Input(Box::default()), Style::default());
     tree.append_child(root, inp);
-    let img: NodeId = tree.create_node(NodeKind::Image(ImageBuffer::default()), Style::default());
+    let img: NodeId = tree.create_node(NodeKind::Image(Box::default()), Style::default());
     tree.append_child(root, img);
     let canvas: NodeId =
         tree.create_node(NodeKind::Canvas(CanvasCaching::default()), Style::default());
@@ -2022,7 +2021,7 @@ fn round10_guest_abi_v2_ime_haptic_disabled_cursor_and_ancestor_text_selection()
         let mut inp_state: InputNodeState = InputNodeState::default();
         let _: &mut InputNodeState = inp_state.set_disabled(true);
         let dis_inp: NodeId = ctx.get_scene().with_write(
-            |tree: &mut SceneTree| tree.create_node(NodeKind::Input(inp_state), inp_st),
+            |tree: &mut SceneTree| tree.create_node(NodeKind::Input(Box::new(inp_state)), inp_st),
             NodeId::default(),
         );
         dis_input_id = dis_inp;
@@ -2471,4 +2470,22 @@ fn a11y_dom_reconcile_plan_covers_reinit_stale_mounted_added_existing_and_unmoun
     let input_miss_plan: A11yDomReconcilePlan =
         edge_tree.plan_dom_reconcile(&input_upd_diff, &empty_m2, true);
     assert_eq!(input_miss_plan.get_create(), &vec![input_id]);
+}
+
+#[test]
+fn secure_storage_and_bg_task_report_honest_os_backing() {
+    let mut vault: SecureStorage = SecureStorage::with_master_key("audit".to_string(), [9u8; 32]);
+    assert!(!vault.is_os_backed());
+    vault.set("token", b"secret", 100).expect("vault set");
+    assert!(!vault.is_os_backed());
+    assert!(vault.delete("token"));
+    assert!(!vault.is_os_backed());
+    let mut sched: BackgroundTaskScheduler = BackgroundTaskScheduler::default();
+    assert!(!sched.is_os_backed());
+    let tid: u64 = sched
+        .schedule_once("sync".to_string(), BackgroundTaskPolicy::default(), 50)
+        .expect("schedule once");
+    assert!(!sched.is_os_backed());
+    assert!(sched.cancel(tid));
+    assert!(!sched.is_os_backed());
 }

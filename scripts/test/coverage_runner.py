@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -242,6 +243,23 @@ def validate_report(report):
             raise ValueError(f"coverage file counts do not match totals for {metric}")
 
 
+def _rustup_for_cargo_shim() -> str | None:
+    if os.name != "posix":
+        return None
+    try:
+        version = subprocess.check_output(
+            ["cargo", "--version"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if "huacnlee/cargo" not in version:
+        return None
+    return shutil.which("rustup")
+
+
 def run_coverage(argv):
     options = argv[:argv.index("--")] if "--" in argv else argv
     positions = [i for i, arg in enumerate(options) if arg == "--json-out" or arg.startswith("--json-out=")]
@@ -265,7 +283,14 @@ def run_coverage(argv):
         pending.write_text(json.dumps({"passed": False, "failed_gates": ["coverage incomplete"]}), encoding="utf-8")
         pending.replace(output)
         command = [*argv[:index], "--json-out", str(fresh), *argv[end:]]
-        code = subprocess.run(command, check=False).returncode
+        run_env = os.environ.copy()
+        rustup_bin = _rustup_for_cargo_shim()
+        if rustup_bin is not None:
+            shim_dir = Path(temp) / "cargo-shim"
+            shim_dir.mkdir(parents=True, exist_ok=True)
+            os.symlink(rustup_bin, shim_dir / "cargo")
+            run_env["PATH"] = str(shim_dir) + os.pathsep + run_env.get("PATH", "")
+        code = subprocess.run(command, env=run_env, check=False).returncode
         try:
             report = json.loads(fresh.read_text(encoding="utf-8"))
             if code and isinstance(report, dict) and report.get("passed") is False:

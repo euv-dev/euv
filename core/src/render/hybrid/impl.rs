@@ -428,14 +428,19 @@ impl HybridRenderer {
                     radius,
                     border,
                 } => {
-                    let quad: GpuQuadInstance = GpuQuadInstance::from_rounded_rect(
-                        *rect, *color, *radius, *border, clip_arr, scale, false,
-                    );
                     Self::push_hybrid_primitive(
                         &mut batches,
                         active_clip,
                         active_rounded_bits,
-                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, active_layer_id),
+                        GpuPrimitiveInstance::from_rounded_rect_direct(
+                            *rect,
+                            *color,
+                            *radius,
+                            *border,
+                            clip_arr,
+                            scale,
+                            active_layer_id,
+                        ),
                     );
                 }
                 DrawCommand::LinearGradientRect {
@@ -443,14 +448,18 @@ impl HybridRenderer {
                     gradient,
                     radius,
                 } => {
-                    let quad: GpuQuadInstance = GpuQuadInstance::from_linear_gradient(
-                        *rect, *gradient, *radius, clip_arr, scale,
-                    );
                     Self::push_hybrid_primitive(
                         &mut batches,
                         active_clip,
                         active_rounded_bits,
-                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, active_layer_id),
+                        GpuPrimitiveInstance::from_linear_gradient_direct(
+                            *rect,
+                            *gradient,
+                            *radius,
+                            clip_arr,
+                            scale,
+                            active_layer_id,
+                        ),
                     );
                 }
                 DrawCommand::BoxShadow {
@@ -458,19 +467,19 @@ impl HybridRenderer {
                     radius,
                     shadow,
                 } => {
-                    let quad: GpuQuadInstance = GpuQuadInstance::from_box_shadow(
-                        *rect,
-                        *radius,
-                        *shadow,
-                        clip_arr,
-                        scale,
-                        max_blur_px,
-                    );
                     Self::push_hybrid_primitive(
                         &mut batches,
                         active_clip,
                         active_rounded_bits,
-                        GpuPrimitiveInstance::from_quad_instance(&quad, 0, active_layer_id),
+                        GpuPrimitiveInstance::from_box_shadow_direct(
+                            *rect,
+                            *radius,
+                            *shadow,
+                            clip_arr,
+                            scale,
+                            max_blur_px,
+                            active_layer_id,
+                        ),
                     );
                 }
                 DrawCommand::TextRun { rect, text, style } => {
@@ -489,16 +498,32 @@ impl HybridRenderer {
                         rgba_scratch,
                         ..
                     } = self;
-                    let font_provider: NativeSystemFont = software.get_font_provider().clone();
+                    let SoftwareRenderer {
+                        glyph_atlas: cpu_atlas,
+                        font_provider,
+                        ..
+                    } = software;
                     let use_native_metrics: bool = !font_provider.get_deterministic_only();
-                    let (layout_res, space_adv_phys, tab_adv_phys): (TextLayoutResult, f32, f32) =
-                        with_native_text_metrics(use_native_metrics, scale, || {
-                            (
-                                DeterministicTextMeasurer.measure(text, *style, wrap_w),
-                                measure_effective_glyph_advance_phys(' ', *style, scale),
-                                measure_effective_glyph_advance_phys('\t', *style, scale),
-                            )
-                        });
+                    let (single_line_opt, layout_res_opt, space_adv_phys, tab_adv_phys): (
+                        Option<(&str, f32)>,
+                        Option<TextLayoutResult>,
+                        f32,
+                        f32,
+                    ) = with_native_text_metrics(use_native_metrics, scale, || {
+                        let single: Option<(&str, f32)> =
+                            DeterministicTextMeasurer.try_single_line(text, *style, wrap_w);
+                        let measured: Option<TextLayoutResult> = if single.is_some() {
+                            None
+                        } else {
+                            Some(DeterministicTextMeasurer.measure(text, *style, wrap_w))
+                        };
+                        (
+                            single,
+                            measured,
+                            measure_effective_glyph_advance_phys(' ', *style, scale),
+                            measure_effective_glyph_advance_phys('\t', *style, scale),
+                        )
+                    });
                     let phys_font_px: f32 = (style.get_font_size() * scale).max(6.0);
                     let size_tenths: u16 = (phys_font_px.clamp(6.0, 6553.0) * 10.0 + 0.5) as u16;
                     let style_sig: u32 = GlyphAtlas::pack_style_sig(
@@ -508,21 +533,36 @@ impl HybridRenderer {
                         style.get_italic(),
                     );
                     let letter_sp: f32 = style.get_letter_spacing() * scale;
-                    let line_h_phys: f32 = layout_res.get_line_height_px() * scale;
+                    let (line_count, line_h_phys): (usize, f32) =
+                        if let Some((_, single_lh)) = single_line_opt {
+                            (1, single_lh * scale)
+                        } else if let Some(ref layout_res) = layout_res_opt {
+                            (
+                                layout_res.get_lines().len(),
+                                layout_res.get_line_height_px() * scale,
+                            )
+                        } else {
+                            (0, 0.0)
+                        };
                     let run_w_phys: f32 = rect.get_width() * scale;
                     let text_color_u32: u32 =
                         GpuPrimitiveInstance::pack_color_rgba8(style.get_color());
                     let color_emoji_tint_u32: u32 = GpuPrimitiveInstance::pack_color_rgba8(
                         Color::rgba(255, 255, 255, style.get_color().get_alpha()),
                     );
-                    let cpu_atlas: &mut GlyphAtlas = software.get_mut_glyph_atlas();
                     let base_x_phys: f32 = (rect.get_x() * scale).round();
-                    for (line_idx, line) in layout_res.get_lines().iter().enumerate() {
+                    for line_idx in 0..line_count {
                         let line_y: f32 =
                             (rect.get_y() * scale + (line_idx as f32) * line_h_phys).round();
                         line_glyphs.clear();
                         let mut actual_line_w: f32 = 0.0;
-                        let line_str: &str = line.get_text().as_str();
+                        let line_str: &str = if let Some((s_line, _)) = single_line_opt {
+                            s_line
+                        } else if let Some(ref layout_res) = layout_res_opt {
+                            layout_res.get_lines()[line_idx].get_text().as_str()
+                        } else {
+                            break;
+                        };
                         let mut byte_idx: usize = 0;
                         let use_visual: bool = text_has_bidi_or_complex(line_str);
                         if use_visual {
@@ -587,7 +627,7 @@ impl HybridRenderer {
                                     let key: GlyphKey =
                                         GlyphKey::from_text_style(draw_ch, phys_font_px, *style);
                                     let scalar_slot: u32 =
-                                        cpu_atlas.get_or_rasterize_slot_with(key, &font_provider);
+                                        cpu_atlas.get_or_rasterize_slot_with(key, font_provider);
                                     (scalar_slot, Some(key))
                                 } else {
                                     let cluster_slot: u32 = cpu_atlas
@@ -595,7 +635,7 @@ impl HybridRenderer {
                                             cluster,
                                             phys_font_px,
                                             *style,
-                                            &font_provider,
+                                            font_provider,
                                         );
                                     (cluster_slot, None)
                                 };

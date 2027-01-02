@@ -3458,10 +3458,12 @@ fn audit_idle_settle_flags_continuous_dirty_frames_and_passes_static_surface() {
         };
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                let mut tr: NodeTransition = NodeTransition::for_node(animated_box)
-                    .with_duration(60.0)
-                    .with_opacity(0.2, 1.0);
-                let _: &mut NodeTransition = tr.set_easing(MOTION_EASE_ENTER);
+                let mut tr: NodeTransition = NodeTransition::for_node(animated_box);
+                let _: &mut NodeTransition = tr
+                    .set_duration(60.0)
+                    .set_from_opacity(0.2)
+                    .set_to_opacity(1.0)
+                    .set_easing(MOTION_EASE_ENTER);
                 tree.start_transition(tr);
             },
             (),

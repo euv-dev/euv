@@ -340,29 +340,70 @@ def ensure_real_guest_wasm(
             raise RuntimeError(f"prebuilt guest wasm lacks WASM magic header: {candidate}")
         return candidate.resolve()
 
+    resolved_target_dir: Path | None = None
     if explicit_euv_bin is not None:
         euv_bin = explicit_euv_bin.resolve()
         if not euv_bin.is_file():
             raise RuntimeError(f"--euv-bin not found: {euv_bin}")
     else:
-        build_rc, _, build_err, build_to = run_process_isolated(
-            ["cargo", "build", "--profile", profile, "-p", "euv-cli", "--bin", "euv"],
+        build_rc, build_out, build_err, build_to = run_process_isolated(
+            [
+                "cargo",
+                "build",
+                "--profile",
+                profile,
+                "-p",
+                "euv-cli",
+                "--bin",
+                "euv",
+                "--message-format=json",
+            ],
             workspace,
             env,
             timeout_sec,
         )
         if build_to or build_rc != 0:
             raise RuntimeError(f"failed building euv-cli for guest wasm (exit {build_rc}): {build_err[-2000:]}")
-        target_dir = Path(env.get("CARGO_TARGET_DIR", str(workspace / "target")))
-        bin_name = "euv.exe" if os.name == "nt" else "euv"
-        euv_bin = (target_dir / profile / bin_name).resolve()
-        if not euv_bin.is_file():
-            raise RuntimeError(f"built euv binary missing at {euv_bin}")
+        euv_bin_found: Path | None = None
+        for line in build_out.splitlines():
+            if not line.startswith("{"):
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if (
+                row.get("reason") == "compiler-artifact"
+                and row.get("target", {}).get("name") == "euv"
+                and row.get("executable")
+            ):
+                candidate_exe = Path(row["executable"]).resolve()
+                if candidate_exe.is_file():
+                    euv_bin_found = candidate_exe
+        if euv_bin_found is not None:
+            euv_bin = euv_bin_found
+            resolved_target_dir = euv_bin.parent.parent
+        else:
+            bin_name = "euv.exe" if os.name == "nt" else "euv"
+            local_target = (workspace / "target").resolve()
+            env_target = Path(env.get("CARGO_TARGET_DIR", str(local_target))).resolve()
+            local_bin = (local_target / profile / bin_name).resolve()
+            env_bin = (env_target / profile / bin_name).resolve()
+            if local_bin.is_file():
+                euv_bin = local_bin
+                resolved_target_dir = local_target
+            elif env_bin.is_file():
+                euv_bin = env_bin
+                resolved_target_dir = env_target
+            else:
+                raise RuntimeError(f"built euv binary missing at {env_bin} (and {local_bin})")
 
     out_wasm = (work_dir / "showcase-v1.wasm").resolve()
     out_wasm.parent.mkdir(parents=True, exist_ok=True)
     guest_env = dict(env)
     guest_env["EUV_BUILD_VERSION"] = "0.99.1"
+    if resolved_target_dir is not None:
+        guest_env["CARGO_TARGET_DIR"] = str(resolved_target_dir)
     rc, stdout, stderr, timed_out = run_process_isolated(
         [
             str(euv_bin),
@@ -644,11 +685,6 @@ def main(argv: list[str] | None = None) -> int:
         if not lane_specs:
             raise RuntimeError("no automation lanes selected for execution")
 
-        packages = ordered_packages_for_lanes([lane for _, lane in lane_specs])
-        build_start = time.perf_counter()
-        artifacts = build_test_binaries(workspace, args.profile, packages, base_env, args.timeout)
-        report["build_ms"] = elapsed_ms(build_start)
-
         guest_wasm_v1: Path | None = None
         if args.with_guest_wasm:
             guest_start = time.perf_counter()
@@ -663,6 +699,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             report["guest_wasm_build_ms"] = elapsed_ms(guest_start)
             report["guest_wasm_v1"] = str(guest_wasm_v1)
+
+        packages = ordered_packages_for_lanes([lane for _, lane in lane_specs])
+        build_start = time.perf_counter()
+        artifacts = build_test_binaries(workspace, args.profile, packages, base_env, args.timeout)
+        report["build_ms"] = elapsed_ms(build_start)
 
         worker_count = (
             args.max_workers

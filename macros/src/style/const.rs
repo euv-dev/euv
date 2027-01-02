@@ -1,3 +1,6 @@
+/// Target architecture name excluded from inline hints on WebAssembly builds.
+pub(crate) const TARGET_ARCH_WASM32: &str = "wasm32";
+
 /// Legacy style property keys rejected with explicit subject-first enum migration hints.
 pub(crate) const LEGACY_STYLE_KEY_HINTS: &[(&str, &str)] = &[
     (

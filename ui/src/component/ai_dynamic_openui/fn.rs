@@ -644,8 +644,9 @@ pub(crate) fn compile_ai_openui_program_to_spec(
         root,
     );
     let _: &mut AiDynamicSpec = spec.set_handlers(ctx.handlers).set_on_mount(on_mount);
+    let mut partition_nodes: usize = 0;
     let mut total_nodes: usize = 0;
-    validate_ai_dynamic_node(spec.get_root(), 1, &mut total_nodes)?;
+    validate_ai_dynamic_node(spec.get_root(), 1, &mut partition_nodes, &mut total_nodes)?;
     Ok(spec)
 }
 

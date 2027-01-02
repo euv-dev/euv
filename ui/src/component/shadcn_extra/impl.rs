@@ -262,11 +262,11 @@ impl EuvAlertDialog {
                                 )
                                 .set_easing(MOTION_EASE_ENTER),
                             );
-                            tree.start_transition(
-                                *NodeTransition::modal_enter(card)
-                                    .with_duration(motion_duration(MOTION_STANDARD_SECS))
-                                    .set_easing(MOTION_EASE_ENTER),
-                            );
+                            let mut modal_in: NodeTransition = NodeTransition::modal_enter(card);
+                            let _: &mut NodeTransition = modal_in
+                                .set_duration(motion_duration(MOTION_STANDARD_SECS).max(0.016))
+                                .set_easing(MOTION_EASE_ENTER);
+                            tree.start_transition(modal_in);
                         },
                         (),
                     );
@@ -325,17 +325,19 @@ impl EuvAlertDialog {
                                 )
                                 .set_easing(MOTION_EASE_EXIT),
                             );
-                            tree.start_transition(
-                                *NodeTransition::modal_exit(card)
-                                    .with_duration(motion_duration(MOTION_STANDARD_SECS))
-                                    .with_opacity(cur_card_op, 0.0)
-                                    .with_offset(
-                                        Point::new(0.0, cur_card_ty),
-                                        Point::new(0.0, 10.0),
-                                    )
-                                    .with_scale(cur_card_scale, 0.96)
-                                    .set_easing(MOTION_EASE_EXIT),
-                            );
+                            let mut modal_out: NodeTransition = NodeTransition::modal_exit(card);
+                            let _: &mut NodeTransition = modal_out
+                                .set_duration(motion_duration(MOTION_STANDARD_SECS).max(0.016))
+                                .set_from_opacity(cur_card_op.clamp(0.0, 1.0))
+                                .set_to_opacity(0.0)
+                                .set_from_tx(0.0)
+                                .set_from_ty(cur_card_ty)
+                                .set_to_tx(0.0)
+                                .set_to_ty(10.0)
+                                .set_from_scale(cur_card_scale.clamp(0.05, 4.0))
+                                .set_to_scale(0.96)
+                                .set_easing(MOTION_EASE_EXIT);
+                            tree.start_transition(modal_out);
                         },
                         (),
                     );

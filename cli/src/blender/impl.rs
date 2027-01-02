@@ -730,15 +730,14 @@ impl BlenderLiveSyncHandle {
         } = self;
         state.stop();
         unregister_blender_live_sync_state(*address);
-        if let Some(ctrl) = control.take()
-            && let Some(rt) = runtime.as_ref()
-        {
+        if let (Some(ctrl), Some(rt)) = (control.take(), runtime.take()) {
             rt.block_on(async move {
                 ctrl.shutdown().await;
+                let _: Result<(), Elapsed> = timeout(Duration::from_secs(3), ctrl.wait()).await;
             });
-        }
-        if let Some(rt) = runtime.take() {
-            rt.shutdown_timeout(Duration::from_millis(250));
+            rt.shutdown_timeout(Duration::from_secs(1));
+        } else if let Some(rt) = runtime.take() {
+            rt.shutdown_timeout(Duration::from_secs(1));
         }
     }
 }

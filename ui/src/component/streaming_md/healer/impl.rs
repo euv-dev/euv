@@ -2,6 +2,20 @@ use super::*;
 
 /// Convenience inspection methods on `HealedMarkdownTail`.
 impl HealedMarkdownTail {
+    /// Deterministically heals an unfinalized streaming Markdown tail into syntactically closed Markdown.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Unfinalized active Markdown tail buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Syntactically balanced Markdown tail and structured open-construct flags.
+    #[must_use]
+    pub fn heal(tail: &str) -> Self {
+        heal_streaming_markdown(tail)
+    }
+
     /// Returns `true` if any streaming repair rule modified or annotated the tail.
     ///
     /// # Arguments

@@ -508,8 +508,9 @@ fn raytrace_session_zero_alloc_progressive_stepping_thin_lens_and_world3d_bridge
     let focus_b: Vec3 = ray_b.get_origin().add(ray_b.get_direction().scale(t_b));
     assert!(focus_a.sub(focus_b).length() < 1e-3);
     let scene: RaytraceScene = RaytraceSceneBuilder::lit_outdoor(1.0);
-    let mut cfg: RaytraceConfig = RaytraceConfig::new(24, 24).with_tile_size(8);
+    let mut cfg: RaytraceConfig = RaytraceConfig::new(24, 24);
     let _: &mut RaytraceConfig = cfg
+        .set_tile_size(8)
         .set_integrator(RtIntegratorMode::HybridPreview)
         .set_tonemap(RtTonemapMode::Agx)
         .set_enable_denoiser(true);

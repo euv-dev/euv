@@ -371,7 +371,9 @@ pub(crate) struct AiDynamicReconcileState {
     #[get(skip)]
     pub(crate) fallback_scope: Option<Scope>,
     /// Last mounted handlers map used to detect handler changes requiring subtree refresh.
-    pub(crate) handlers: BTreeMap<String, Vec<AiDynamicOp>>,
+    pub(crate) handlers: Rc<BTreeMap<String, Vec<AiDynamicOp>>>,
+    /// Last mounted initial-state snapshot shared across reconciliation ticks when unchanged.
+    pub(crate) initial_state: Rc<AiDynamicStateMap>,
     /// Last mounted live theme tokens used to detect Light/Dark or scheme changes.
     #[get(type(copy))]
     pub(crate) tokens: Option<ThemeTokens>,

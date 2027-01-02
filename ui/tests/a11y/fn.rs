@@ -11,18 +11,18 @@ fn ui_i18n_strings_high_contrast_and_component_a11y_semantics_work() {
 
     let mut zh: UiI18nStrings = UiI18nStrings::default();
     let _: &mut UiI18nStrings = zh
-        .set_copy("复制".to_string())
-        .set_copied("已复制".to_string())
-        .set_regenerate("重新生成".to_string())
-        .set_helpful("有帮助".to_string())
-        .set_unhelpful("无帮助".to_string())
-        .set_diff_unified("统一视图".to_string())
-        .set_diff_side_by_side("并排视图".to_string())
-        .set_log_title("日志控制台".to_string())
-        .set_show_password("显示密码".to_string())
-        .set_hide_password("隐藏密码".to_string())
-        .set_error_title("运行时隔离错误".to_string())
-        .set_error_retry("重试".to_string());
+        .set_copy(Cow::Borrowed("复制"))
+        .set_copied(Cow::Borrowed("已复制"))
+        .set_regenerate(Cow::Borrowed("重新生成"))
+        .set_helpful(Cow::Borrowed("有帮助"))
+        .set_unhelpful(Cow::Borrowed("无帮助"))
+        .set_diff_unified(Cow::Borrowed("统一视图"))
+        .set_diff_side_by_side(Cow::Borrowed("并排视图"))
+        .set_log_title(Cow::Borrowed("日志控制台"))
+        .set_show_password(Cow::Borrowed("显示密码"))
+        .set_hide_password(Cow::Borrowed("隐藏密码"))
+        .set_error_title(Cow::Borrowed("运行时隔离错误"))
+        .set_error_retry(Cow::Borrowed("重试"));
     UiI18nStrings::set_global(zh);
     assert_eq!(UiI18nStrings::current().get_copy(), "复制");
 
@@ -159,15 +159,15 @@ fn ui_i18n_markdown_streaming_and_alert_live_regions_work() {
     ReactiveRuntime::reset();
     let mut ja: UiI18nStrings = UiI18nStrings::default();
     let _: &mut UiI18nStrings = ja
-        .set_copy("コピー".to_string())
-        .set_copied("コピー済み".to_string())
-        .set_expand("展開".to_string())
-        .set_collapse("折りたたむ".to_string())
-        .set_preview("プレビュー".to_string())
-        .set_code("コード".to_string())
-        .set_fullscreen("全画面".to_string())
-        .set_close("閉じる".to_string())
-        .set_jump_to_latest("最新へ移動".to_string());
+        .set_copy(Cow::Borrowed("コピー"))
+        .set_copied(Cow::Borrowed("コピー済み"))
+        .set_expand(Cow::Borrowed("展開"))
+        .set_collapse(Cow::Borrowed("折りたたむ"))
+        .set_preview(Cow::Borrowed("プレビュー"))
+        .set_code(Cow::Borrowed("コード"))
+        .set_fullscreen(Cow::Borrowed("全画面"))
+        .set_close(Cow::Borrowed("閉じる"))
+        .set_jump_to_latest(Cow::Borrowed("最新へ移動"));
     UiI18nStrings::set_global(ja);
 
     let mut win: WindowConfig = WindowConfig::default();

@@ -47,6 +47,42 @@ pub(crate) fn render_echart_in_viewport(
     tokens: ThemeTokens,
     display_list: &mut DisplayList,
 ) -> EuvChartRenderResult {
+    render_echart_in_viewport_opts(
+        option,
+        state,
+        bounds,
+        visible_viewport,
+        tokens,
+        false,
+        display_list,
+    )
+}
+
+/// Renders a complete declarative `EuvChartOption` inside `bounds` with optional canvas title suppression to avoid cloning `EuvChartOption`.
+///
+/// # Arguments
+///
+/// - `&EuvChartOption` - Declarative Apache ECharts option document.
+/// - `&EuvChartState` - Active interactive runtime state.
+/// - `Rect` - Full logical canvas bounds (may exceed `visible_viewport` when scrolled).
+/// - `Rect` - Currently visible scroll viewport in canvas coordinates.
+/// - `ThemeTokens` - Active UI theme tokens.
+/// - `bool` - When `true`, skips drawing the canvas title/toolbox reservation (used when the widget header bar owns the title).
+/// - `&mut DisplayList` - Destination vector draw command buffer.
+///
+/// # Returns
+///
+/// - `EuvChartRenderResult` - Resolved plot geometry, axis scales, datum hits, legend boxes, and slider hit rects.
+#[must_use]
+pub(crate) fn render_echart_in_viewport_opts(
+    option: &EuvChartOption,
+    state: &EuvChartState,
+    bounds: Rect,
+    visible_viewport: Rect,
+    tokens: ThemeTokens,
+    suppress_title: bool,
+    display_list: &mut DisplayList,
+) -> EuvChartRenderResult {
     let mut result: EuvChartRenderResult = EuvChartRenderResult::default();
     if bounds.get_width() < 16.0 || bounds.get_height() < 16.0 {
         return result;
@@ -85,8 +121,8 @@ pub(crate) fn render_echart_in_viewport(
         });
     }
     let palette: Vec<Color> = option.resolved_palette(tokens);
-    let effective_series: Vec<EuvChartSeries> =
-        EuvChartState::apply_magic_type(option.get_series(), state.get_magic_type());
+    let effective_series: Cow<'_, [EuvChartSeries]> =
+        apply_magic_type_cow(option.get_series(), state.get_magic_type());
     let visible: Vec<bool> = effective_series
         .iter()
         .map(|source_val: &EuvChartSeries| state.is_series_visible(source_val.get_name().as_str()))
@@ -106,11 +142,11 @@ pub(crate) fn render_echart_in_viewport(
     let mut occupied_init: OccupiedLabels = OccupiedLabels::default();
     let region: ChartRegionLayout = ChartRegionSolver::solve(
         option,
-        bounds,
-        vis,
+        (bounds, vis),
         (&effective_series, &visible),
         &palette,
         visual_eval.as_ref(),
+        suppress_title,
         &mut occupied_init,
     );
     let occupied_cell: RefCell<OccupiedLabels> = RefCell::new(occupied_init);
@@ -365,8 +401,14 @@ pub(crate) fn render_echart_in_viewport(
         result.set_slider_rects(Some(slider_geom));
     }
     result.set_cartesian_rendered(cartesian_rendered);
-    let matched: Vec<EuvChartDatumHit> =
-        render_echart_hover_overlay(option, state, &result, vis, tokens, display_list);
+    let matched: Vec<EuvChartDatumHit> = render_echart_hover_overlay(
+        option,
+        state.hover_pos_opt(),
+        &result,
+        vis,
+        tokens,
+        display_list,
+    );
     if !matched.is_empty() {
         result.set_active_tooltip_hits(matched);
     }
@@ -379,7 +421,7 @@ pub(crate) fn render_echart_in_viewport(
 /// # Arguments
 ///
 /// - `&EuvChartOption` - Declarative chart option.
-/// - `&EuvChartState` - Active chart interaction state containing `hover_pos`.
+/// - `Option<Point>` - Active hover pointer position in logical canvas coordinates.
 /// - `&EuvChartRenderResult` - Cached base-layer render result with datum hit targets.
 /// - `Rect` - Visible viewport rectangle in logical canvas coordinates.
 /// - `ThemeTokens` - Active resolved UI theme tokens.
@@ -390,13 +432,13 @@ pub(crate) fn render_echart_in_viewport(
 /// - `Vec<EuvChartDatumHit>` - Matched active tooltip datum hits (empty when no hover is active).
 pub(crate) fn render_echart_hover_overlay(
     option: &EuvChartOption,
-    state: &EuvChartState,
+    hover_pos: Option<Point>,
     base_res: &EuvChartRenderResult,
     vis: Rect,
     tokens: ThemeTokens,
     display_list: &mut DisplayList,
 ) -> Vec<EuvChartDatumHit> {
-    let Some(hover) = state.hover_pos_opt() else {
+    let Some(hover) = hover_pos else {
         return Vec::new();
     };
     let cartesian_rendered: bool = base_res.get_cartesian_rendered();
@@ -440,7 +482,7 @@ pub(crate) fn render_echart_hover_overlay(
     matched
 }
 
-/// Applies the active toolbox `MagicType` transformation (`Line`, `Bar`, `Stack`) onto Cartesian line/bar series.
+/// Applies the active toolbox `MagicType` transformation (`Line`, `Bar`, `Stack`) onto Cartesian line/bar series, borrowing zero-copy when `magic == Default`.
 ///
 /// # Arguments
 ///
@@ -449,14 +491,14 @@ pub(crate) fn render_echart_hover_overlay(
 ///
 /// # Returns
 ///
-/// - `Vec<EuvChartSeries>` - Transformed series list ready for rendering.
+/// - `Cow<'_, [EuvChartSeries]>` - Borrowed slice when unmodified, or owned transformed series list.
 #[must_use]
-pub(crate) fn apply_magic_type(
+pub(crate) fn apply_magic_type_cow(
     series: &[EuvChartSeries],
     magic: EuvChartMagicType,
-) -> Vec<EuvChartSeries> {
+) -> Cow<'_, [EuvChartSeries]> {
     if magic == EuvChartMagicType::Default {
-        return series.to_vec();
+        return Cow::Borrowed(series);
     }
     let mut out: Vec<EuvChartSeries> = Vec::with_capacity(series.len());
     for source_val in series.iter() {
@@ -511,7 +553,25 @@ pub(crate) fn apply_magic_type(
         }
         out.push(next);
     }
-    out
+    Cow::Owned(out)
+}
+
+/// Applies the active toolbox `MagicType` transformation (`Line`, `Bar`, `Stack`) onto Cartesian line/bar series.
+///
+/// # Arguments
+///
+/// - `&[EuvChartSeries]` - Original authored series list.
+/// - `EuvChartMagicType` - Active MagicType override.
+///
+/// # Returns
+///
+/// - `Vec<EuvChartSeries>` - Transformed series list ready for rendering.
+#[must_use]
+pub(crate) fn apply_magic_type(
+    series: &[EuvChartSeries],
+    magic: EuvChartMagicType,
+) -> Vec<EuvChartSeries> {
+    apply_magic_type_cow(series, magic).into_owned()
 }
 
 /// Runs deterministic tooltip/click hit-testing against emitted `hits` under `Item` or `Axis` trigger semantics.
@@ -618,8 +678,8 @@ pub(crate) fn extract_data_view_table(
         }
         return EuvChartDataViewTable { headers, rows };
     }
-    let series: Vec<EuvChartSeries> =
-        EuvChartState::apply_magic_type(option.get_series(), state.get_magic_type());
+    let series: Cow<'_, [EuvChartSeries]> =
+        apply_magic_type_cow(option.get_series(), state.get_magic_type());
     let mut headers: Vec<String> = vec![ENGINE_COL_CATEGORY.to_string()];
     let mut rows: Vec<Vec<String>> = Vec::new();
     let x_cats: Vec<String> = option

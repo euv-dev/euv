@@ -81,7 +81,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m pip install --user --break-system-packages cargo-zigbuild || python3 -m pip install --user cargo-zigbuild
+          for attempt in 1 2 3; do
+            if python3 -m pip install --user --break-system-packages cargo-zigbuild || python3 -m pip install --user cargo-zigbuild; then
+              break
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              exit 1
+            fi
+            sleep 5
+          done
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/cargo-zigbuild" --version
 
@@ -113,10 +121,13 @@ jobs:
             cargo build --release --target "${{ matrix.target }}" -p euv-showcase --bin euv-showcase -p euv-cli --bin euv
           fi
           SHOWCASE_BIN="target/${{ matrix.target }}/release/euv-showcase${{ matrix.ext }}"
+          CLI_BIN="target/${{ matrix.target }}/release/euv${{ matrix.ext }}"
           if [ "${{ matrix.cli_target }}" = "linux" ]; then
-            MAX_GLIBC="$(objdump -T "${SHOWCASE_BIN}" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)"
-            echo "Verified Linux max GLIBC symbol: ${MAX_GLIBC:-none}"
-            python3 -c 'import sys; s=sys.argv[1]; v=tuple(int(x) for x in s.removeprefix("GLIBC_").split(".")); assert v <= (2, 28), f"GLIBC too new: {s}"' "${MAX_GLIBC:-GLIBC_2.17}"
+            for bin_path in "${SHOWCASE_BIN}" "${CLI_BIN}"; do
+              MAX_GLIBC="$(objdump -T "${bin_path}" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)"
+              echo "Verified Linux max GLIBC symbol (${bin_path}): ${MAX_GLIBC:-none}"
+              python3 -c 'import sys; s=sys.argv[1]; v=tuple(int(x) for x in s.removeprefix("GLIBC_").split(".")); assert v <= (2, 28), f"GLIBC too new: {s}"' "${MAX_GLIBC:-GLIBC_2.17}"
+            done
           elif [ "${{ matrix.cli_target }}" = "windows" ] && command -v objdump >/dev/null 2>&1; then
             ! objdump -p "${SHOWCASE_BIN}" | grep -iE 'DLL Name: VCRUNTIME140|GetDpiForWindow'
           fi
@@ -139,6 +150,9 @@ jobs:
             --out-dir "${OUT_DIR}" \
             --installer "${OUT_DIR}/${INSTALLER_NAME}"
           test -s "${OUT_DIR}/${INSTALLER_NAME}"
+          if [ "${{ matrix.cli_target }}" = "linux" ]; then
+            dpkg-deb -f "${OUT_DIR}/${INSTALLER_NAME}" Depends | grep -F 'libc6 (>= 2.28)'
+          fi
           if [ "${{ matrix.smoke }}" = "true" ]; then
             "${OUT_DIR}/euv-showcase${{ matrix.ext }}" --headless --software
           fi
@@ -216,7 +230,7 @@ jobs:
 
   build-apple:
     name: build-apple
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 180
     steps:
       - name: checkout
@@ -247,7 +261,7 @@ jobs:
       - name: cache rust dependencies
         uses: ./.github/actions/cache-cargo
         with:
-          lane: clients-macos-ios-apple-macos15-intel-pr-fast-release
+          lane: clients-macos-ios-apple-macos15-pr-fast-release
 
       - name: build release macos showcase and cli
         id: package

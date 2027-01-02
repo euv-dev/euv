@@ -14,7 +14,7 @@ pub(crate) fn log_level_index(level: LogLevel) -> usize {
     match level {
         LogLevel::Trace => 0,
         LogLevel::Debug => 1,
-        LogLevel::Info => 2,
+        LogLevel::Info | LogLevel::Custom(_) => 2,
         LogLevel::Warn => 3,
         LogLevel::Error => 4,
     }
@@ -37,6 +37,10 @@ pub(crate) fn log_level_meta(level: LogLevel) -> (&'static str, EuvTone) {
         LogLevel::Info => (LOG_LVL_INFO, EuvTone::Primary),
         LogLevel::Warn => (LOG_LVL_WARN, EuvTone::Warning),
         LogLevel::Error => (LOG_LVL_ERROR, EuvTone::Destructive),
+        LogLevel::Custom(tag) => (
+            if tag.is_empty() { LOG_LVL_CUSTOM } else { tag },
+            EuvTone::Primary,
+        ),
     }
 }
 

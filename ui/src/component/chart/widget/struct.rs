@@ -89,15 +89,18 @@ pub(crate) struct ChartPointerWiring {
     pub(crate) enable_drag: bool,
 }
 
-/// Cached static base-layer `DrawCommand` snapshot reused across chart hover frames.
+/// Cached static base-layer `DrawCommand` snapshot normalized to local origin `(0, 0)` for scroll-invariant reuse.
 #[derive(Clone, Data, Debug)]
 pub(crate) struct ChartPaintCache {
-    /// Logical bounds associated with this cached display list.
+    /// Local-origin logical bounds `(0, 0, width, height)` associated with this cached display list.
     #[get(type(copy))]
-    pub(crate) bounds: Rect,
-    /// Visible scroll viewport associated with this cached display list.
+    pub(crate) local_bounds: Rect,
+    /// Local-origin visible scroll viewport relative to `bounds` origin.
     #[get(type(copy))]
-    pub(crate) visible_viewport: Rect,
+    pub(crate) local_visible_viewport: Rect,
+    /// Last world-space canvas origin `(bounds.x, bounds.y)` applied to the external render result snapshot.
+    #[get(type(copy))]
+    pub(crate) last_origin: Point,
     /// Theme tokens active when cached.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
@@ -109,9 +112,9 @@ pub(crate) struct ChartPaintCache {
     /// IEEE-754 bit pattern of the physical DPI `scale_factor` active when cached.
     #[get(type(copy))]
     pub(crate) scale_bits: u32,
-    /// Cached static base-layer vector drawing commands.
+    /// Cached static base-layer vector drawing commands in local `(0, 0)` coordinates.
     pub(crate) base_commands: Vec<DrawCommand>,
-    /// Cached static base-layer render result holding datum and legend hit boxes.
+    /// Cached static base-layer render result holding datum and legend hit boxes in local `(0, 0)` coordinates.
     pub(crate) base_result: EuvChartRenderResult,
 }
 

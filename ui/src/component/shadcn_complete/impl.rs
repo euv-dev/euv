@@ -124,6 +124,31 @@ impl EuvChart {
                         });
                         prev_pt = Some(cur);
                     }
+                    EuvChartKind::Custom(accent) => {
+                        let bar_w: f32 = (slot_w * 0.48).clamp(2.0, 32.0).min(slot_w.max(2.0));
+                        let bh: f32 = (base_y - cy).max(3.0);
+                        cmds.push(DrawCommand::FillRoundedRect {
+                            rect: Rect::new(cx - bar_w * 0.5, cy, bar_w, bh),
+                            color: accent.multiply_alpha(0.32),
+                            radius: bar_radius,
+                            border: Border::default(),
+                        });
+                        let cur: Point = Point::new(cx, cy);
+                        if let Some(prev) = prev_pt {
+                            cmds.push(DrawCommand::Line {
+                                from: prev,
+                                to: cur,
+                                color: accent,
+                                width: 2.5,
+                            });
+                        }
+                        cmds.push(DrawCommand::Circle {
+                            center: cur,
+                            radius: 3.5,
+                            color: accent,
+                        });
+                        prev_pt = Some(cur);
+                    }
                 }
                 if item_index % label_stride == 0 {
                     let lbl_w: f32 = (slot_w * (label_stride as f32) * 0.92).clamp(16.0, plot_w);
@@ -340,44 +365,63 @@ impl EuvCombobox {
             }
         }));
         let blur_build: EventHandler = Rc::clone(&close_on_focus_exit);
-        let build_filtered = move || -> Vec<NodeId> {
-            let live_tok: ThemeTokens = use_live_tokens(base_tokens);
-            let live_p: ThemePalette = live_tok.get_palette();
-            let live_g: ThemeGeometry = live_tok.get_geometry();
-            let accent: SurfaceColors = live_p.surface(SurfaceRole::Accent);
-            let card: SurfaceColors = live_p.surface(SurfaceRole::Card);
-            let item_radius: f32 = concentric_radius(live_g.get_radius_lg(), CONTROL_INSET);
-            let text_value: String = query.get();
-            let q_ascii: bool = text_value.is_ascii();
-            let needle_unicode: String = if q_ascii || text_value.is_empty() {
-                String::new()
-            } else {
-                text_value.to_lowercase()
-            };
-            let cur_active: usize = active_idx.get();
-            let mut nodes: Vec<NodeId> = Vec::with_capacity(opts_filter.len());
+        let init_active: usize = active_idx.get_untracked();
+        let init_accent: SurfaceColors = palette.surface(SurfaceRole::Accent);
+        let init_card: SurfaceColors = palette.surface(SurfaceRole::Card);
+        let init_item_radius: f32 = concentric_radius(geometry.get_radius_lg(), CONTROL_INSET);
+        let init_hover_sel: Color = palette
+            .interaction_colors(InteractionRole::OptionItem, true, true, false)
+            .get_bg();
+        let init_hover_unsel: Color = palette
+            .interaction_colors(InteractionRole::OptionItem, false, true, false)
+            .get_bg();
+        let row_base_unsel: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(geometry.get_control_sm()))
+            Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+            Flex::AlignItems(AlignItems::Center)
+            Paint::Radius(Length::Number(init_item_radius))
+            Layout::Overflow(Overflow::Hidden)
+            Paint::Background(COLOR_TRANSPARENT)
+            Interact::Cursor(CursorIcon::Pointer)
+        }
+        .with_overrides(item_ov);
+        let row_base_sel: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(geometry.get_control_sm()))
+            Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+            Flex::AlignItems(AlignItems::Center)
+            Paint::Radius(Length::Number(init_item_radius))
+            Layout::Overflow(Overflow::Hidden)
+            Paint::Background(init_accent.get_bg())
+            Interact::Cursor(CursorIcon::Pointer)
+        }
+        .with_overrides(EuvPartStyles::combine_optional(item_ov, active_item_ov));
+        let text_base_unsel: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(13.0))
+            Text::Weight(FontWeight::Normal)
+            Text::Color(init_card.get_fg())
+            Text::Overflow(TextOverflow::Ellipsis)
+        }
+        .with_overrides(item_text_ov);
+        let text_base_sel: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(13.0))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(init_accent.get_fg())
+            Text::Overflow(TextOverflow::Ellipsis)
+        }
+        .with_overrides(item_text_ov);
+        let mut hover_paint_unsel: PaintStyle = row_base_unsel.get_paint();
+        let _: &mut PaintStyle = hover_paint_unsel.set_background(Some(init_hover_unsel));
+        let mut hover_paint_sel: PaintStyle = row_base_sel.get_paint();
+        let _: &mut PaintStyle = hover_paint_sel.set_background(Some(init_hover_sel));
+        let batch_scene: SceneHandle = ctx.get_scene().clone();
+        let pre_mounted_rows: Vec<(NodeId, NodeId)> = batch_scene.with_mount_batch(|| {
+            let mut pairs: Vec<(NodeId, NodeId)> = Vec::with_capacity(opts_filter.len());
             for (idx, opt) in opts_filter.iter().enumerate() {
-                if !text_value.is_empty() {
-                    let matched: bool = if q_ascii {
-                        contains_ascii_ignore_case(opt.as_str(), text_value.as_str())
-                    } else {
-                        opt.to_lowercase().contains(&needle_unicode)
-                    };
-                    if !matched {
-                        continue;
-                    }
-                }
-                let is_sel: bool = idx == cur_active;
-                let row_bg: Color = if is_sel {
-                    accent.get_bg()
-                } else {
-                    COLOR_TRANSPARENT
-                };
-                let row_fg: Color = if is_sel {
-                    accent.get_fg()
-                } else {
-                    card.get_fg()
-                };
+                let is_sel: bool = idx == init_active;
                 let row_label: String = if is_sel {
                     format!("* {opt}")
                 } else {
@@ -388,72 +432,51 @@ impl EuvCombobox {
                     let _: bool = active_idx.set_if_changed(idx);
                     let _: bool = open.set_if_changed(false);
                 };
-                nodes.push({
-                    let eff_item_ov: Option<Style> = if is_sel {
-                        EuvPartStyles::combine_optional(item_ov, active_item_ov)
-                    } else {
-                        item_ov
-                    };
-                    let row_twentieth_style: Style = style! {
-                        Width::Size(Length::Percent(100.0))
-                        Height::Size(Length::Number(live_g.get_control_sm()))
-                        Space::Padding(Edges::symmetric(0.0, SPACE_SM))
-                        Flex::AlignItems(AlignItems::Center)
-                        Paint::Radius(Length::Number(item_radius))
-                        Layout::Overflow(Overflow::Hidden)
-                        Paint::Background(row_bg)
-                        Interact::Cursor(CursorIcon::Pointer)
-                    }
-                    .with_overrides(eff_item_ov);
-                    let text_group_zeta_style: Style = style! {
-                        Width::Size(Length::Percent(100.0))
-                        Text::Size(Length::Number(13.0))
-                        Text::Weight(if is_sel {
-                            FontWeight::SemiBold
-                            } else {
-                                FontWeight::Normal
-                        })
-                        Text::Color(row_fg)
-                        Text::Overflow(TextOverflow::Ellipsis)
-                    }
-                    .with_overrides(item_text_ov);
-                    let item_hover_bg: Color = live_p
-                        .interaction_colors(InteractionRole::OptionItem, is_sel, true, false)
-                        .get_bg();
-                    let row_id: NodeId = view! {
-                        row {
-                            style: row_twentieth_style
-                            on_click: on_pick
-                            text {
-                                style: text_group_zeta_style
-                                { row_label }
-                            }
+                let mut text_id: NodeId = NodeId::default();
+                let row_style: Style = if is_sel { row_base_sel } else { row_base_unsel };
+                let txt_style: Style = if is_sel {
+                    text_base_sel
+                } else {
+                    text_base_unsel
+                };
+                let row_id: NodeId = view! {
+                    row {
+                        style: row_style
+                        on_click: on_pick
+                        text {
+                            node_ref: text_id
+                            style: txt_style
+                            { row_label }
                         }
-                    };
-                    Context::current().get_scene().with_write(
-                        |tree: &mut SceneTree| {
-                            if let Some(node_mut) = tree.get_node_mut(row_id) {
-                                let mut hover_paint: PaintStyle = node_mut.style_ref().get_paint();
-                                let _: &mut PaintStyle =
-                                    hover_paint.set_background(Some(item_hover_bg));
-                                let _: &mut SceneNode = node_mut.set_hover_style(Some(hover_paint));
-                            }
-                        },
-                        (),
-                    );
-                    let mut row_ctx: Context = Context::current();
-                    let row_blur: EventHandler = Rc::clone(&blur_build);
-                    row_ctx.on_blur(row_id, move |event: &Event| {
-                        if let Ok(mut handler) = row_blur.try_borrow_mut() {
-                            handler(event);
-                        }
-                    });
-                    attach_floating_portal_close_keys(&mut row_ctx, open, &[row_id]);
-                    row_id
+                    }
+                };
+                let row_blur: EventHandler = Rc::clone(&blur_build);
+                ctx.on_blur(row_id, move |event: &Event| {
+                    if let Ok(mut handler) = row_blur.try_borrow_mut() {
+                        handler(event);
+                    }
                 });
+                attach_floating_portal_close_keys(&mut ctx, open, &[row_id]);
+                pairs.push((row_id, text_id));
             }
-            nodes
-        };
+            pairs
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for (idx, &(row_id, _)) in pre_mounted_rows.iter().enumerate() {
+                    if let Some(node_mut) = tree.get_node_mut(row_id) {
+                        let hp: PaintStyle = if idx == init_active {
+                            hover_paint_sel
+                        } else {
+                            hover_paint_unsel
+                        };
+                        let _: &mut SceneNode = node_mut.set_hover_style(Some(hp));
+                    }
+                }
+            },
+            (),
+        );
+        let option_rows_rc: Rc<[(NodeId, NodeId)]> = Rc::from(pre_mounted_rows);
         let column_nineteenth_style: Style = parts.apply_root(
             style! {
                 Width::Size(Length::Percent(100.0))
@@ -524,6 +547,7 @@ impl EuvCombobox {
         let mut combo_trigger_text: NodeId = NodeId::default();
         let mut combo_chevron: NodeId = NodeId::default();
         let mut combo_input: NodeId = NodeId::default();
+        let mut combo_list_col: NodeId = NodeId::default();
         let wrap: NodeId = view! {
             column {
                 style: column_nineteenth_style
@@ -554,8 +578,8 @@ impl EuvCombobox {
                         tokens: init_tok
                     }
                     column {
+                        node_ref: combo_list_col
                         style: column_group_alpha_style
-                        bind_children: build_filtered
                     }
                 }
                 { backdrop }
@@ -652,9 +676,150 @@ impl EuvCombobox {
         );
         let handle_panel: SceneHandle = ctx.get_scene().clone();
         let handle_theme: SceneHandle = handle_panel.clone();
+        let handle_list: SceneHandle = handle_panel.clone();
+        let handle_cleanup: SceneHandle = handle_panel.clone();
+        let rows_cleanup: Rc<[(NodeId, NodeId)]> = Rc::clone(&option_rows_rc);
         let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
         let has_live_theme: bool = UiThemeState::active().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            ReactiveRuntime::on_cleanup(move || {
+                handle_cleanup.with_write(
+                    |tree: &mut SceneTree| {
+                        for &(row_id, _) in rows_cleanup.iter() {
+                            if tree
+                                .get_node(row_id)
+                                .is_some_and(|node: &SceneNode| node.parent_id().is_none())
+                            {
+                                tree.dispose_subtree(row_id);
+                            }
+                        }
+                    },
+                    (),
+                );
+            });
+            let prev_list_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
+            let prev_list_active: Cell<usize> = Cell::new(init_active);
+            let list_initialized: Cell<bool> = Cell::new(false);
+            let visible_scratch: RefCell<Vec<NodeId>> =
+                RefCell::new(Vec::with_capacity(opts_filter.len()));
+            let _: Effect = Effect::new(move || {
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let live_key: ThemeKey = live_tok.key();
+                let theme_changed: bool = prev_list_theme.replace(live_key) != live_key;
+                let cur_active: usize = active_idx.get();
+                let old_active: usize = prev_list_active.replace(cur_active);
+                let first_run: bool = !list_initialized.replace(true);
+                let mut vis_buf: RefMut<'_, Vec<NodeId>> = visible_scratch.borrow_mut();
+                vis_buf.clear();
+                query.with_ref(|text_value: &String| {
+                    let q_empty: bool = text_value.is_empty();
+                    let q_ascii: bool = text_value.is_ascii();
+                    let needle_unicode: String = if q_ascii || q_empty {
+                        String::new()
+                    } else {
+                        text_value.to_lowercase()
+                    };
+                    for (idx, opt) in opts_filter.iter().enumerate() {
+                        if !q_empty {
+                            let matched: bool = if q_ascii {
+                                contains_ascii_ignore_case(opt.as_str(), text_value.as_str())
+                            } else {
+                                opt.to_lowercase().contains(&needle_unicode)
+                            };
+                            if !matched {
+                                continue;
+                            }
+                        }
+                        vis_buf.push(option_rows_rc[idx].0);
+                    }
+                });
+                let active_changed: bool = old_active != cur_active;
+                let live_p: ThemePalette = live_tok.get_palette();
+                let live_g: ThemeGeometry = live_tok.get_geometry();
+                let accent: SurfaceColors = live_p.surface(SurfaceRole::Accent);
+                let card: SurfaceColors = live_p.surface(SurfaceRole::Card);
+                let item_radius: f32 = concentric_radius(live_g.get_radius_lg(), CONTROL_INSET);
+                let hover_sel_bg: Color = live_p
+                    .interaction_colors(InteractionRole::OptionItem, true, true, false)
+                    .get_bg();
+                let hover_unsel_bg: Color = live_p
+                    .interaction_colors(InteractionRole::OptionItem, false, true, false)
+                    .get_bg();
+                let active_ov_combined: Option<Style> =
+                    EuvPartStyles::combine_optional(item_ov, active_item_ov);
+                handle_list.with_write(
+                    |tree: &mut SceneTree| {
+                        if theme_changed || active_changed {
+                            for idx in 0..option_rows_rc.len() {
+                                if !theme_changed && idx != old_active && idx != cur_active {
+                                    continue;
+                                }
+                                let is_sel: bool = idx == cur_active;
+                                let (row_id, text_id): (NodeId, NodeId) = option_rows_rc[idx];
+                                let row_bg: Color = if is_sel {
+                                    accent.get_bg()
+                                } else {
+                                    COLOR_TRANSPARENT
+                                };
+                                let row_fg: Color = if is_sel {
+                                    accent.get_fg()
+                                } else {
+                                    card.get_fg()
+                                };
+                                let eff_ov: Option<Style> =
+                                    if is_sel { active_ov_combined } else { item_ov };
+                                let hover_bg: Color =
+                                    if is_sel { hover_sel_bg } else { hover_unsel_bg };
+                                if let Some(row_node) = tree.get_node_mut(row_id) {
+                                    let _: &mut LayoutStyle = row_node
+                                        .get_mut_style()
+                                        .get_mut_layout()
+                                        .set_height(Length::Number(live_g.get_control_sm()));
+                                    let paint: &mut PaintStyle =
+                                        row_node.get_mut_style().get_mut_paint();
+                                    let _: &mut PaintStyle = paint
+                                        .set_background(Some(row_bg))
+                                        .set_radius(CornerRadius::all(item_radius));
+                                    EuvPartStyles::reapply_paint_overrides(paint, eff_ov);
+                                    let mut hp: PaintStyle = *paint;
+                                    let _: &mut PaintStyle = hp.set_background(Some(hover_bg));
+                                    let _: &mut SceneNode = row_node.set_hover_style(Some(hp));
+                                    tree.mark_dirty(row_id, DIRTY_PAINT);
+                                }
+                                if let Some(txt_node) = tree.get_node_mut(text_id) {
+                                    let ts: &mut TextStyle =
+                                        txt_node.get_mut_style().get_mut_text();
+                                    let _: &mut TextStyle = ts
+                                        .set_weight(if is_sel {
+                                            FontWeight::SemiBold
+                                        } else {
+                                            FontWeight::Normal
+                                        })
+                                        .set_color(row_fg);
+                                    EuvPartStyles::reapply_text_overrides(ts, item_text_ov);
+                                    if let NodeKind::Text(ref mut s) = *txt_node.get_mut_kind() {
+                                        s.clear();
+                                        if is_sel {
+                                            s.push_str("* ");
+                                        }
+                                        s.push_str(opts_filter[idx].as_str());
+                                    }
+                                    tree.mark_dirty(text_id, DIRTY_TEXT | DIRTY_PAINT);
+                                }
+                            }
+                        }
+                        if first_run
+                            || tree
+                                .children_iter(combo_list_col)
+                                .ne(vis_buf.iter().copied())
+                        {
+                            let _: bool =
+                                tree.set_children_detached(combo_list_col, vis_buf.as_slice());
+                        }
+                    },
+                    (),
+                );
+            });
             let _: Effect =
                 EuvOverlayStack::bind_signal(open, COMBOBOX_OVERLAY_NAME, Z_INDEX_FLOATING);
             let prev_selected: Cell<usize> = Cell::new(selected.get_untracked());
@@ -840,14 +1005,10 @@ impl EuvDataTable {
             compute_data_table_column_widths(headers, rows);
         let col_count: usize = col_widths.len();
         let safe_total_w: f32 = total_w.max(1.0);
-        let mut sorted_asc_cols: Vec<Vec<usize>> = Vec::with_capacity(col_count.max(1));
-        let mut sorted_desc_cols: Vec<Vec<usize>> = Vec::with_capacity(col_count.max(1));
-        for ci in 0..col_count.max(1) {
-            let (asc_idx, desc_idx): (Vec<usize>, Vec<usize>) =
-                compute_data_table_col_orders(rows, ci);
-            sorted_asc_cols.push(asc_idx);
-            sorted_desc_cols.push(desc_idx);
-        }
+        let sort_col_slots: usize = col_count.max(1);
+        let mut init_sorted_cols: Vec<Option<DataTableColSortOrders>> = vec![None; sort_col_slots];
+        init_sorted_cols[0] = Some(compute_data_table_col_orders(rows, 0));
+        let sorted_cols_cache: DataTableSortCache = Rc::new(RefCell::new(init_sorted_cols));
         let total_search_bytes: usize = rows
             .iter()
             .map(|text_value: &Vec<String>| {
@@ -855,28 +1016,47 @@ impl EuvDataTable {
                     + text_value.len().saturating_sub(1)
             })
             .sum();
-        let mut search_arena: Vec<u8> = Vec::with_capacity(total_search_bytes);
+        let mut raw_cell_arena: String = if sort_col_slots > 1 {
+            String::with_capacity(total_search_bytes)
+        } else {
+            String::new()
+        };
+        let mut cell_offsets: Vec<usize> = if sort_col_slots > 1 {
+            let mut offs: Vec<usize> = Vec::with_capacity(row_count * col_count + 1);
+            offs.push(0);
+            offs
+        } else {
+            Vec::new()
+        };
+        let mut search_arena: String = String::with_capacity(total_search_bytes);
         let mut row_offsets: Vec<usize> = Vec::with_capacity(row_count + 1);
-        let mut row_unicode_search: Vec<String> = Vec::with_capacity(row_count);
         row_offsets.push(0);
         for row_cells in rows.iter() {
-            let mut joined_lower: String = String::new();
             for (c_idx, cell) in row_cells.iter().enumerate() {
                 if c_idx > 0 {
-                    search_arena.push(0xFF);
-                    joined_lower.push('\u{001F}');
-                }
-                for byte in cell.bytes() {
-                    search_arena.push(byte.to_ascii_lowercase());
+                    search_arena.push('\u{001F}');
                 }
                 if cell.is_ascii() {
-                    joined_lower.push_str(&cell.to_ascii_lowercase());
+                    for byte in cell.bytes() {
+                        search_arena.push(byte.to_ascii_lowercase() as char);
+                    }
                 } else {
-                    joined_lower.push_str(&cell.to_lowercase());
+                    for ch in cell.chars() {
+                        for low_ch in ch.to_lowercase() {
+                            search_arena.push(low_ch);
+                        }
+                    }
+                }
+            }
+            if sort_col_slots > 1 {
+                for ci in 0..col_count {
+                    if let Some(cell) = row_cells.get(ci) {
+                        raw_cell_arena.push_str(cell.as_str());
+                    }
+                    cell_offsets.push(raw_cell_arena.len());
                 }
             }
             row_offsets.push(search_arena.len());
-            row_unicode_search.push(joined_lower);
         }
         let mut table_box: NodeId = NodeId::default();
         let on_toggle_sort = move |_: &Event| {
@@ -1215,7 +1395,7 @@ impl EuvDataTable {
             let mut q_heap: Vec<u8> = Vec::new();
             Effect::new(move || {
                 let asc: bool = sort_asc.get();
-                let active_col: usize = sort_col.get().min(sorted_asc_cols.len().saturating_sub(1));
+                let active_col: usize = sort_col.get().min(sort_col_slots.saturating_sub(1));
                 let mut q_stack: [u8; 128] = [0u8; 128];
                 let mut unicode_needle: Option<String> = None;
                 let stack_len: Option<usize> = filter
@@ -1239,34 +1419,52 @@ impl EuvDataTable {
                         }
                     })
                     .unwrap_or(Some(0));
-                let order: &[usize] = if asc {
-                    sorted_asc_cols[active_col].as_slice()
-                } else {
-                    sorted_desc_cols[active_col].as_slice()
-                };
+                if let Ok(mut cache_guard) = sorted_cols_cache.try_borrow_mut()
+                    && cache_guard[active_col].is_none()
+                {
+                    cache_guard[active_col] = Some(compute_data_table_col_orders_from_arena(
+                        raw_cell_arena.as_str(),
+                        cell_offsets.as_slice(),
+                        row_count,
+                        col_count,
+                        active_col,
+                    ));
+                }
                 next_children.clear();
                 next_children.push(header_row);
-                if let Some(uni_q) = unicode_needle.as_deref() {
-                    for &orig_idx in order.iter() {
-                        if row_unicode_search[orig_idx].contains(uni_q) {
-                            next_children.push(row_nodes_filter[orig_idx]);
-                        }
-                    }
-                } else {
-                    let needle: &[u8] = match stack_len {
-                        Some(item_count_inner) => &q_stack[..item_count_inner],
-                        None => q_heap.as_slice(),
-                    };
-                    if needle.is_empty() {
-                        for &orig_idx in order.iter() {
-                            next_children.push(row_nodes_filter[orig_idx]);
-                        }
+                if let Ok(cache_guard) = sorted_cols_cache.try_borrow()
+                    && let Some((asc_vec, desc_vec)) = cache_guard[active_col].as_ref()
+                {
+                    let order: &[usize] = if asc {
+                        asc_vec.as_slice()
                     } else {
+                        desc_vec.as_slice()
+                    };
+                    if let Some(uni_q) = unicode_needle.as_deref() {
                         for &orig_idx in order.iter() {
                             let start: usize = row_offsets[orig_idx];
                             let end: usize = row_offsets[orig_idx + 1];
-                            if contains_ascii_lowered_needle(&search_arena[start..end], needle) {
+                            if search_arena[start..end].contains(uni_q) {
                                 next_children.push(row_nodes_filter[orig_idx]);
+                            }
+                        }
+                    } else {
+                        let needle: &[u8] = match stack_len {
+                            Some(item_count_inner) => &q_stack[..item_count_inner],
+                            None => q_heap.as_slice(),
+                        };
+                        if needle.is_empty() {
+                            for &orig_idx in order.iter() {
+                                next_children.push(row_nodes_filter[orig_idx]);
+                            }
+                        } else {
+                            let arena_bytes: &[u8] = search_arena.as_bytes();
+                            for &orig_idx in order.iter() {
+                                let start: usize = row_offsets[orig_idx];
+                                let end: usize = row_offsets[orig_idx + 1];
+                                if contains_ascii_lowered_needle(&arena_bytes[start..end], needle) {
+                                    next_children.push(row_nodes_filter[orig_idx]);
+                                }
                             }
                         }
                     }

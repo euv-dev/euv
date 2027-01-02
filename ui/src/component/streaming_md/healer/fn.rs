@@ -207,18 +207,16 @@ fn is_complete_table_separator(line: &str, expected_cols: usize) -> bool {
         return false;
     }
     let trimmed: &str = line.trim();
-    let inner: &str = trimmed
-        .strip_prefix('|')
-        .unwrap_or(trimmed)
-        .strip_suffix('|')
-        .unwrap_or(trimmed);
-    let cells: Vec<&str> = inner.split('|').collect();
-    if cells.len() != expected_cols {
-        return false;
+    let stripped: &str = trimmed.strip_prefix('|').unwrap_or(trimmed);
+    let inner: &str = stripped.strip_suffix('|').unwrap_or(stripped);
+    let mut cell_count: usize = 0;
+    for cell in inner.split('|') {
+        if !cell.trim().as_bytes().contains(&HEAL_BYTE_DASH) {
+            return false;
+        }
+        cell_count += 1;
     }
-    cells
-        .iter()
-        .all(|cell: &&str| cell.trim().as_bytes().contains(&HEAL_BYTE_DASH))
+    cell_count == expected_cols
 }
 
 /// Builds a canonical GFM separator line with `cols` columns.
@@ -249,14 +247,14 @@ fn build_table_separator_row(cols: usize) -> String {
 ///
 /// # Returns
 ///
-/// - `(String, bool)` - Potentially repaired tail and `true` if table healing ran.
-fn heal_partial_gfm_table(text: &str) -> (String, bool) {
+/// - `(Cow<'_, str>, bool)` - Potentially repaired tail and `true` if table healing ran.
+fn heal_partial_gfm_table(text: &str) -> (Cow<'_, str>, bool) {
     if !text.as_bytes().contains(&HEAL_BYTE_PIPE) {
-        return (text.to_string(), false);
+        return (Cow::Borrowed(text), false);
     }
     let lines: Vec<&str> = text.split('\n').collect();
     if lines.len() < 2 {
-        return (text.to_string(), false);
+        return (Cow::Borrowed(text), false);
     }
     let mut block_start: usize = lines.len();
     while block_start > 0 {
@@ -268,41 +266,49 @@ fn heal_partial_gfm_table(text: &str) -> (String, bool) {
     }
     let slice: &[&str] = &lines[block_start..];
     if slice.len() < 2 {
-        return (text.to_string(), false);
+        return (Cow::Borrowed(text), false);
     }
     let header_cols: usize = count_pipe_columns(slice[0]);
     if header_cols < 2 {
-        return (text.to_string(), false);
+        return (Cow::Borrowed(text), false);
     }
+    let last_nl: Option<usize> = text.rfind('\n');
+    let prefix: &str = match last_nl {
+        Some(pos) => &text[..=pos],
+        None => "",
+    };
     if slice.len() == 2 && looks_like_partial_table_separator(slice[1]) {
         if is_complete_table_separator(slice[1], header_cols) {
-            return (text.to_string(), false);
+            return (Cow::Borrowed(text), false);
         }
-        let mut rebuilt: Vec<String> = lines
-            .iter()
-            .map(|line_item: &&str| (*line_item).to_string())
-            .collect();
-        let last_idx: usize = rebuilt.len() - 1;
-        rebuilt[last_idx] = build_table_separator_row(header_cols);
-        return (rebuilt.join("\n"), true);
+        let sep: String = build_table_separator_row(header_cols);
+        let mut rebuilt: String = String::with_capacity(prefix.len() + sep.len());
+        rebuilt.push_str(prefix);
+        rebuilt.push_str(sep.as_str());
+        return (Cow::Owned(rebuilt), true);
     }
     if !is_complete_table_separator(slice[1], header_cols) {
-        return (text.to_string(), false);
+        return (Cow::Borrowed(text), false);
     }
     let last_line: &str = slice[slice.len() - 1];
     let last_trimmed: &str = last_line.trim();
     if last_trimmed.is_empty() || !last_trimmed.as_bytes().contains(&HEAL_BYTE_PIPE) {
-        return (text.to_string(), false);
+        return (Cow::Borrowed(text), false);
     }
     let existing_cols: usize = count_pipe_columns(last_trimmed);
     let ends_pipe: bool = last_trimmed.ends_with('|');
     if existing_cols >= header_cols && ends_pipe {
-        return (text.to_string(), false);
+        return (Cow::Borrowed(text), false);
     }
-    let mut patched: String = last_trimmed.to_string();
-    if !patched.starts_with('|') {
-        patched.insert(0, '|');
+    let mut patched: String = String::with_capacity(
+        last_trimmed.len()
+            + 2
+            + header_cols.saturating_sub(existing_cols) * HEAL_TABLE_EMPTY_CELL.len(),
+    );
+    if !last_trimmed.starts_with('|') {
+        patched.push('|');
     }
+    patched.push_str(last_trimmed);
     if !patched.ends_with('|') {
         patched.push('|');
     }
@@ -312,13 +318,10 @@ fn heal_partial_gfm_table(text: &str) -> (String, bool) {
         patched.push_str(HEAL_TABLE_EMPTY_CELL);
         missing -= 1;
     }
-    let mut rebuilt: Vec<String> = lines
-        .iter()
-        .map(|line_item: &&str| (*line_item).to_string())
-        .collect();
-    let last_idx: usize = rebuilt.len() - 1;
-    rebuilt[last_idx] = patched;
-    (rebuilt.join("\n"), true)
+    let mut rebuilt: String = String::with_capacity(prefix.len() + patched.len());
+    rebuilt.push_str(prefix);
+    rebuilt.push_str(patched.as_str());
+    (Cow::Owned(rebuilt), true)
 }
 
 /// Repairs a dangling unclosed link `[label](url...` or image `![alt](url...` at the end of a line outside inline code.
@@ -329,11 +332,11 @@ fn heal_partial_gfm_table(text: &str) -> (String, bool) {
 ///
 /// # Returns
 ///
-/// - `(String, bool)` - Repaired line and whether a dangling link or image was healed.
-fn heal_partial_inline_link_or_image(line: &str) -> (String, bool) {
+/// - `(Cow<'_, str>, bool)` - Repaired line and whether a dangling link or image was healed.
+fn heal_partial_inline_link_or_image(line: &str) -> (Cow<'_, str>, bool) {
     let bytes: &[u8] = line.as_bytes();
     if !bytes.contains(&HEAL_BYTE_LBRACKET) {
-        return (line.to_string(), false);
+        return (Cow::Borrowed(line), false);
     }
     let mut idx: usize = 0;
     let mut in_code_ticks: usize = 0;
@@ -388,7 +391,7 @@ fn heal_partial_inline_link_or_image(line: &str) -> (String, bool) {
         idx += 1;
     }
     if in_code_ticks > 0 {
-        return (line.to_string(), false);
+        return (Cow::Borrowed(line), false);
     }
     if let Some((start_pos, close_bracket_pos, is_img)) = last_closed_bracket {
         let label_start: usize = if is_img { start_pos + 2 } else { start_pos + 1 };
@@ -407,7 +410,7 @@ fn heal_partial_inline_link_or_image(line: &str) -> (String, bool) {
         } else {
             out.push_str(label);
         }
-        return (out, true);
+        return (Cow::Owned(out), true);
     }
     if let Some((start_pos, true)) = last_open_bracket {
         let label: &str = line[start_pos + 2..].trim();
@@ -421,9 +424,9 @@ fn heal_partial_inline_link_or_image(line: &str) -> (String, bool) {
         out.push_str(HEAL_IMAGE_PLACEHOLDER_PREFIX);
         out.push_str(display_alt);
         out.push(']');
-        return (out, true);
+        return (Cow::Owned(out), true);
     }
-    (line.to_string(), false)
+    (Cow::Borrowed(line), false)
 }
 
 /// Balances unclosed inline code backticks, inline math `$`, and inline emphasis markers on a trailing line.
@@ -434,14 +437,15 @@ fn heal_partial_inline_link_or_image(line: &str) -> (String, bool) {
 ///
 /// # Returns
 ///
-/// - `(String, bool, bool)` - `(repaired_line, healed_inline_math, healed_inline_emphasis)`.
-fn heal_inline_spans_on_line(line: &str) -> (String, bool, bool) {
+/// - `(Cow<'_, str>, bool, bool)` - `(repaired_line, healed_inline_math, healed_inline_emphasis)`.
+fn heal_inline_spans_on_line(line: &str) -> (Cow<'_, str>, bool, bool) {
     let bytes: &[u8] = line.as_bytes();
     let mut idx: usize = 0;
     let mut code_ticks: usize = 0;
     let mut inline_math_open: bool = false;
     let mut inline_math_start: usize = 0;
-    let mut emph_stack: Vec<&'static str> = Vec::new();
+    let mut emph_stack: [&'static str; 16] = [""; 16];
+    let mut emph_len: usize = 0;
     let mut non_space_seen: bool = false;
     while idx < bytes.len() {
         let cur: u8 = bytes[idx];
@@ -493,30 +497,33 @@ fn heal_inline_spans_on_line(line: &str) -> (String, bool, bool) {
             continue;
         }
         if cur == HEAL_BYTE_STAR && idx + 1 < bytes.len() && bytes[idx + 1] == HEAL_BYTE_STAR {
-            if emph_stack.last().copied() == Some(HEAL_EMPH_BOLD) {
-                let _: Option<&'static str> = emph_stack.pop();
-            } else {
-                emph_stack.push(HEAL_EMPH_BOLD);
+            if emph_len > 0 && emph_stack[emph_len - 1] == HEAL_EMPH_BOLD {
+                emph_len -= 1;
+            } else if emph_len < emph_stack.len() {
+                emph_stack[emph_len] = HEAL_EMPH_BOLD;
+                emph_len += 1;
             }
             non_space_seen = true;
             idx += 2;
             continue;
         }
         if cur == HEAL_BYTE_TILDE && idx + 1 < bytes.len() && bytes[idx + 1] == HEAL_BYTE_TILDE {
-            if emph_stack.last().copied() == Some(HEAL_EMPH_STRIKE) {
-                let _: Option<&'static str> = emph_stack.pop();
-            } else {
-                emph_stack.push(HEAL_EMPH_STRIKE);
+            if emph_len > 0 && emph_stack[emph_len - 1] == HEAL_EMPH_STRIKE {
+                emph_len -= 1;
+            } else if emph_len < emph_stack.len() {
+                emph_stack[emph_len] = HEAL_EMPH_STRIKE;
+                emph_len += 1;
             }
             non_space_seen = true;
             idx += 2;
             continue;
         }
         if cur == HEAL_BYTE_EQ && idx + 1 < bytes.len() && bytes[idx + 1] == HEAL_BYTE_EQ {
-            if emph_stack.last().copied() == Some(HEAL_EMPH_HIGHLIGHT) {
-                let _: Option<&'static str> = emph_stack.pop();
-            } else {
-                emph_stack.push(HEAL_EMPH_HIGHLIGHT);
+            if emph_len > 0 && emph_stack[emph_len - 1] == HEAL_EMPH_HIGHLIGHT {
+                emph_len -= 1;
+            } else if emph_len < emph_stack.len() {
+                emph_stack[emph_len] = HEAL_EMPH_HIGHLIGHT;
+                emph_len += 1;
             }
             non_space_seen = true;
             idx += 2;
@@ -528,10 +535,11 @@ fn heal_inline_spans_on_line(line: &str) -> (String, bool, bool) {
             let is_bullet: bool = !non_space_seen && next_ws;
             let is_isolated: bool = prev_ws && next_ws;
             if !is_bullet && !is_isolated {
-                if emph_stack.last().copied() == Some(HEAL_EMPH_ITALIC) {
-                    let _: Option<&'static str> = emph_stack.pop();
-                } else {
-                    emph_stack.push(HEAL_EMPH_ITALIC);
+                if emph_len > 0 && emph_stack[emph_len - 1] == HEAL_EMPH_ITALIC {
+                    emph_len -= 1;
+                } else if emph_len < emph_stack.len() {
+                    emph_stack[emph_len] = HEAL_EMPH_ITALIC;
+                    emph_len += 1;
                 }
             }
             non_space_seen = true;
@@ -543,8 +551,20 @@ fn heal_inline_spans_on_line(line: &str) -> (String, bool, bool) {
         }
         idx += 1;
     }
-    let mut out: String = line.to_string();
-    let mut healed_math: bool = false;
+    let needs_math: bool = if inline_math_open && inline_math_start + 1 < bytes.len() {
+        let math_body: &[u8] = &bytes[inline_math_start + 1..];
+        let looks_like_currency: bool = math_body
+            .iter()
+            .all(|byte: &u8| byte.is_ascii_digit() || *byte == b'.' || *byte == b',');
+        !looks_like_currency
+    } else {
+        false
+    };
+    if code_ticks == 0 && !needs_math && emph_len == 0 {
+        return (Cow::Borrowed(line), false, false);
+    }
+    let mut out: String = String::with_capacity(line.len() + code_ticks + 1 + emph_len * 2);
+    out.push_str(line);
     let mut healed_emph: bool = false;
     if code_ticks > 0 {
         let mut rem: usize = code_ticks;
@@ -554,21 +574,15 @@ fn heal_inline_spans_on_line(line: &str) -> (String, bool, bool) {
         }
         healed_emph = true;
     }
-    if inline_math_open && inline_math_start + 1 < bytes.len() {
-        let math_body: &str = &line[inline_math_start + 1..];
-        let looks_like_currency: bool = math_body
-            .chars()
-            .all(|ch: char| ch.is_ascii_digit() || ch == '.' || ch == ',');
-        if !looks_like_currency {
-            out.push('$');
-            healed_math = true;
-        }
+    if needs_math {
+        out.push('$');
     }
-    while let Some(delim) = emph_stack.pop() {
-        out.push_str(delim);
+    while emph_len > 0 {
+        emph_len -= 1;
+        out.push_str(emph_stack[emph_len]);
         healed_emph = true;
     }
-    (out, healed_math, healed_emph)
+    (Cow::Owned(out), needs_math, healed_emph)
 }
 
 /// Scans `text` outside fenced code blocks to track open code fences, `<think>` blocks, `<details>` blocks, and `$$` display math.
@@ -597,35 +611,47 @@ fn scan_block_open_states(text: &str) -> (Option<(u8, usize, String)>, bool, boo
             open_fence = Some(fence_info);
             continue;
         }
-        if line.as_bytes().contains(&HEAL_BYTE_LT) {
-            let lower: String = line.to_ascii_lowercase();
+        let line_bytes: &[u8] = line.as_bytes();
+        if line_bytes.contains(&HEAL_BYTE_LT) {
             let mut cursor: usize = 0;
-            while cursor < lower.len() {
-                if lower[cursor..].starts_with(HEAL_THINK_OPEN) {
+            while cursor < line_bytes.len() {
+                if line_bytes[cursor] != HEAL_BYTE_LT {
+                    cursor += 1;
+                    continue;
+                }
+                let rem: &[u8] = &line_bytes[cursor..];
+                if rem.len() >= HEAL_THINK_OPEN.len()
+                    && rem[..HEAL_THINK_OPEN.len()].eq_ignore_ascii_case(HEAL_THINK_OPEN.as_bytes())
+                {
                     open_think = true;
                     cursor += HEAL_THINK_OPEN.len();
                     continue;
                 }
-                if lower[cursor..].starts_with(HEAL_THINK_CLOSE) {
+                if rem.len() >= HEAL_THINK_CLOSE.len()
+                    && rem[..HEAL_THINK_CLOSE.len()]
+                        .eq_ignore_ascii_case(HEAL_THINK_CLOSE.as_bytes())
+                {
                     open_think = false;
                     cursor += HEAL_THINK_CLOSE.len();
                     continue;
                 }
-                if lower[cursor..].starts_with(HEAL_DETAILS_OPEN) {
+                if rem.len() >= HEAL_DETAILS_OPEN.len()
+                    && rem[..HEAL_DETAILS_OPEN.len()]
+                        .eq_ignore_ascii_case(HEAL_DETAILS_OPEN.as_bytes())
+                {
                     open_details = true;
                     cursor += HEAL_DETAILS_OPEN.len();
                     continue;
                 }
-                if lower[cursor..].starts_with(HEAL_DETAILS_CLOSE) {
+                if rem.len() >= HEAL_DETAILS_CLOSE.len()
+                    && rem[..HEAL_DETAILS_CLOSE.len()]
+                        .eq_ignore_ascii_case(HEAL_DETAILS_CLOSE.as_bytes())
+                {
                     open_details = false;
                     cursor += HEAL_DETAILS_CLOSE.len();
                     continue;
                 }
-                cursor += lower[cursor..]
-                    .chars()
-                    .next()
-                    .map(char::len_utf8)
-                    .unwrap_or(1);
+                cursor += 1;
             }
         }
         let trimmed: &str = line.trim();
@@ -640,6 +666,118 @@ fn scan_block_open_states(text: &str) -> (Option<(u8, usize, String)>, bool, boo
         }
     }
     (open_fence, open_think, open_details, open_display_math)
+}
+
+/// Zero-allocation fast-path streaming Markdown healer returning a borrowed slice whenever the active tail needs no closing delimiters.
+///
+/// # Arguments
+///
+/// - `&str` - Unfinalized active Markdown tail buffer.
+///
+/// # Returns
+///
+/// - `(Cow<'_, str>, bool, bool)` - `(healed_tail, is_open_code_fence, is_thinking_open)`.
+#[must_use]
+pub(crate) fn heal_streaming_markdown_fast(tail: &str) -> (Cow<'_, str>, bool, bool) {
+    if tail.is_empty() {
+        return (Cow::Borrowed(""), false, false);
+    }
+    let clean_tail: &str = strip_partial_trailing_html_tag(tail);
+    let (open_fence, open_think, open_details, open_display_math): (
+        Option<(u8, usize, String)>,
+        bool,
+        bool,
+        bool,
+    ) = scan_block_open_states(clean_tail);
+    if let Some((marker, count, _)) = open_fence {
+        let extra: usize = 1
+            + count
+            + if open_details {
+                HEAL_DETAILS_CLOSE_LINE.len()
+            } else {
+                0
+            }
+            + if open_think {
+                HEAL_THINK_CLOSE_LINE.len()
+            } else {
+                0
+            };
+        let mut healed: String = String::with_capacity(clean_tail.len() + extra);
+        healed.push_str(clean_tail);
+        if !healed.ends_with('\n') {
+            healed.push('\n');
+        }
+        let fence_char: char = marker as char;
+        let mut rem: usize = count;
+        while rem > 0 {
+            healed.push(fence_char);
+            rem -= 1;
+        }
+        if open_details {
+            healed.push_str(HEAL_DETAILS_CLOSE_LINE);
+        }
+        if open_think {
+            healed.push_str(HEAL_THINK_CLOSE_LINE);
+        }
+        return (Cow::Owned(healed), true, open_think);
+    }
+    if open_display_math {
+        let extra: usize = HEAL_MATH_DISPLAY_CLOSE_LINE.len()
+            + if open_details {
+                HEAL_DETAILS_CLOSE_LINE.len()
+            } else {
+                0
+            }
+            + if open_think {
+                HEAL_THINK_CLOSE_LINE.len()
+            } else {
+                0
+            };
+        let mut healed: String = String::with_capacity(clean_tail.len() + extra);
+        healed.push_str(clean_tail);
+        healed.push_str(HEAL_MATH_DISPLAY_CLOSE_LINE);
+        if open_details {
+            healed.push_str(HEAL_DETAILS_CLOSE_LINE);
+        }
+        if open_think {
+            healed.push_str(HEAL_THINK_CLOSE_LINE);
+        }
+        return (Cow::Owned(healed), false, open_think);
+    }
+    let (table_repaired, healed_table): (Cow<'_, str>, bool) = heal_partial_gfm_table(clean_tail);
+    let mut working: Cow<'_, str> = table_repaired;
+    if !healed_table {
+        let working_str: &str = working.as_ref();
+        let split_pos: Option<usize> = working_str
+            .as_bytes()
+            .iter()
+            .rposition(|byte: &u8| *byte == HEAL_BYTE_NEWLINE);
+        let (prefix, last_line): (&str, &str) = match split_pos {
+            Some(pos) => (&working_str[..=pos], &working_str[pos + 1..]),
+            None => ("", working_str),
+        };
+        let (after_link, did_link): (Cow<'_, str>, bool) =
+            heal_partial_inline_link_or_image(last_line);
+        let (after_inline, did_math, did_emph): (Cow<'_, str>, bool, bool) =
+            heal_inline_spans_on_line(after_link.as_ref());
+        let did_any: bool = (did_link || did_math) || did_emph;
+        if did_any {
+            let mut combined: String = String::with_capacity(prefix.len() + after_inline.len());
+            combined.push_str(prefix);
+            combined.push_str(after_inline.as_ref());
+            working = Cow::Owned(combined);
+        }
+    }
+    if open_details || open_think {
+        let owned: &mut String = working.to_mut();
+        if open_details {
+            owned.push_str(HEAL_DETAILS_CLOSE_LINE);
+        }
+        if open_think {
+            owned.push_str(HEAL_THINK_CLOSE_LINE);
+        }
+    }
+    (working, false, open_think)
 }
 
 /// Deterministically heals an unfinalized streaming Markdown tail into syntactically closed Markdown without panicking on any UTF-8 or token boundary.
@@ -716,23 +854,25 @@ pub(crate) fn heal_streaming_markdown(tail: &str) -> HealedMarkdownTail {
             healed_inline_emphasis: false,
         };
     }
-    let (table_repaired, healed_table): (String, bool) = heal_partial_gfm_table(clean_tail);
+    let (table_repaired, healed_table): (Cow<'_, str>, bool) = heal_partial_gfm_table(clean_tail);
     let mut healed_link_or_image: bool = false;
     let mut healed_inline_math: bool = false;
     let mut healed_inline_emph: bool = false;
-    let mut working: String = table_repaired;
+    let mut working: Cow<'_, str> = table_repaired;
     if !healed_table {
-        let split_pos: Option<usize> = working
+        let working_str: &str = working.as_ref();
+        let split_pos: Option<usize> = working_str
             .as_bytes()
             .iter()
             .rposition(|byte: &u8| *byte == HEAL_BYTE_NEWLINE);
         let (prefix, last_line): (&str, &str) = match split_pos {
-            Some(pos) => (&working[..=pos], &working[pos + 1..]),
-            None => ("", working.as_str()),
+            Some(pos) => (&working_str[..=pos], &working_str[pos + 1..]),
+            None => ("", working_str),
         };
-        let (after_link, did_link): (String, bool) = heal_partial_inline_link_or_image(last_line);
-        let (after_inline, did_math, did_emph): (String, bool, bool) =
-            heal_inline_spans_on_line(after_link.as_str());
+        let (after_link, did_link): (Cow<'_, str>, bool) =
+            heal_partial_inline_link_or_image(last_line);
+        let (after_inline, did_math, did_emph): (Cow<'_, str>, bool, bool) =
+            heal_inline_spans_on_line(after_link.as_ref());
         healed_link_or_image = did_link;
         healed_inline_math = did_math;
         healed_inline_emph = did_emph;
@@ -740,18 +880,19 @@ pub(crate) fn heal_streaming_markdown(tail: &str) -> HealedMarkdownTail {
         if did_link_or_math || did_emph {
             let mut combined: String = String::with_capacity(prefix.len() + after_inline.len());
             combined.push_str(prefix);
-            combined.push_str(after_inline.as_str());
-            working = combined;
+            combined.push_str(after_inline.as_ref());
+            working = Cow::Owned(combined);
         }
     }
+    let mut healed_owned: String = working.into_owned();
     if open_details {
-        working.push_str(HEAL_DETAILS_CLOSE_LINE);
+        healed_owned.push_str(HEAL_DETAILS_CLOSE_LINE);
     }
     if open_think {
-        working.push_str(HEAL_THINK_CLOSE_LINE);
+        healed_owned.push_str(HEAL_THINK_CLOSE_LINE);
     }
     HealedMarkdownTail {
-        healed: working,
+        healed: healed_owned,
         is_open_code_fence: false,
         open_fence_lang: String::new(),
         is_open_diagram_fence: false,

@@ -45,6 +45,8 @@ pub use {
     streaming_md::*, surface::*, viewport3d::*, vscode_explorer::*,
 };
 
+#[cfg(test)]
+pub(crate) use mermaid::build_flowchart_commands;
 pub(crate) use {
     ai_dynamic_scene::*,
     form::{
@@ -52,6 +54,7 @@ pub(crate) use {
         trailing_slot_button_height, update_trailing_action_radii,
     },
     html_preview::{render_html_preview, render_html_preview_in_tree},
+    markdown::CodeLang,
     overlay_extra::{
         FLOATING_PORTAL_GAP, FLOATING_PORTAL_MAX_HEIGHT, FloatingPortalAnchor,
         attach_floating_portal_close_keys, bind_floating_portal_effect, bind_live_theme_effect,

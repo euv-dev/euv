@@ -43,9 +43,7 @@ pub struct HeadlessPlatform {
     #[get(type(copy))]
     pub(crate) theme: ThemeMode,
     /// Simulated display refresh rate in Hertz (`60.0` default; supports `90.0`/`120.0`/`144.0`/`240.0` testing).
-    #[get(pub(crate), type(copy))]
-    #[get_mut(pub(crate))]
-    #[set(pub(crate))]
+    #[get(type(copy))]
     pub(crate) refresh_rate_hz: f32,
     /// Monotonic window ID allocator.
     #[get(pub(crate), type(copy))]
@@ -75,7 +73,10 @@ pub struct HeadlessPlatform {
     pub(crate) storage: PlatformStorageHandle,
     /// Last accessibility tree snapshot synchronized to this headless platform backend.
     #[get(skip)]
-    pub(crate) last_a11y_tree: Option<A11yTree>,
+    pub(crate) last_a11y_tree: Option<Arc<A11yTree>>,
+    /// Whether automatic per-frame accessibility tree synchronization is enabled for headless inspection.
+    #[get(type(copy))]
+    pub(crate) a11y_sync_enabled: bool,
     /// Recorded live accessibility announcements emitted during headless testing.
     pub(crate) a11y_announcements: Vec<A11yAnnouncement>,
     /// Simulated host OS/browser accessibility preferences.

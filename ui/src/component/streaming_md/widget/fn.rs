@@ -136,7 +136,9 @@ pub(crate) fn try_plan_in_place_tail_update(
                 return None;
             }
             let prefix_keep_len: usize = prev_span_text.len().saturating_sub(prev_last_piece.len());
-            if next_span_text.len() < prefix_keep_len
+            if !prev_span_text.is_char_boundary(prefix_keep_len)
+                || !next_span_text.is_char_boundary(prefix_keep_len)
+                || next_span_text.len() < prefix_keep_len
                 || !next_span_text
                     .as_bytes()
                     .starts_with(&prev_span_text.as_bytes()[..prefix_keep_len])
@@ -212,6 +214,29 @@ pub(crate) fn try_plan_in_place_tail_update(
             body_text_node: *body_text_node,
             next_content: content.clone(),
         }),
+        (
+            LiveTailSlot::Heading {
+                row_node,
+                text_node,
+                level,
+            },
+            StreamingMdBlockKind::Heading {
+                level: next_level,
+                text,
+                inlines,
+            },
+        ) if *next_level == *level
+            && (inlines.is_empty()
+                || inlines
+                    .iter()
+                    .all(|sp: &StreamingMdInline| matches!(sp, StreamingMdInline::Text(_)))) =>
+        {
+            Some(TailUpdatePlan::PatchHeading {
+                row_node: *row_node,
+                text_node: *text_node,
+                next_text: text.clone(),
+            })
+        }
         _ => None,
     }
 }
@@ -1054,19 +1079,20 @@ pub(crate) fn mount_streaming_open_code_card(
         })
         .mount();
     let copy_buf: Rc<RefCell<String>> = Rc::clone(&live_code_buf);
-    let copy_btn_node: NodeId = EuvButton::new(UiI18nStrings::current().get_copy().clone(), tokens)
-        .ghost()
-        .small()
-        .on_click(move |_: &Event| {
-            let snapshot: Option<String> = copy_buf
-                .try_borrow()
-                .ok()
-                .map(|guard: Ref<'_, String>| guard.clone());
-            if let (Some(cb), Some(text_snapshot)) = (&on_copy_opt, snapshot) {
-                cb(text_snapshot.as_str());
-            }
-        })
-        .mount();
+    let copy_btn_node: NodeId =
+        EuvButton::new(UiI18nStrings::current().get_copy().to_string(), tokens)
+            .ghost()
+            .small()
+            .on_click(move |_: &Event| {
+                let snapshot: Option<String> = copy_buf
+                    .try_borrow()
+                    .ok()
+                    .map(|guard: Ref<'_, String>| guard.clone());
+                if let (Some(cb), Some(text_snapshot)) = (&on_copy_opt, snapshot) {
+                    cb(text_snapshot.as_str());
+                }
+            })
+            .mount();
     let mut div_node: NodeId = NodeId::default();
     let mut body_node: NodeId = NodeId::default();
     let mut code_text_node: NodeId = NodeId::default();
@@ -1898,13 +1924,14 @@ pub(crate) fn mount_citation_popover_card(
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_SM))
     };
-    let close_btn: NodeId = EuvButton::new(UiI18nStrings::current().get_close().clone(), tokens)
-        .ghost()
-        .small()
-        .on_click(move |_: &Event| {
-            let _: bool = selected_citation.set_if_changed(None);
-        })
-        .mount();
+    let close_btn: NodeId =
+        EuvButton::new(UiI18nStrings::current().get_close().to_string(), tokens)
+            .ghost()
+            .small()
+            .on_click(move |_: &Event| {
+                let _: bool = selected_citation.set_if_changed(None);
+            })
+            .mount();
     let open_url: String = url_str.clone();
     let open_btn: NodeId = EuvButton::new(SMD_BTN_OPEN_SOURCE.to_string(), tokens)
         .outline()

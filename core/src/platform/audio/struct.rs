@@ -21,6 +21,10 @@ pub(crate) struct PlatformAudioBridgeState {
     pub(crate) capture_stop_hook: Option<AudioCaptureStopHook>,
     /// Bounded in-memory PCM queue used by headless/test hosts or software loopback bridges.
     pub(crate) fallback_queue: VecDeque<AudioCaptureFrame>,
+    /// Explicit opt-in enabling synthetic fallback loopback capture when no real OS capture hook is registered.
+    pub(crate) fallback_loopback_enabled: bool,
+    /// Pending capture error reported by the OS backend to be surfaced on the next PCM read.
+    pub(crate) pending_capture_error: Option<AudioCaptureError>,
 }
 
 /// Unified cross-platform audio routing and microphone PCM capture facade requiring zero target-specific `#[cfg]` code from apps.

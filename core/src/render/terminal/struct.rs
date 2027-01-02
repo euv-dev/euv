@@ -49,6 +49,10 @@ pub struct TerminalCellGrid {
     pub(crate) row_hashes: Vec<u64>,
     /// Per-row dirty mask recording which rows were mutated since the last `reset()`.
     pub(crate) dirty_rows: Vec<bool>,
+    /// Exclusive rightmost column written per row since the last `reset()`, bounding row clear, hash, and diff scans.
+    pub(crate) row_written_cols: Vec<u16>,
+    /// Per-row flag tracking whether any double-width cell was written to that row since the last `reset()`.
+    pub(crate) row_has_wide: Vec<bool>,
     /// Precomputed FNV-1a hash of a completely blank row of length `cols`.
     #[get(type(copy))]
     pub(crate) blank_row_hash: u64,

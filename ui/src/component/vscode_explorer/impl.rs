@@ -19,6 +19,7 @@ impl VscodeGitStatus {
             Self::Renamed => 6,
             Self::Deleted => 7,
             Self::Conflicting => 8,
+            Self::Custom(_, _) => 4,
         }
     }
 
@@ -55,6 +56,13 @@ impl VscodeGitStatus {
             Self::Renamed => Some(VSCODE_GIT_BADGE_R),
             Self::Deleted => Some(VSCODE_GIT_BADGE_D),
             Self::Conflicting => Some(VSCODE_GIT_BADGE_CONFLICT),
+            Self::Custom(_, label) => {
+                if label.is_empty() {
+                    None
+                } else {
+                    Some(label)
+                }
+            }
         }
     }
 
@@ -259,6 +267,7 @@ impl VscodeExplorerPalette {
             VscodeGitStatus::Renamed => self.get_git_renamed(),
             VscodeGitStatus::Deleted => self.get_git_deleted(),
             VscodeGitStatus::Conflicting => self.get_git_conflicting(),
+            VscodeGitStatus::Custom(color, _) => color,
         }
     }
 

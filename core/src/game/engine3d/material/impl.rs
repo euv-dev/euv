@@ -170,13 +170,13 @@ impl PrincipledMaterial3D {
         let em_str: f32 = self.get_emissive_strength().max(0.0);
         let rough: f32 = self.get_roughness_factor().clamp(0.04, 1.0);
         let refl: f32 = ((1.0 - rough) + self.get_clearcoat_factor() * 0.25).clamp(0.05, 0.98);
-        let mut out: PbrMaterial = PbrMaterial::default()
-            .with_metallic(self.get_metallic_factor().clamp(0.0, 1.0))
-            .with_roughness(rough)
-            .with_reflectivity(refl);
-        let _: &mut PbrMaterial =
-            out.set_emissive(Vec3::new(em[0] * em_str, em[1] * em_str, em[2] * em_str));
-        out.set_base_color(Vec3::new(base[0], base[1], base[2]));
+        let mut out: PbrMaterial = PbrMaterial::default();
+        let _: &mut PbrMaterial = out
+            .set_metallic(self.get_metallic_factor().clamp(0.0, 1.0))
+            .set_roughness(rough)
+            .set_reflectivity(refl)
+            .set_emissive(Vec3::new(em[0] * em_str, em[1] * em_str, em[2] * em_str))
+            .set_base_color(Vec3::new(base[0], base[1], base[2]));
         out
     }
 

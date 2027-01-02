@@ -1,3 +1,5 @@
+use super::*;
+
 /// Chart visualization kinds supported by `EuvChart`.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum EuvChartKind {
@@ -8,6 +10,8 @@ pub enum EuvChartKind {
     Line,
     /// Filled translucent area chart with crisp top stroke.
     Area,
+    /// Caller-defined combined bar-and-trend chart rendered with an explicit accent `Color`.
+    Custom(Color),
 }
 
 /// Text reading direction mode for `EuvDirection`.

@@ -15,6 +15,7 @@ pub(crate) fn raytrace_preset_label(preset: EuvRaytracePreset) -> &'static str {
         EuvRaytracePreset::CornellBox => RT_VP_PRESET_CORNELL,
         EuvRaytracePreset::GlassGallery => RT_VP_PRESET_GALLERY,
         EuvRaytracePreset::LitOutdoor => RT_VP_PRESET_OUTDOOR,
+        EuvRaytracePreset::Custom(_) => RT_VP_PRESET_CUSTOM,
     }
 }
 
@@ -130,6 +131,7 @@ pub(crate) fn default_raytrace_orbit(preset: EuvRaytracePreset) -> (Vec3, f32, f
         EuvRaytracePreset::CornellBox => (Vec3::new(0.0, 1.85, 0.0), 0.0, 0.03, 5.4, 42.0),
         EuvRaytracePreset::GlassGallery => (Vec3::new(0.0, 0.85, 0.0), 0.18, 0.19, 4.4, 40.0),
         EuvRaytracePreset::LitOutdoor => (Vec3::new(0.0, 0.95, -0.3), 0.32, 0.22, 5.4, 44.0),
+        EuvRaytracePreset::Custom(_) => (Vec3::new(0.0, 1.0, 0.0), 0.25, 0.18, 5.0, 42.0),
     }
 }
 
@@ -206,6 +208,11 @@ pub(crate) fn build_raytrace_preset_scene(
         EuvRaytracePreset::CornellBox => RaytraceSceneBuilder::cornell_box(safe_aspect),
         EuvRaytracePreset::GlassGallery => RaytraceSceneBuilder::glass_gallery(safe_aspect),
         EuvRaytracePreset::LitOutdoor => RaytraceSceneBuilder::lit_outdoor(safe_aspect),
+        EuvRaytracePreset::Custom(seed) => match seed % 3 {
+            0 => RaytraceSceneBuilder::cornell_box(safe_aspect),
+            1 => RaytraceSceneBuilder::glass_gallery(safe_aspect),
+            _ => RaytraceSceneBuilder::lit_outdoor(safe_aspect),
+        },
     };
     update_raytrace_preset_camera(&mut scene, preset, safe_aspect, yaw, pitch, distance);
     scene

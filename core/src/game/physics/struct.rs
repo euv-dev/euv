@@ -85,8 +85,8 @@ pub struct PhysicsStepStats {
     pub(crate) collisions_detected: usize,
 }
 
-/// Cached per-collider integer cell bounds, world AABB, and layer filters reused across broad-phase passes.
-#[derive(Clone, Copy, Debug, Default)]
+/// Cached per-collider integer cell bounds, world AABB, layer filters, and narrow-phase properties reused across broad-phase passes.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct BodyGridBounds {
     /// Arena index of the entity inside `GameWorld::entities`.
     pub(crate) entity_idx: u32,
@@ -106,10 +106,22 @@ pub(crate) struct BodyGridBounds {
     pub(crate) max_x: f32,
     /// Maximum world-space Y coordinate for in-cache overlap rejection.
     pub(crate) max_y: f32,
+    /// World-space collider center X coordinate cached for L1-hot narrow-phase tests.
+    pub(crate) pos_x: f32,
+    /// World-space collider center Y coordinate cached for L1-hot narrow-phase tests.
+    pub(crate) pos_y: f32,
+    /// Cached inverse body mass (`0.0` for static bodies).
+    pub(crate) inv_mass: f32,
+    /// Cached restitution coefficient in `[0.0, 1.0]`.
+    pub(crate) restitution: f32,
+    /// Cached collider shape avoiding entity lookups on non-overlapping AABB pairs.
+    pub(crate) shape: ColliderShape,
     /// Collision layer bitmask of the collider.
     pub(crate) layer: u32,
     /// Collision target filter bitmask of the collider.
     pub(crate) mask: u32,
+    /// Whether this collider acts as a trigger volume without impulse response.
+    pub(crate) is_trigger: bool,
 }
 
 /// Compact paired range slot for one dense flat spatial-grid cell (`start` holds count before prefix sum).

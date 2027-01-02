@@ -58,8 +58,9 @@ fn inspect_diagnostics_exports_timing_damage_focus_caret_and_error_boundaries() 
                 inner.text("ok".to_string(), Style::default())
             })
             .mount();
-        let tripped_cfg: SceneErrorBoundaryConfig =
-            SceneErrorBoundaryConfig::named("eb-tripped").with_max_consecutive_faults(1);
+        let mut tripped_cfg: SceneErrorBoundaryConfig =
+            SceneErrorBoundaryConfig::named("eb-tripped");
+        let _: &mut SceneErrorBoundaryConfig = tripped_cfg.set_max_consecutive_faults(1);
         let tripped_eb: NodeId = ctx.mount_error_boundary(
             tripped_cfg,
             || -> NodeId {
@@ -887,8 +888,8 @@ fn diagnostics_covers_accessors_labels_multiline_caret_portals_and_all_ai_action
         ctx.append(hscroll, h_a);
         ctx.append(hscroll, h_b);
         ctx.append(root, hscroll);
-        let deg_cfg: SceneErrorBoundaryConfig =
-            SceneErrorBoundaryConfig::named("eb-deg").with_max_consecutive_faults(2);
+        let mut deg_cfg: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("eb-deg");
+        let _: &mut SceneErrorBoundaryConfig = deg_cfg.set_max_consecutive_faults(2);
         let deg_eb: NodeId = ctx.mount_error_boundary(
             deg_cfg,
             || -> NodeId {

@@ -140,6 +140,9 @@ impl EuvDateRangePreset {
                     EuvCalendarDate::new(anchor.get_year(), anchor.get_month(), last_day);
                 EuvDateRange::normalized(first, last)
             }
+            Self::Custom { days_back, .. } => {
+                EuvDateRange::normalized(anchor.add_days(-(days_back as i32)), anchor)
+            }
         }
     }
 
@@ -155,6 +158,13 @@ impl EuvDateRangePreset {
             Self::Last7Days => DATE_PRESET_LAST_7_LABEL,
             Self::Last30Days => DATE_PRESET_LAST_30_LABEL,
             Self::ThisMonth => DATE_PRESET_THIS_MONTH_LABEL,
+            Self::Custom { label, .. } => {
+                if label.is_empty() {
+                    DATE_PRESET_CUSTOM_LABEL
+                } else {
+                    label
+                }
+            }
         }
     }
 }
@@ -670,139 +680,101 @@ impl EuvDateRangePicker {
             weekday_nodes.push(wd_node);
             weekday_text_nodes.push(wd_txt);
         }
-        let hover_cells: Rc<RefCell<Vec<(EuvCalendarDate, NodeId, NodeId)>>> =
-            Rc::new(RefCell::new(Vec::new()));
-        let hover_cells_build: Rc<RefCell<Vec<(EuvCalendarDate, NodeId, NodeId)>>> =
-            Rc::clone(&hover_cells);
-        let build_days_grid = move || -> Vec<NodeId> {
-            let live_tok: ThemeTokens = use_live_tokens(base_tokens);
-            let live_p: ThemePalette = live_tok.get_palette();
-            let live_g: ThemeGeometry = live_tok.get_geometry();
-            let (yr, mo): (i32, u8) = view_ym.get();
-            let cur_range: EuvDateRange = range_sig.get();
-            let hov_date: Option<EuvCalendarDate> = hovered_day.get_untracked();
-            let leading: usize = weekday_of_first_of_month(yr, mo);
-            let total_days: usize = usize::from(days_in_calendar_month(yr, mo));
-            let total_slots: usize = leading + total_days;
-            let row_count: usize = total_slots.div_ceil(7);
-            let mut week_rows: Vec<NodeId> = Vec::with_capacity(row_count);
-            let mut built_cells: Vec<(EuvCalendarDate, NodeId, NodeId)> =
-                Vec::with_capacity(total_days);
-            for week_idx in 0..row_count {
-                let mut cells: Vec<NodeId> = Vec::with_capacity(7);
+        let mut grid_week_nodes: Vec<NodeId> = Vec::with_capacity(6);
+        let mut grid_cell_nodes: Vec<(NodeId, NodeId)> = Vec::with_capacity(42);
+        let slot_dates: Rc<RefCell<[Option<EuvCalendarDate>; 42]>> =
+            Rc::new(RefCell::new([None; 42]));
+        let week_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(CONTROL_INSET))
+        };
+        let init_cell_style: Style = style! {
+            Flex::Grow(FlexFactor::One)
+            Flex::Basis(Length::Number(0.0))
+            Height::Size(Length::Number(DATE_CELL_HEIGHT))
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
+            Paint::Background(COLOR_TRANSPARENT)
+            Paint::Radius(Length::Number(init_geometry.get_radius_sm()))
+            Interact::PointerEvents(PointerEvents::None)
+        };
+        let init_cell_txt_style: Style = style! {
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::Normal)
+            Text::Color(card_surface.get_fg())
+        }
+        .with_overrides(label_ov);
+        let batch_scene: SceneHandle = ctx.get_scene().clone();
+        batch_scene.with_mount_batch(|| {
+            for week_idx in 0..6 {
+                let mut row_cells: Vec<NodeId> = Vec::with_capacity(7);
                 for col_idx in 0..7 {
                     let slot: usize = week_idx * 7 + col_idx;
-                    if slot < leading || slot >= total_slots {
-                        let empty_cell_style: Style = style! {
-                            Flex::Grow(FlexFactor::One)
-                            Flex::Basis(Length::Number(0.0))
-                            Height::Size(Length::Number(DATE_CELL_HEIGHT))
-                        };
-                        let empty_node: NodeId = view! {
-                            view {
-                                style: empty_cell_style
+                    let mut cell_txt: NodeId = NodeId::default();
+                    let cell_node: NodeId = view! {
+                        row {
+                            style: init_cell_style
+                            role: A11yRole::Button
+                            text {
+                                node_ref: cell_txt
+                                style: init_cell_txt_style
+                                { "" }
                             }
-                        };
-                        cells.push(empty_node);
-                        continue;
-                    }
-                    let day_num: u8 = (slot - leading + 1) as u8;
-                    let cell_date: EuvCalendarDate = EuvCalendarDate::new(yr, mo, day_num);
-                    let is_ep: bool = cur_range.is_endpoint(cell_date);
-                    let in_span: bool = cur_range.contains_with_preview(cell_date, hov_date);
-                    let is_hov: bool = hov_date == Some(cell_date);
-                    let cell_colors: SurfaceColors =
-                        Self::day_cell_colors(live_p, is_ep, in_span, is_hov);
-                    let cur_cell_ov: Option<Style> = {
-                        let base_ov: Option<Style> = if is_ep {
-                            EuvPartStyles::combine_optional(item_ov, active_item_ov)
-                        } else {
-                            item_ov
-                        };
-                        if is_hov {
-                            EuvPartStyles::combine_optional(base_ov, hover_ov)
-                        } else {
-                            base_ov
                         }
                     };
-                    let cell_style: Style = style! {
-                        Flex::Grow(FlexFactor::One)
-                        Flex::Basis(Length::Number(0.0))
-                        Height::Size(Length::Number(DATE_CELL_HEIGHT))
-                        Flex::JustifyContent(JustifyContent::Center)
-                        Flex::AlignItems(AlignItems::Center)
-                        Paint::Background(cell_colors.get_bg())
-                        Paint::Radius(Length::Number(live_g.get_radius_sm()))
-                        Interact::Cursor(CursorIcon::Pointer)
-                    }
-                    .with_overrides(cur_cell_ov);
-                    let cell_txt_style: Style = style! {
-                        Text::Size(Length::Number(12.0))
-                        Text::Weight(if is_ep { FontWeight::SemiBold } else { FontWeight::Normal })
-                        Text::Color(cell_colors.get_fg())
-                    }
-                    .with_overrides(label_ov);
-                    let on_day_click = move |_: &Event| {
+                    let slot_dates_click: Rc<RefCell<[Option<EuvCalendarDate>; 42]>> =
+                        Rc::clone(&slot_dates);
+                    ctx.on_click(cell_node, move |_: &Event| {
+                        let Some(cell_date) = slot_dates_click
+                            .try_borrow()
+                            .ok()
+                            .and_then(|guard: Ref<'_, [Option<EuvCalendarDate>; 42]>| guard[slot])
+                        else {
+                            return;
+                        };
                         let prev_r: EuvDateRange = range_sig.get_untracked();
                         let next_r: EuvDateRange = prev_r.apply_click(cell_date);
                         let _: bool = range_sig.set_if_changed(next_r);
                         if next_r.end_date().is_some() {
                             let _: bool = hovered_day.set_if_changed(None);
                         }
-                    };
-                    let day_label: String = format!("{day_num}");
-                    let day_a11y: String = cell_date.format_iso();
-                    let mut day_txt_node: NodeId = NodeId::default();
-                    let cell_node: NodeId = view! {
-                        row {
-                            style: cell_style
-                            role: A11yRole::Button
-                            a11y_label: day_a11y
-                            on_click: on_day_click
-                            text {
-                                node_ref: day_txt_node
-                                style: cell_txt_style
-                                { day_label }
-                            }
-                        }
-                    };
-                    built_cells.push((cell_date, cell_node, day_txt_node));
-                    let mut inner_ctx: Context = Context::current();
-                    inner_ctx.on_hover(cell_node, move |ev: &Event| match ev.get_kind() {
-                        EventKind::PointerEnter => {
-                            let _: bool = hovered_day.set_if_changed(Some(cell_date));
-                        }
-                        EventKind::PointerLeave
-                            if hovered_day.get_untracked() == Some(cell_date) =>
-                        {
-                            let _: bool = hovered_day.set_if_changed(None);
-                        }
-                        _ => {}
                     });
-                    cells.push(cell_node);
+                    let slot_dates_hov: Rc<RefCell<[Option<EuvCalendarDate>; 42]>> =
+                        Rc::clone(&slot_dates);
+                    ctx.on_hover(cell_node, move |ev: &Event| {
+                        let Some(cell_date) = slot_dates_hov
+                            .try_borrow()
+                            .ok()
+                            .and_then(|guard: Ref<'_, [Option<EuvCalendarDate>; 42]>| guard[slot])
+                        else {
+                            return;
+                        };
+                        match ev.get_kind() {
+                            EventKind::PointerEnter => {
+                                let _: bool = hovered_day.set_if_changed(Some(cell_date));
+                            }
+                            EventKind::PointerLeave
+                                if hovered_day.get_untracked() == Some(cell_date) =>
+                            {
+                                let _: bool = hovered_day.set_if_changed(None);
+                            }
+                            _ => {}
+                        }
+                    });
+                    row_cells.push(cell_node);
+                    grid_cell_nodes.push((cell_node, cell_txt));
                 }
-                let week_style: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Space::Gap(Length::Number(CONTROL_INSET))
-                };
                 let week_node: NodeId = view! {
                     row {
                         style: week_style
+                        ..row_cells
                     }
                 };
-                Context::current().get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        tree.append_children(week_node, &cells);
-                    },
-                    (),
-                );
-                week_rows.push(week_node);
+                grid_week_nodes.push(week_node);
             }
-            if let Ok(mut guard) = hover_cells_build.try_borrow_mut() {
-                *guard = built_cells;
-            }
-            week_rows
-        };
+        });
+        let grid_weeks_rc: Rc<[NodeId]> = Rc::from(grid_week_nodes);
+        let grid_cells_rc: Rc<[(NodeId, NodeId)]> = Rc::from(grid_cell_nodes);
         let mut trigger_node: NodeId = NodeId::default();
         let mut trigger_txt_node: NodeId = NodeId::default();
         let mut clear_node: NodeId = NodeId::default();
@@ -815,6 +787,7 @@ impl EuvDateRangePicker {
         let mut next_btn_node: NodeId = NodeId::default();
         let mut next_txt_node: NodeId = NodeId::default();
         let mut weekday_row_node: NodeId = NodeId::default();
+        let mut grid_col_node: NodeId = NodeId::default();
         let root: NodeId = view! {
             column {
                 style: root_style
@@ -893,8 +866,8 @@ impl EuvDateRangePicker {
                         style: weekday_row_style
                     }
                     column {
+                        node_ref: grid_col_node
                         style: grid_col_style
-                        bind_children: build_days_grid
                     }
                 }
             }
@@ -906,68 +879,156 @@ impl EuvDateRangePicker {
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let handle_open: SceneHandle = ctx.get_scene().clone();
-        let handle_hover: SceneHandle = ctx.get_scene().clone();
         let handle_theme: SceneHandle = ctx.get_scene().clone();
+        let handle_grid: SceneHandle = ctx.get_scene().clone();
         let preset_nodes_fx: Vec<NodeId> = preset_nodes.clone();
         let preset_txts_fx: Vec<NodeId> = preset_text_nodes.clone();
         let weekday_txts_fx: Vec<NodeId> = weekday_text_nodes.clone();
-        let prev_hov_day: Cell<Option<EuvCalendarDate>> = Cell::new(None);
+        let grid_weeks_fx: Rc<[NodeId]> = Rc::clone(&grid_weeks_rc);
+        let grid_cells_fx: Rc<[(NodeId, NodeId)]> = Rc::clone(&grid_cells_rc);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let prev_ym: Cell<(i32, u8)> = Cell::new((0, 0));
+            let prev_row_count: Cell<usize> = Cell::new(0);
+            let prev_grid_theme: Cell<Option<ThemeKey>> = Cell::new(None);
+            let prev_slot_visuals: RefCell<[(bool, bool, bool, bool); 42]> =
+                RefCell::new([(false, false, false, false); 42]);
+            let _: Effect = Effect::new(move || {
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let live_p: ThemePalette = live_tok.get_palette();
+                let live_g: ThemeGeometry = live_tok.get_geometry();
+                let (yr, mo): (i32, u8) = view_ym.get();
+                let cur_range: EuvDateRange = range_sig.get();
+                let hov_date: Option<EuvCalendarDate> = hovered_day.get();
+                let month_changed: bool = prev_ym.replace((yr, mo)) != (yr, mo);
+                let theme_changed: bool =
+                    prev_grid_theme.replace(Some(live_tok.key())) != Some(live_tok.key());
+                let leading: usize = weekday_of_first_of_month(yr, mo);
+                let total_days: usize = usize::from(days_in_calendar_month(yr, mo));
+                let total_slots: usize = leading + total_days;
+                let row_count: usize = total_slots.div_ceil(7);
+                let rows_changed: bool = prev_row_count.replace(row_count) != row_count;
+                let base_active_ov: Option<Style> =
+                    EuvPartStyles::combine_optional(item_ov, active_item_ov);
+                if let Ok(mut dates_guard) = slot_dates.try_borrow_mut()
+                    && let Ok(mut vis_guard) = prev_slot_visuals.try_borrow_mut()
+                {
+                    handle_grid.with_write(
+                        |tree: &mut SceneTree| {
+                            if rows_changed {
+                                for (week_idx, &week_id) in grid_weeks_fx.iter().enumerate() {
+                                    if let Some(wn) = tree.get_node_mut(week_id) {
+                                        let disp: Display = if week_idx < row_count {
+                                            Display::Flex
+                                        } else {
+                                            Display::None
+                                        };
+                                        let _: &mut LayoutStyle =
+                                            wn.get_mut_style().get_mut_layout().set_display(disp);
+                                        tree.mark_dirty(week_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                                    }
+                                }
+                            }
+                            for slot in 0..42 {
+                                let (cell_id, txt_id): (NodeId, NodeId) = grid_cells_fx[slot];
+                                if slot < leading || slot >= total_slots {
+                                    let was_active: bool = vis_guard[slot].0;
+                                    dates_guard[slot] = None;
+                                    let grid_reset: bool = month_changed || theme_changed;
+                                    if grid_reset || was_active {
+                                        vis_guard[slot] = (false, false, false, false);
+                                        if let Some(cn) = tree.get_node_mut(cell_id) {
+                                            let paint: &mut PaintStyle =
+                                                cn.get_mut_style().get_mut_paint();
+                                            let _: &mut PaintStyle = paint
+                                                .set_background(Some(COLOR_TRANSPARENT))
+                                                .set_cursor(CursorIcon::Default)
+                                                .set_pointer_events(PointerEvents::None);
+                                            *cn.get_mut_a11y() = None;
+                                            tree.mark_dirty(cell_id, DIRTY_PAINT);
+                                        }
+                                        if let Some(tn) = tree.get_node_mut(txt_id)
+                                            && let NodeKind::Text(ref mut s) = *tn.get_mut_kind()
+                                            && !s.is_empty()
+                                        {
+                                            s.clear();
+                                            tree.mark_dirty(txt_id, DIRTY_TEXT | DIRTY_PAINT);
+                                        }
+                                    }
+                                    continue;
+                                }
+                                let day_num: u8 = (slot - leading + 1) as u8;
+                                let cell_date: EuvCalendarDate =
+                                    EuvCalendarDate::new(yr, mo, day_num);
+                                dates_guard[slot] = Some(cell_date);
+                                let is_ep: bool = cur_range.is_endpoint(cell_date);
+                                let in_span: bool =
+                                    cur_range.contains_with_preview(cell_date, hov_date);
+                                let is_hov: bool = hov_date == Some(cell_date);
+                                let next_vis: (bool, bool, bool, bool) =
+                                    (true, is_ep, in_span, is_hov);
+                                let visual_changed: bool = vis_guard[slot] != next_vis;
+                                if !month_changed && !theme_changed && !visual_changed {
+                                    continue;
+                                }
+                                vis_guard[slot] = next_vis;
+                                let cell_colors: SurfaceColors =
+                                    Self::day_cell_colors(live_p, is_ep, in_span, is_hov);
+                                let cur_cell_ov: Option<Style> = {
+                                    let base_ov: Option<Style> =
+                                        if is_ep { base_active_ov } else { item_ov };
+                                    if is_hov {
+                                        EuvPartStyles::combine_optional(base_ov, hover_ov)
+                                    } else {
+                                        base_ov
+                                    }
+                                };
+                                if let Some(cn) = tree.get_node_mut(cell_id) {
+                                    let paint: &mut PaintStyle = cn.get_mut_style().get_mut_paint();
+                                    let _: &mut PaintStyle = paint
+                                        .set_background(Some(cell_colors.get_bg()))
+                                        .set_radius(CornerRadius::all(live_g.get_radius_sm()))
+                                        .set_cursor(CursorIcon::Pointer)
+                                        .set_pointer_events(PointerEvents::Auto);
+                                    EuvPartStyles::reapply_paint_overrides(paint, cur_cell_ov);
+                                    if month_changed {
+                                        *cn.get_mut_a11y() = Some(A11yProps::new(
+                                            A11yRole::Button,
+                                            cell_date.format_iso(),
+                                        ));
+                                    }
+                                    tree.mark_dirty(cell_id, DIRTY_PAINT);
+                                }
+                                if let Some(tn) = tree.get_node_mut(txt_id) {
+                                    let ts: &mut TextStyle = tn.get_mut_style().get_mut_text();
+                                    let _: &mut TextStyle = ts
+                                        .set_weight(if is_ep {
+                                            FontWeight::SemiBold
+                                        } else {
+                                            FontWeight::Normal
+                                        })
+                                        .set_color(cell_colors.get_fg());
+                                    EuvPartStyles::reapply_text_overrides(ts, label_ov);
+                                    let mut dirty_bits: u16 = DIRTY_PAINT;
+                                    if month_changed
+                                        && let NodeKind::Text(ref mut s) = *tn.get_mut_kind()
+                                    {
+                                        s.clear();
+                                        if day_num >= 10 {
+                                            s.push((b'0' + day_num / 10) as char);
+                                        }
+                                        s.push((b'0' + day_num % 10) as char);
+                                        dirty_bits |= DIRTY_TEXT;
+                                    }
+                                    tree.mark_dirty(txt_id, dirty_bits);
+                                }
+                            }
+                        },
+                        (),
+                    );
+                }
+            });
             let _: Effect =
                 EuvOverlayStack::bind_signal(open_sig, DATE_RANGE_OVERLAY_NAME, Z_INDEX_FLOATING);
-            let _: Effect = Effect::new(move || {
-                let hov_date: Option<EuvCalendarDate> = hovered_day.get();
-                if prev_hov_day.replace(hov_date) == hov_date {
-                    return;
-                }
-                let cur_range: EuvDateRange = range_sig.get_untracked();
-                let live_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
-                let cells_snap: Vec<(EuvCalendarDate, NodeId, NodeId)> = hover_cells
-                    .try_borrow()
-                    .map(|guard: Ref<'_, Vec<(EuvCalendarDate, NodeId, NodeId)>>| guard.clone())
-                    .unwrap_or_default();
-                if cells_snap.is_empty() {
-                    return;
-                }
-                handle_hover.with_write(
-                    |tree: &mut SceneTree| {
-                        for &(cell_date, cell_node, day_txt_node) in cells_snap.iter() {
-                            let is_ep: bool = cur_range.is_endpoint(cell_date);
-                            let in_span: bool =
-                                cur_range.contains_with_preview(cell_date, hov_date);
-                            let is_hov: bool = hov_date == Some(cell_date);
-                            let cell_colors: SurfaceColors =
-                                Self::day_cell_colors(live_p, is_ep, in_span, is_hov);
-                            let cur_cell_ov: Option<Style> = {
-                                let base_ov: Option<Style> = if is_ep {
-                                    EuvPartStyles::combine_optional(item_ov, active_item_ov)
-                                } else {
-                                    item_ov
-                                };
-                                if is_hov {
-                                    EuvPartStyles::combine_optional(base_ov, hover_ov)
-                                } else {
-                                    base_ov
-                                }
-                            };
-                            if let Some(node) = tree.get_node_mut(cell_node) {
-                                let paint: &mut PaintStyle = node.get_mut_style().get_mut_paint();
-                                let _: &mut PaintStyle =
-                                    paint.set_background(Some(cell_colors.get_bg()));
-                                EuvPartStyles::reapply_paint_overrides(paint, cur_cell_ov);
-                                tree.mark_dirty(cell_node, DIRTY_PAINT);
-                            }
-                            if let Some(txt) = tree.get_node_mut(day_txt_node) {
-                                let text: &mut TextStyle = txt.get_mut_style().get_mut_text();
-                                let _: &mut TextStyle = text.set_color(cell_colors.get_fg());
-                                EuvPartStyles::reapply_text_overrides(text, label_ov);
-                                tree.mark_dirty(day_txt_node, DIRTY_PAINT);
-                            }
-                        }
-                    },
-                    (),
-                );
-            });
             let _: Effect = bind_floating_portal_effect(
                 ctx.clone(),
                 handle_open,
@@ -1174,6 +1235,7 @@ impl EuvDateRangePicker {
             |tree: &mut SceneTree| {
                 tree.append_children(presets_row_node, &preset_nodes);
                 tree.append_children(weekday_row_node, &weekday_nodes);
+                tree.append_children(grid_col_node, &grid_weeks_rc);
                 let mut owned: Vec<NodeId> = vec![
                     trigger_node,
                     trigger_txt_node,

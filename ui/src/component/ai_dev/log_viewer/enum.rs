@@ -12,4 +12,6 @@ pub enum LogLevel {
     Warn,
     /// Unhandled or critical failure event.
     Error,
+    /// Caller-defined log severity tag rendered with a custom label.
+    Custom(&'static str),
 }

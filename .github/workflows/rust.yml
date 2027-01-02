@@ -668,7 +668,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m pip install --user --break-system-packages cargo-zigbuild || python3 -m pip install --user cargo-zigbuild
+          for attempt in 1 2 3; do
+            if python3 -m pip install --user --break-system-packages cargo-zigbuild || python3 -m pip install --user cargo-zigbuild; then
+              break
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              exit 1
+            fi
+            sleep 5
+          done
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/cargo-zigbuild" --version
       - name: install rust toolchain
@@ -703,9 +711,11 @@ jobs:
           test -f "${SHOWCASE_BIN}"
           test -f "${CLI_BIN}"
           if [ "${{ matrix.platform }}" = "linux" ]; then
-            MAX_GLIBC="$(objdump -T "${SHOWCASE_BIN}" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)"
-            echo "Verified Linux max GLIBC symbol: ${MAX_GLIBC:-none}"
-            python3 -c 'import sys; s=sys.argv[1]; v=tuple(int(x) for x in s.removeprefix("GLIBC_").split(".")); assert v <= (2, 28), f"GLIBC too new: {s}"' "${MAX_GLIBC:-GLIBC_2.17}"
+            for bin_path in "${SHOWCASE_BIN}" "${CLI_BIN}"; do
+              MAX_GLIBC="$(objdump -T "${bin_path}" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)"
+              echo "Verified Linux max GLIBC symbol (${bin_path}): ${MAX_GLIBC:-none}"
+              python3 -c 'import sys; s=sys.argv[1]; v=tuple(int(x) for x in s.removeprefix("GLIBC_").split(".")); assert v <= (2, 28), f"GLIBC too new: {s}"' "${MAX_GLIBC:-GLIBC_2.17}"
+            done
           elif [ "${{ matrix.platform }}" = "windows" ] && command -v objdump >/dev/null 2>&1; then
             ! objdump -p "${SHOWCASE_BIN}" | grep -iE 'DLL Name: VCRUNTIME140|GetDpiForWindow'
           fi
@@ -731,6 +741,9 @@ jobs:
             --installer "dist/release-assets/${INSTALLER_NAME}"
           test -s "dist/release-assets/${ASSET_NAME}"
           test -s "dist/release-assets/${INSTALLER_NAME}"
+          if [ "${{ matrix.platform }}" = "linux" ]; then
+            dpkg-deb -f "dist/release-assets/${INSTALLER_NAME}" Depends | grep -F 'libc6 (>= 2.28)'
+          fi
           ls -lh dist/release-assets
       - name: upload ${{ matrix.platform }}-${{ matrix.arch }} release asset
         uses: actions/upload-artifact@v4
@@ -777,7 +790,18 @@ jobs:
         with:
           lane: clients-web-wasm32-unknown-unknown-release
       - name: install binaryen (wasm-opt)
-        run: sudo apt-get update && sudo apt-get install -y binaryen && wasm-opt --version
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if sudo apt-get update && sudo apt-get install -y binaryen; then
+              break
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              exit 1
+            fi
+            sleep 5
+          done
+          wasm-opt --version
       - name: build and archive release web wasm package
         run: |
           set -euo pipefail
@@ -822,7 +846,7 @@ jobs:
     name: package-apple
     needs: [setup, check, clippy, tests, coverage, build]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 240
     env:
       CARGO_PROFILE_RELEASE_LTO: thin
@@ -852,7 +876,7 @@ jobs:
       - name: cache rust dependencies
         uses: ./.github/actions/cache-cargo
         with:
-          lane: clients-macos-ios-apple-macos15-intel-release
+          lane: clients-macos-ios-apple-macos15-release
       - name: build and archive macos and ios release binaries
         run: |
           set -euo pipefail

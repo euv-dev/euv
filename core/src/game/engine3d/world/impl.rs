@@ -1587,6 +1587,10 @@ impl Default for World3D {
             mesh_local_bvhs: Arc::new(Vec::new()),
             dynamic_instances: Vec::new(),
             dynamic_instances_bounds: AxisAlignedBox3D::empty(),
+            dynamic_instances_synced_rev: u64::MAX,
+            dynamic_instances_topology_sig: (u64::MAX, usize::MAX),
+            ground_play_bounds_cache: None,
+            ground_play_bounds_sig: (u64::MAX, usize::MAX),
             bvh_dirty: true,
             dynamic_bvh_dirty: true,
             dynamic_topology_dirty: true,
@@ -1643,6 +1647,11 @@ impl Default for World3D {
             pbr_pass_scratch: World3dPbrPassScratch::default(),
             city_ecosystem: CityEcosystemState3D::default(),
             static_collider_grid: Arc::new(StaticColliderGrid3D::default()),
+            static_object_revision: 1,
+            rain_roof_cache_revision: 0,
+            rain_roof_cache_object_count: 0,
+            cached_rain_roofs: Arc::new(Vec::new()),
+            rain_roof_cache_rebuilds: 0,
         }
     }
 }
@@ -1868,8 +1877,62 @@ impl World3D {
         if ray_trace_caster {
             self.set_bvh_dirty(true);
         }
+        self.bump_static_object_revision();
         self.bump_world_revision();
         idx
+    }
+
+    /// Increments the static-object revision counter so static spatial caches such as rain roof occluders invalidate cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world.
+    fn bump_static_object_revision(&mut self) {
+        let Self {
+            static_object_revision,
+            ..
+        } = self;
+        *static_object_revision = static_object_revision.wrapping_add(1);
+    }
+
+    /// Returns the shared cached list of static rain roof occluders, rebuilding only when static world revision or object count changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world.
+    ///
+    /// # Returns
+    ///
+    /// - `Arc<Vec<AxisAlignedBox3D>>` - Shared cached overhead rain occluder AABBs.
+    pub fn ensure_rain_roof_cache(&mut self) -> Arc<Vec<AxisAlignedBox3D>> {
+        let obj_count: usize = self.get_objects().len();
+        let cur_rev: u64 = self.get_static_object_revision();
+        let cache_hit: bool = {
+            let Self {
+                rain_roof_cache_revision,
+                rain_roof_cache_object_count,
+                ..
+            } = self;
+            *rain_roof_cache_revision == cur_rev && *rain_roof_cache_object_count == obj_count
+        };
+        if !cache_hit {
+            let rebuilt: Arc<Vec<AxisAlignedBox3D>> = Arc::new(self.collect_rain_roof_occluders());
+            let Self {
+                rain_roof_cache_revision,
+                rain_roof_cache_object_count,
+                cached_rain_roofs,
+                rain_roof_cache_rebuilds,
+                ..
+            } = self;
+            *cached_rain_roofs = rebuilt;
+            *rain_roof_cache_revision = cur_rev;
+            *rain_roof_cache_object_count = obj_count;
+            *rain_roof_cache_rebuilds = rain_roof_cache_rebuilds.saturating_add(1);
+        }
+        let Self {
+            cached_rain_roofs, ..
+        } = self;
+        Arc::clone(cached_rain_roofs)
     }
 
     /// Increments the 3D world revision counter so 3D render caches invalidate independently of UI HUD updates.
@@ -1924,6 +1987,7 @@ impl World3D {
                 self.set_dynamic_bvh_dirty(true);
                 self.set_dynamic_topology_dirty(true);
             }
+            self.bump_static_object_revision();
             self.bump_world_revision();
         }
         true
@@ -1982,6 +2046,9 @@ impl World3D {
                     break;
                 }
             }
+        }
+        if !is_dynamic {
+            self.bump_static_object_revision();
         }
         if ray_caster {
             if is_dynamic {
@@ -2318,6 +2385,129 @@ impl World3D {
                 self.sync_dynamic_ray_instances();
             }
         }
+        let synced_rev: u64 = self.get_world_revision();
+        let synced_top: (u64, usize) =
+            (self.get_static_object_revision(), self.get_objects().len());
+        let Self {
+            dynamic_instances_synced_rev,
+            dynamic_instances_topology_sig,
+            ..
+        } = self;
+        *dynamic_instances_synced_rev = synced_rev;
+        *dynamic_instances_topology_sig = synced_top;
+    }
+
+    /// Reports whether static BVH or object-space dynamic ray instances require synchronization before `Renderer3D` raytracing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when static BVH or dynamic instance transforms/topology are stale.
+    #[inline]
+    #[must_use]
+    pub(crate) fn needs_instance_bvh_sync(&self) -> bool {
+        let cur_rev: u64 = self.get_world_revision();
+        let cur_top: (u64, usize) = (self.get_static_object_revision(), self.get_objects().len());
+        let static_empty: bool = self.get_bvh().is_empty() && !self.get_objects().is_empty();
+        let Self {
+            dynamic_instances_synced_rev,
+            dynamic_instances_topology_sig,
+            ..
+        } = self;
+        let top_changed: bool = *dynamic_instances_topology_sig != cur_top;
+        let dyn_changed: bool = *dynamic_instances_synced_rev != cur_rev;
+        if self.get_bvh_dirty() || top_changed {
+            return true;
+        }
+        (dyn_changed && self.get_dynamic_bvh_dirty()) || static_empty
+    }
+
+    /// Synchronizes static BVH and object-space `dynamic_instances` in O(K) without refitting or rebuilding the unused world-space `dynamic_bvh`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world reference.
+    pub(crate) fn ensure_bvh_for_instances(&mut self) {
+        let was_static_dirty: bool = self.get_bvh_dirty();
+        if was_static_dirty {
+            let mut static_tris: Vec<BvhTriangle> = Vec::new();
+            Self::collect_caster_triangles(
+                self.get_objects().as_slice(),
+                self.get_mesh_library().as_slice(),
+                false,
+                &mut static_tris,
+            );
+            self.set_bvh(Bvh3D::build(static_tris));
+            self.rebuild_static_collider_grid();
+            self.set_bvh_dirty(false);
+            let next_static: u64 = self.get_static_bvh_rebuilds().saturating_add(1);
+            self.set_static_bvh_rebuilds(next_static);
+        }
+        let cur_rev: u64 = self.get_world_revision();
+        let cur_top: (u64, usize) = (self.get_static_object_revision(), self.get_objects().len());
+        let (top_changed, rev_changed, missing_instances): (bool, bool, bool) = {
+            let Self {
+                objects,
+                dynamic_instances,
+                dynamic_instances_synced_rev,
+                dynamic_instances_topology_sig,
+                ..
+            } = self;
+            let top_diff: bool = *dynamic_instances_topology_sig != cur_top;
+            let rev_diff: bool = *dynamic_instances_synced_rev != cur_rev;
+            let missing: bool = dynamic_instances.is_empty()
+                && objects
+                    .iter()
+                    .any(|obj: &SceneObject3D| obj.get_is_dynamic() && obj.get_ray_trace_caster());
+            (top_diff, rev_diff, missing)
+        };
+        let needs_sync: bool = was_static_dirty || top_changed;
+        if needs_sync || missing_instances {
+            self.sync_dynamic_ray_instances();
+        } else if rev_changed || self.get_dynamic_bvh_dirty() {
+            let mut needs_rebuild: bool = false;
+            {
+                let Self {
+                    objects,
+                    dynamic_instances,
+                    dynamic_instances_bounds,
+                    ..
+                } = self;
+                let mut dyn_bounds: AxisAlignedBox3D = AxisAlignedBox3D::empty();
+                for inst in dynamic_instances.iter_mut() {
+                    let Some(obj) = objects.get(inst.obj_idx) else {
+                        needs_rebuild = true;
+                        break;
+                    };
+                    let invalid_inst: bool = !obj.get_is_dynamic() || !obj.get_ray_trace_caster();
+                    if invalid_inst || obj.get_mesh_id() != inst.mesh_id {
+                        needs_rebuild = true;
+                        break;
+                    }
+                    let transform_val: Transform3D = obj.get_transform();
+                    let wb: AxisAlignedBox3D = obj.get_world_bounds();
+                    inst.world_bounds = wb;
+                    inst.inv_model = transform_val.to_inv_mat4();
+                    inst.normal_basis = transform_val.normal_mat3();
+                    inst.material = obj.get_material();
+                    dyn_bounds.expand_box(wb);
+                }
+                *dynamic_instances_bounds = dyn_bounds;
+            }
+            if needs_rebuild {
+                self.sync_dynamic_ray_instances();
+            }
+        }
+        let Self {
+            dynamic_instances_synced_rev,
+            dynamic_instances_topology_sig,
+            ..
+        } = self;
+        *dynamic_instances_synced_rev = cur_rev;
+        *dynamic_instances_topology_sig = cur_top;
     }
 
     /// Rebuilds the flat CSR 2D spatial grid over static solid colliders and dynamic collider indices for O(1) narrow-phase collision queries.
@@ -2665,40 +2855,51 @@ impl World3D {
         if rem == 0 || instances.is_empty() {
             return occluded;
         }
-        let mut broad_mask: u8 = 0;
-        let mut broad_check: u8 = rem;
-        while broad_check != 0 {
-            let lane: usize = broad_check.trailing_zeros() as usize;
-            broad_check &= broad_check - 1;
-            let orig_r: Vec3 = Vec3::new(pkt.ox[lane], pkt.oy[lane], pkt.oz[lane]);
-            let inv_r: Vec3 = Vec3::new(pkt.ix[lane], pkt.iy[lane], pkt.iz[lane]);
-            if dyn_bounds
-                .intersect_ray_near(orig_r, inv_r, t_min, t_max)
-                .is_finite()
-            {
-                broad_mask |= 1_u8 << lane;
-            }
-        }
-        rem = broad_mask;
+        let neg_oi: [[f32; 4]; 3] = [
+            [
+                -pkt.ox[0] * pkt.ix[0],
+                -pkt.ox[1] * pkt.ix[1],
+                -pkt.ox[2] * pkt.ix[2],
+                -pkt.ox[3] * pkt.ix[3],
+            ],
+            [
+                -pkt.oy[0] * pkt.iy[0],
+                -pkt.oy[1] * pkt.iy[1],
+                -pkt.oy[2] * pkt.iy[2],
+                -pkt.oy[3] * pkt.iy[3],
+            ],
+            [
+                -pkt.oz[0] * pkt.iz[0],
+                -pkt.oz[1] * pkt.iz[1],
+                -pkt.oz[2] * pkt.iz[2],
+                -pkt.oz[3] * pkt.iz[3],
+            ],
+        ];
+        let t_max_4: [f32; 4] = [t_max; 4];
+        let dyn_min: Vec3 = dyn_bounds.get_min();
+        let dyn_max: Vec3 = dyn_bounds.get_max();
+        rem &= Bvh4Node::intersect_bounds_packet4(
+            [dyn_min.get_x(), dyn_min.get_y(), dyn_min.get_z()],
+            [dyn_max.get_x(), dyn_max.get_y(), dyn_max.get_z()],
+            pkt,
+            &neg_oi,
+            t_min,
+            t_max_4,
+        );
         if rem == 0 {
             return occluded;
         }
         for inst in instances.iter() {
-            let mut hit_box_mask: u8 = 0;
-            let mut check: u8 = rem;
-            while check != 0 {
-                let red_val: usize = check.trailing_zeros() as usize;
-                check &= check - 1;
-                let orig_r: Vec3 = Vec3::new(pkt.ox[red_val], pkt.oy[red_val], pkt.oz[red_val]);
-                let inv_r: Vec3 = Vec3::new(pkt.ix[red_val], pkt.iy[red_val], pkt.iz[red_val]);
-                if inst
-                    .world_bounds
-                    .intersect_ray_near(orig_r, inv_r, t_min, t_max)
-                    .is_finite()
-                {
-                    hit_box_mask |= 1_u8 << red_val;
-                }
-            }
+            let imin: Vec3 = inst.world_bounds.get_min();
+            let imax: Vec3 = inst.world_bounds.get_max();
+            let hit_box_mask: u8 = Bvh4Node::intersect_bounds_packet4(
+                [imin.get_x(), imin.get_y(), imin.get_z()],
+                [imax.get_x(), imax.get_y(), imax.get_z()],
+                pkt,
+                &neg_oi,
+                t_min,
+                t_max_4,
+            ) & rem;
             if hit_box_mask == 0 {
                 continue;
             }
@@ -2923,45 +3124,50 @@ impl World3D {
         if instances.is_empty() {
             return out;
         }
-        let mut dyn_active: u8 = 0;
-        let mut broad_check: u8 = active_mask;
-        while broad_check != 0 {
-            let lane: usize = broad_check.trailing_zeros() as usize;
-            broad_check &= broad_check - 1;
-            if dyn_bounds
-                .intersect_ray_near(
-                    Vec3::new(pkt.ox[lane], pkt.oy[lane], pkt.oz[lane]),
-                    Vec3::new(pkt.ix[lane], pkt.iy[lane], pkt.iz[lane]),
-                    t_min,
-                    best_t[lane],
-                )
-                .is_finite()
-            {
-                dyn_active |= 1_u8 << lane;
-            }
-        }
+        let neg_oi: [[f32; 4]; 3] = [
+            [
+                -pkt.ox[0] * pkt.ix[0],
+                -pkt.ox[1] * pkt.ix[1],
+                -pkt.ox[2] * pkt.ix[2],
+                -pkt.ox[3] * pkt.ix[3],
+            ],
+            [
+                -pkt.oy[0] * pkt.iy[0],
+                -pkt.oy[1] * pkt.iy[1],
+                -pkt.oy[2] * pkt.iy[2],
+                -pkt.oy[3] * pkt.iy[3],
+            ],
+            [
+                -pkt.oz[0] * pkt.iz[0],
+                -pkt.oz[1] * pkt.iz[1],
+                -pkt.oz[2] * pkt.iz[2],
+                -pkt.oz[3] * pkt.iz[3],
+            ],
+        ];
+        let dyn_min: Vec3 = dyn_bounds.get_min();
+        let dyn_max: Vec3 = dyn_bounds.get_max();
+        let dyn_active: u8 = Bvh4Node::intersect_bounds_packet4(
+            [dyn_min.get_x(), dyn_min.get_y(), dyn_min.get_z()],
+            [dyn_max.get_x(), dyn_max.get_y(), dyn_max.get_z()],
+            pkt,
+            &neg_oi,
+            t_min,
+            best_t,
+        ) & active_mask;
         if dyn_active == 0 {
             return out;
         }
         for inst in instances.iter() {
-            let mut hit_box_mask: u8 = 0;
-            let mut check: u8 = dyn_active;
-            while check != 0 {
-                let radius_val: usize = check.trailing_zeros() as usize;
-                check &= check - 1;
-                if inst
-                    .world_bounds
-                    .intersect_ray_near(
-                        Vec3::new(pkt.ox[radius_val], pkt.oy[radius_val], pkt.oz[radius_val]),
-                        Vec3::new(pkt.ix[radius_val], pkt.iy[radius_val], pkt.iz[radius_val]),
-                        t_min,
-                        best_t[radius_val],
-                    )
-                    .is_finite()
-                {
-                    hit_box_mask |= 1_u8 << radius_val;
-                }
-            }
+            let imin: Vec3 = inst.world_bounds.get_min();
+            let imax: Vec3 = inst.world_bounds.get_max();
+            let hit_box_mask: u8 = Bvh4Node::intersect_bounds_packet4(
+                [imin.get_x(), imin.get_y(), imin.get_z()],
+                [imax.get_x(), imax.get_y(), imax.get_z()],
+                pkt,
+                &neg_oi,
+                t_min,
+                best_t,
+            ) & dyn_active;
             if hit_box_mask == 0 {
                 continue;
             }
@@ -6071,13 +6277,17 @@ impl World3D {
         if weather == WeatherPreset3D::Rainstorm
             && self.get_niagara().get_active_count() < RAINY_NIGHT_MAX_PARTICLES
         {
-            let roofs: Vec<AxisAlignedBox3D> = self.collect_rain_roof_occluders();
+            let roofs: Arc<Vec<AxisAlignedBox3D>> = self.ensure_rain_roof_cache();
             let cam_pos: Vec3 = self.get_camera().get_position();
             let cam_fwd: Vec3 = self.get_camera().forward();
             let spawn_origin: Vec3 = cam_pos
                 .add(cam_fwd.scale(14.0))
                 .add(Vec3::new(0.0, 6.5, 0.0));
-            if !Self::is_point_under_rain_roof(spawn_origin, &roofs) {
+            let spawn_ground_probe: Vec3 =
+                Vec3::new(spawn_origin.get_x(), cam_pos.get_y(), spawn_origin.get_z());
+            if !Self::is_point_under_rain_roof(spawn_origin, roofs.as_slice())
+                && !Self::is_point_under_rain_roof(spawn_ground_probe, roofs.as_slice())
+            {
                 let mut rain_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
                 rain_cfg.set_origin(spawn_origin);
                 rain_cfg.set_base_velocity(Vec3::new(-3.2, -21.0, 1.6));
@@ -6505,6 +6715,17 @@ impl World3D {
     /// - `Option<(f32, f32, f32, f32)>` - `(min_x, max_x, min_z, max_z)` horizontal ground limits.
     #[must_use]
     pub fn ground_play_bounds(&self) -> Option<(f32, f32, f32, f32)> {
+        let cur_sig: (u64, usize) = (self.get_static_bvh_rebuilds(), self.get_objects().len());
+        if !self.get_bvh_dirty() {
+            let Self {
+                ground_play_bounds_cache,
+                ground_play_bounds_sig,
+                ..
+            } = self;
+            if *ground_play_bounds_sig == cur_sig {
+                return *ground_play_bounds_cache;
+            }
+        }
         let mut found: bool = false;
         let mut min_x: f32 = f32::INFINITY;
         let mut max_x: f32 = f32::NEG_INFINITY;
@@ -6532,6 +6753,42 @@ impl World3D {
         } else {
             None
         }
+    }
+
+    /// Returns cached playable ground bounds, refreshing `ground_play_bounds_cache` when static world topology changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable world reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(f32, f32, f32, f32)>` - Cached `(min_x, max_x, min_z, max_z)` horizontal ground limits.
+    #[must_use]
+    pub(crate) fn ensure_ground_play_bounds(&mut self) -> Option<(f32, f32, f32, f32)> {
+        let cur_sig: (u64, usize) = (self.get_static_bvh_rebuilds(), self.get_objects().len());
+        let clean_static: bool = !self.get_bvh_dirty();
+        if clean_static {
+            let Self {
+                ground_play_bounds_cache,
+                ground_play_bounds_sig,
+                ..
+            } = self;
+            if *ground_play_bounds_sig == cur_sig {
+                return *ground_play_bounds_cache;
+            }
+        }
+        let computed: Option<(f32, f32, f32, f32)> = self.ground_play_bounds();
+        if clean_static {
+            let Self {
+                ground_play_bounds_cache,
+                ground_play_bounds_sig,
+                ..
+            } = self;
+            *ground_play_bounds_cache = computed;
+            *ground_play_bounds_sig = cur_sig;
+        }
+        computed
     }
 
     /// Evaluates narrow-phase mesh/OBB collision against one candidate object index `idx`, updating `deepest` in place.
@@ -9144,7 +9401,7 @@ impl World3D {
             || input.get_virtual_drift();
         let mut any_dynamic_moved: bool = false;
         let mut any_static_moved: bool = false;
-        let ground_limits: Option<(f32, f32, f32, f32)> = self.ground_play_bounds();
+        let ground_limits: Option<(f32, f32, f32, f32)> = self.ensure_ground_play_bounds();
         let car_opt: Option<usize> = self.vehicle_index();
         let sim_substeps: usize = ((dt / 0.02).ceil() as usize).clamp(1, 6);
         let sub_dt: f32 = dt / (sim_substeps as f32);
@@ -10540,12 +10797,19 @@ impl World3D {
                 }
             }
         }
+        if any_static_moved {
+            self.bump_static_object_revision();
+        }
         let is_rainstorm: bool = self.weather_preset() == WeatherPreset3D::Rainstorm;
-        let rain_roofs: Vec<AxisAlignedBox3D> = if is_rainstorm {
-            self.collect_rain_roof_occluders()
+        let rain_roofs: Option<Arc<Vec<AxisAlignedBox3D>>> = if is_rainstorm {
+            Some(self.ensure_rain_roof_cache())
         } else {
-            Vec::new()
+            None
         };
+        let rain_roof_slice: &[AxisAlignedBox3D] = rain_roofs
+            .as_ref()
+            .map(|cached: &Arc<Vec<AxisAlignedBox3D>>| cached.as_slice())
+            .unwrap_or(&[]);
         if is_rainstorm && self.get_niagara().get_active_count() < RAINY_NIGHT_MAX_PARTICLES {
             let cam_now: Camera3D = self.get_camera();
             let cam_pos: Vec3 = cam_now.get_position();
@@ -10558,8 +10822,8 @@ impl World3D {
                 .add(Vec3::new(0.0, 8.5, 0.0));
             let spawn_ground_probe: Vec3 =
                 Vec3::new(spawn_origin.get_x(), cam_pos.get_y(), spawn_origin.get_z());
-            if !Self::is_point_under_rain_roof(spawn_origin, &rain_roofs)
-                && !Self::is_point_under_rain_roof(spawn_ground_probe, &rain_roofs)
+            if !Self::is_point_under_rain_roof(spawn_origin, rain_roof_slice)
+                && !Self::is_point_under_rain_roof(spawn_ground_probe, rain_roof_slice)
             {
                 let mut rain_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
                 rain_cfg.set_origin(spawn_origin);
@@ -10582,7 +10846,7 @@ impl World3D {
                 .unwrap_or(0.0);
             let _: usize =
                 self.get_mut_niagara()
-                    .update_with_roofs(dt, niagara_floor_elev, &rain_roofs);
+                    .update_with_roofs(dt, niagara_floor_elev, rain_roof_slice);
         }
         if !self.get_animation_mixer().get_layers().is_empty() {
             let anim_updates: usize = self.tick_animations(dt);
@@ -11048,6 +11312,7 @@ impl World3D {
         self.set_use_agx_tonemap(true);
         self.set_imported_model_count(self.get_imported_model_count().saturating_add(1));
         self.set_bvh_dirty(true);
+        self.bump_static_object_revision();
         self.set_dynamic_bvh_dirty(true);
         self.set_dynamic_topology_dirty(true);
         self.bump_world_revision();

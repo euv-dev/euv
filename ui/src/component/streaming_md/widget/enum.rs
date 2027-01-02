@@ -60,6 +60,15 @@ pub(crate) enum LiveTailSlot {
         /// Reasoning body `NodeKind::Text` node updated in place.
         body_text_node: NodeId,
     },
+    /// Plain single-text streaming heading row whose text leaf and a11y label update in place.
+    Heading {
+        /// Heading row container carrying `A11yRole::Heading` and `a11y_label`.
+        row_node: NodeId,
+        /// Leaf `NodeKind::Text` node inside `row_node`.
+        text_node: NodeId,
+        /// Heading level (`1..=6`) controlling font size and accent bar presence.
+        level: u8,
+    },
 }
 
 /// Action returned from the pure-Rust streaming parse phase before touching the scene tree.
@@ -107,9 +116,18 @@ pub(crate) enum TailUpdatePlan {
         /// Complete updated reasoning body.
         next_content: String,
     },
+    /// Mutate a plain streaming heading's text leaf and accessibility label in place.
+    PatchHeading {
+        /// Target heading row node carrying `a11y_label`.
+        row_node: NodeId,
+        /// Target heading text leaf node.
+        text_node: NodeId,
+        /// Complete updated heading text.
+        next_text: String,
+    },
     /// Structural tail change requiring fresh tail node mounting.
     Remount {
-        /// Healed tail blocks to mount (moved into `prev_tail_sig` after mount with zero extra clone).
+        /// Healed tail blocks to mount.
         blocks: Vec<StreamingMdBlock>,
     },
 }

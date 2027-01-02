@@ -2216,71 +2216,95 @@ impl EuvTransfer {
         .with_overrides(actions_ov);
         let items_src_all: Rc<[EuvTransferItem]> = Rc::clone(&items_rc);
         let on_toggle_all_source = move |_: &Event| {
-            let targets: Vec<String> = target_keys_sig.get_untracked();
-            let q: String = source_query.get_untracked();
-            let selectable: Vec<String> = items_src_all
-                .iter()
-                .filter(|item: &&EuvTransferItem| {
-                    !item.get_disabled()
-                        && !targets.contains(item.get_key())
-                        && selector_matches_query(item.get_label(), &q)
-                })
-                .map(|item: &EuvTransferItem| item.get_key().clone())
-                .collect::<Vec<String>>();
-            let current: Vec<String> = checked_source.get_untracked();
-            let all_checked: bool =
-                !selectable.is_empty() && selectable.iter().all(|k: &String| current.contains(k));
+            let selectable: Vec<String> =
+                target_keys_sig.with_ref_untracked(|targets: &Vec<String>| {
+                    let target_set: HashSet<&str> = targets.iter().map(String::as_str).collect();
+                    source_query.with_ref_untracked(|q: &String| {
+                        items_src_all
+                            .iter()
+                            .filter(|item: &&EuvTransferItem| {
+                                !item.get_disabled()
+                                    && !target_set.contains(item.get_key().as_str())
+                                    && selector_matches_query(item.get_label(), q)
+                            })
+                            .map(|item: &EuvTransferItem| item.get_key().clone())
+                            .collect::<Vec<String>>()
+                    })
+                });
+            let all_checked: bool = checked_source.with_ref_untracked(|current: &Vec<String>| {
+                if selectable.is_empty() {
+                    return false;
+                }
+                let cur_set: HashSet<&str> = current.iter().map(String::as_str).collect();
+                selectable
+                    .iter()
+                    .all(|k: &String| cur_set.contains(k.as_str()))
+            });
             let next: Vec<String> = if all_checked { Vec::new() } else { selectable };
             let _: bool = checked_source.set_if_changed(next);
         };
         let items_tgt_all: Rc<[EuvTransferItem]> = Rc::clone(&items_rc);
         let on_toggle_all_target = move |_: &Event| {
-            let targets: Vec<String> = target_keys_sig.get_untracked();
-            let q: String = target_query.get_untracked();
-            let selectable: Vec<String> = items_tgt_all
-                .iter()
-                .filter(|item: &&EuvTransferItem| {
-                    !item.get_disabled()
-                        && targets.contains(item.get_key())
-                        && selector_matches_query(item.get_label(), &q)
-                })
-                .map(|item: &EuvTransferItem| item.get_key().clone())
-                .collect::<Vec<String>>();
-            let current: Vec<String> = checked_target.get_untracked();
-            let all_checked: bool =
-                !selectable.is_empty() && selectable.iter().all(|k: &String| current.contains(k));
+            let selectable: Vec<String> =
+                target_keys_sig.with_ref_untracked(|targets: &Vec<String>| {
+                    let target_set: HashSet<&str> = targets.iter().map(String::as_str).collect();
+                    target_query.with_ref_untracked(|q: &String| {
+                        items_tgt_all
+                            .iter()
+                            .filter(|item: &&EuvTransferItem| {
+                                !item.get_disabled()
+                                    && target_set.contains(item.get_key().as_str())
+                                    && selector_matches_query(item.get_label(), q)
+                            })
+                            .map(|item: &EuvTransferItem| item.get_key().clone())
+                            .collect::<Vec<String>>()
+                    })
+                });
+            let all_checked: bool = checked_target.with_ref_untracked(|current: &Vec<String>| {
+                if selectable.is_empty() {
+                    return false;
+                }
+                let cur_set: HashSet<&str> = current.iter().map(String::as_str).collect();
+                selectable
+                    .iter()
+                    .all(|k: &String| cur_set.contains(k.as_str()))
+            });
             let next: Vec<String> = if all_checked { Vec::new() } else { selectable };
             let _: bool = checked_target.set_if_changed(next);
         };
         let items_src_count: Rc<[EuvTransferItem]> = Rc::clone(&items_rc);
         let source_counter_fn = move || -> String {
-            let targets: Vec<String> = target_keys_sig.get();
-            let total: usize = items_src_count
-                .iter()
-                .filter(|item: &&EuvTransferItem| !targets.contains(item.get_key()))
-                .count();
-            let checked: usize = checked_source.get().len();
+            let total: usize = target_keys_sig.with_ref(|targets: &Vec<String>| {
+                let target_set: HashSet<&str> = targets.iter().map(String::as_str).collect();
+                items_src_count
+                    .iter()
+                    .filter(|item: &&EuvTransferItem| !target_set.contains(item.get_key().as_str()))
+                    .count()
+            });
+            let checked: usize = checked_source.with_ref(|list: &Vec<String>| list.len());
             format!("{checked}/{total}")
         };
         let items_tgt_count: Rc<[EuvTransferItem]> = Rc::clone(&items_rc);
         let target_counter_fn = move || -> String {
-            let targets: Vec<String> = target_keys_sig.get();
-            let total: usize = items_tgt_count
-                .iter()
-                .filter(|item: &&EuvTransferItem| targets.contains(item.get_key()))
-                .count();
-            let checked: usize = checked_target.get().len();
+            let total: usize = target_keys_sig.with_ref(|targets: &Vec<String>| {
+                let target_set: HashSet<&str> = targets.iter().map(String::as_str).collect();
+                items_tgt_count
+                    .iter()
+                    .filter(|item: &&EuvTransferItem| target_set.contains(item.get_key().as_str()))
+                    .count()
+            });
+            let checked: usize = checked_target.with_ref(|list: &Vec<String>| list.len());
             format!("{checked}/{total}")
         };
         let source_all_mark_fn = move || -> String {
-            if checked_source.get().is_empty() {
+            if checked_source.with_ref(|list: &Vec<String>| list.is_empty()) {
                 SELECTOR_GLYPH_EMPTY.to_string()
             } else {
                 SELECTOR_GLYPH_CHECK.to_string()
             }
         };
         let target_all_mark_fn = move || -> String {
-            if checked_target.get().is_empty() {
+            if checked_target.with_ref(|list: &Vec<String>| list.is_empty()) {
                 SELECTOR_GLYPH_EMPTY.to_string()
             } else {
                 SELECTOR_GLYPH_CHECK.to_string()
@@ -2291,120 +2315,148 @@ impl EuvTransfer {
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
-            let targets: Vec<String> = target_keys_sig.get();
-            let checked: Vec<String> = checked_source.get();
-            let q: String = source_query.get();
-            let mut rows: Vec<NodeId> = Vec::new();
-            for item in items_src_list.iter() {
-                if targets.contains(item.get_key()) || !selector_matches_query(item.get_label(), &q)
-                {
-                    continue;
-                }
-                let is_chk: bool = checked.contains(item.get_key());
-                let is_dis: bool = item.get_disabled();
-                let rc: SurfaceColors = Self::row_colors(live_p, is_chk, false);
-                let rh: SurfaceColors = Self::row_colors(live_p, is_chk, true);
-                let cur_item_ov: Option<Style> = if is_chk {
-                    EuvPartStyles::combine_optional(item_ov, active_item_ov)
-                } else {
-                    item_ov
-                };
-                let cur_hover_ov: Option<Style> =
-                    EuvPartStyles::combine_optional(cur_item_ov, hover_ov);
-                let r_style: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Height::Min(Length::Number(live_g.get_control_sm()))
-                    Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-                    Flex::JustifyContent(JustifyContent::SpaceBetween)
-                    Flex::AlignItems(AlignItems::Center)
-                    Space::Gap(Length::Number(SPACE_XS))
-                    Paint::Background(rc.get_bg())
-                    Paint::Radius(Length::Number(live_g.get_radius_sm()))
-                    if is_dis { Paint::Opacity(Opacity::Number(SELECTOR_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
-                    Interact::Cursor(if is_dis { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
-                }
-                .with_overrides(cur_item_ov);
-                let l_style: Style = style! {
-                    Flex::Grow(FlexFactor::One)
-                    Flex::Shrink(FlexFactor::One)
-                    Width::Min(Length::Number(0.0))
-                    Text::Size(Length::Number(12.0))
-                    Text::Weight(if is_chk { FontWeight::Medium } else { FontWeight::Normal })
-                    Text::Color(rc.get_fg())
-                    Text::Overflow(TextOverflow::Ellipsis)
-                }
-                .with_overrides(label_ov);
-                let m_style: Style = style! {
-                    Text::Size(Length::Number(12.0))
-                    Text::Weight(FontWeight::SemiBold)
-                    Text::Color(rc.get_fg())
-                };
-                let key_owned: String = item.get_key().clone();
-                let lbl_owned: String = item.get_label().clone();
-                let on_toggle_row = move |_: &Event| {
-                    if is_dis {
-                        return;
-                    }
-                    let mut next: Vec<String> = checked_source.get_untracked();
-                    if let Some(pos) = next.iter().position(|k: &String| k == &key_owned) {
-                        let _: String = next.remove(pos);
-                    } else {
-                        next.push(key_owned.clone());
-                    }
-                    let _: bool = checked_source.set(next);
-                };
-                let mark: &str = if is_chk {
-                    SELECTOR_GLYPH_CHECK
-                } else {
-                    SELECTOR_GLYPH_EMPTY
-                };
-                let row_node: NodeId = view! {
-                    row {
-                        style: r_style
-                        role: A11yRole::ListItem
-                        a11y_label: lbl_owned.clone()
-                        a11y_disabled: is_dis
-                        on_click: on_toggle_row
-                        text {
-                            style: l_style
-                            { lbl_owned }
-                        }
-                        text {
-                            style: m_style
-                            { mark }
-                        }
-                    }
-                };
-                if !is_dis {
-                    Context::current().get_scene().with_write(
-                        |tree: &mut SceneTree| {
+            let rc_off: SurfaceColors = Self::row_colors(live_p, false, false);
+            let rh_off: SurfaceColors = Self::row_colors(live_p, false, true);
+            let rc_on: SurfaceColors = Self::row_colors(live_p, true, false);
+            let rh_on: SurfaceColors = Self::row_colors(live_p, true, true);
+            let ov_on: Option<Style> = EuvPartStyles::combine_optional(item_ov, active_item_ov);
+            let hov_off_ov: Option<Style> = EuvPartStyles::combine_optional(item_ov, hover_ov);
+            let hov_on_ov: Option<Style> = EuvPartStyles::combine_optional(ov_on, hover_ov);
+            let scene_handle: SceneHandle = Context::current().get_scene().clone();
+            let mut hover_updates: Vec<(NodeId, PaintStyle)> = Vec::new();
+            let rows: Vec<NodeId> = target_keys_sig.with_ref(|targets: &Vec<String>| {
+                let target_set: HashSet<&str> = targets.iter().map(String::as_str).collect();
+                checked_source.with_ref(|checked: &Vec<String>| {
+                    let checked_set: HashSet<&str> = checked.iter().map(String::as_str).collect();
+                    source_query.with_ref(|q: &String| {
+                        scene_handle.with_mount_batch(|| {
+                            let mut out: Vec<NodeId> = Vec::new();
+                            for item in items_src_list.iter() {
+                                if target_set.contains(item.get_key().as_str())
+                                    || !selector_matches_query(item.get_label(), q)
+                                {
+                                    continue;
+                                }
+                                let is_chk: bool = checked_set.contains(item.get_key().as_str());
+                                let is_dis: bool = item.get_disabled();
+                                let rc: SurfaceColors = if is_chk { rc_on } else { rc_off };
+                                let rh: SurfaceColors = if is_chk { rh_on } else { rh_off };
+                                let cur_item_ov: Option<Style> =
+                                    if is_chk { ov_on } else { item_ov };
+                                let cur_hover_ov: Option<Style> =
+                                    if is_chk { hov_on_ov } else { hov_off_ov };
+                                let r_style: Style = style! {
+                                    Width::Size(Length::Percent(100.0))
+                                    Height::Min(Length::Number(live_g.get_control_sm()))
+                                    Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                                    Flex::JustifyContent(JustifyContent::SpaceBetween)
+                                    Flex::AlignItems(AlignItems::Center)
+                                    Space::Gap(Length::Number(SPACE_XS))
+                                    Paint::Background(rc.get_bg())
+                                    Paint::Radius(Length::Number(live_g.get_radius_sm()))
+                                    if is_dis { Paint::Opacity(Opacity::Number(SELECTOR_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
+                                    Interact::Cursor(if is_dis { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
+                                }
+                                .with_overrides(cur_item_ov);
+                                let l_style: Style = style! {
+                                    Flex::Grow(FlexFactor::One)
+                                    Flex::Shrink(FlexFactor::One)
+                                    Width::Min(Length::Number(0.0))
+                                    Text::Size(Length::Number(12.0))
+                                    Text::Weight(if is_chk { FontWeight::Medium } else { FontWeight::Normal })
+                                    Text::Color(rc.get_fg())
+                                    Text::Overflow(TextOverflow::Ellipsis)
+                                }
+                                .with_overrides(label_ov);
+                                let m_style: Style = style! {
+                                    Text::Size(Length::Number(12.0))
+                                    Text::Weight(FontWeight::SemiBold)
+                                    Text::Color(rc.get_fg())
+                                };
+                                let key_owned: String = item.get_key().clone();
+                                let lbl_owned: String = item.get_label().clone();
+                                let on_toggle_row = move |_: &Event| {
+                                    if is_dis {
+                                        return;
+                                    }
+                                    let mut next: Vec<String> = checked_source.get_untracked();
+                                    if let Some(pos) =
+                                        next.iter().position(|k: &String| k == &key_owned)
+                                    {
+                                        let _: String = next.remove(pos);
+                                    } else {
+                                        next.push(key_owned.clone());
+                                    }
+                                    let _: bool = checked_source.set(next);
+                                };
+                                let mark: &str = if is_chk {
+                                    SELECTOR_GLYPH_CHECK
+                                } else {
+                                    SELECTOR_GLYPH_EMPTY
+                                };
+                                let row_node: NodeId = view! {
+                                    row {
+                                        style: r_style
+                                        role: A11yRole::ListItem
+                                        a11y_label: lbl_owned.clone()
+                                        a11y_disabled: is_dis
+                                        on_click: on_toggle_row
+                                        text {
+                                            style: l_style
+                                            { lbl_owned }
+                                        }
+                                        text {
+                                            style: m_style
+                                            { mark }
+                                        }
+                                    }
+                                };
+                                if !is_dis {
+                                    let mut h_paint: PaintStyle = r_style.get_paint();
+                                    let _: &mut PaintStyle =
+                                        h_paint.set_background(Some(rh.get_bg()));
+                                    EuvPartStyles::reapply_paint_overrides(
+                                        &mut h_paint,
+                                        cur_hover_ov,
+                                    );
+                                    hover_updates.push((row_node, h_paint));
+                                }
+                                out.push(row_node);
+                            }
+                            if out.is_empty() {
+                                let e_fg: Color = live_p.readable_foreground_with(
+                                    live_p.get_muted_foreground(),
+                                    live_p.get_card(),
+                                );
+                                let e_style: Style = style! {
+                                    Space::Padding(Edges::all(SPACE_SM))
+                                    Text::Size(Length::Number(12.0))
+                                    Text::Color(e_fg)
+                                }
+                                .with_overrides(empty_ov);
+                                out.push(view! {
+                                    text {
+                                        style: e_style
+                                        { TRANSFER_EMPTY_PANE_TEXT }
+                                    }
+                                });
+                            }
+                            out
+                        })
+                    })
+                })
+            });
+            if !hover_updates.is_empty() {
+                scene_handle.with_write(
+                    |tree: &mut SceneTree| {
+                        for (row_node, h_paint) in hover_updates.into_iter() {
                             if let Some(rn) = tree.get_node_mut(row_node) {
-                                let mut h_paint: PaintStyle = rn.style_ref().get_paint();
-                                let _: &mut PaintStyle = h_paint.set_background(Some(rh.get_bg()));
-                                EuvPartStyles::reapply_paint_overrides(&mut h_paint, cur_hover_ov);
                                 let _: &mut SceneNode = rn.set_hover_style(Some(h_paint));
                             }
-                        },
-                        (),
-                    );
-                }
-                rows.push(row_node);
-            }
-            if rows.is_empty() {
-                let e_fg: Color = live_p
-                    .readable_foreground_with(live_p.get_muted_foreground(), live_p.get_card());
-                let e_style: Style = style! {
-                    Space::Padding(Edges::all(SPACE_SM))
-                    Text::Size(Length::Number(12.0))
-                    Text::Color(e_fg)
-                }
-                .with_overrides(empty_ov);
-                rows.push(view! {
-                    text {
-                        style: e_style
-                        { TRANSFER_EMPTY_PANE_TEXT }
-                    }
-                });
+                        }
+                    },
+                    (),
+                );
             }
             rows
         };
@@ -2413,121 +2465,148 @@ impl EuvTransfer {
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
-            let targets: Vec<String> = target_keys_sig.get();
-            let checked: Vec<String> = checked_target.get();
-            let q: String = target_query.get();
-            let mut rows: Vec<NodeId> = Vec::new();
-            for item in items_tgt_list.iter() {
-                if !targets.contains(item.get_key())
-                    || !selector_matches_query(item.get_label(), &q)
-                {
-                    continue;
-                }
-                let is_chk: bool = checked.contains(item.get_key());
-                let is_dis: bool = item.get_disabled();
-                let rc: SurfaceColors = Self::row_colors(live_p, is_chk, false);
-                let rh: SurfaceColors = Self::row_colors(live_p, is_chk, true);
-                let cur_item_ov: Option<Style> = if is_chk {
-                    EuvPartStyles::combine_optional(item_ov, active_item_ov)
-                } else {
-                    item_ov
-                };
-                let cur_hover_ov: Option<Style> =
-                    EuvPartStyles::combine_optional(cur_item_ov, hover_ov);
-                let r_style: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Height::Min(Length::Number(live_g.get_control_sm()))
-                    Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-                    Flex::JustifyContent(JustifyContent::SpaceBetween)
-                    Flex::AlignItems(AlignItems::Center)
-                    Space::Gap(Length::Number(SPACE_XS))
-                    Paint::Background(rc.get_bg())
-                    Paint::Radius(Length::Number(live_g.get_radius_sm()))
-                    if is_dis { Paint::Opacity(Opacity::Number(SELECTOR_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
-                    Interact::Cursor(if is_dis { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
-                }
-                .with_overrides(cur_item_ov);
-                let l_style: Style = style! {
-                    Flex::Grow(FlexFactor::One)
-                    Flex::Shrink(FlexFactor::One)
-                    Width::Min(Length::Number(0.0))
-                    Text::Size(Length::Number(12.0))
-                    Text::Weight(if is_chk { FontWeight::Medium } else { FontWeight::Normal })
-                    Text::Color(rc.get_fg())
-                    Text::Overflow(TextOverflow::Ellipsis)
-                }
-                .with_overrides(label_ov);
-                let m_style: Style = style! {
-                    Text::Size(Length::Number(12.0))
-                    Text::Weight(FontWeight::SemiBold)
-                    Text::Color(rc.get_fg())
-                };
-                let key_owned: String = item.get_key().clone();
-                let lbl_owned: String = item.get_label().clone();
-                let on_toggle_row = move |_: &Event| {
-                    if is_dis {
-                        return;
-                    }
-                    let mut next: Vec<String> = checked_target.get_untracked();
-                    if let Some(pos) = next.iter().position(|k: &String| k == &key_owned) {
-                        let _: String = next.remove(pos);
-                    } else {
-                        next.push(key_owned.clone());
-                    }
-                    let _: bool = checked_target.set(next);
-                };
-                let mark: &str = if is_chk {
-                    SELECTOR_GLYPH_CHECK
-                } else {
-                    SELECTOR_GLYPH_EMPTY
-                };
-                let row_node: NodeId = view! {
-                    row {
-                        style: r_style
-                        role: A11yRole::ListItem
-                        a11y_label: lbl_owned.clone()
-                        a11y_disabled: is_dis
-                        on_click: on_toggle_row
-                        text {
-                            style: l_style
-                            { lbl_owned }
-                        }
-                        text {
-                            style: m_style
-                            { mark }
-                        }
-                    }
-                };
-                if !is_dis {
-                    Context::current().get_scene().with_write(
-                        |tree: &mut SceneTree| {
+            let rc_off: SurfaceColors = Self::row_colors(live_p, false, false);
+            let rh_off: SurfaceColors = Self::row_colors(live_p, false, true);
+            let rc_on: SurfaceColors = Self::row_colors(live_p, true, false);
+            let rh_on: SurfaceColors = Self::row_colors(live_p, true, true);
+            let ov_on: Option<Style> = EuvPartStyles::combine_optional(item_ov, active_item_ov);
+            let hov_off_ov: Option<Style> = EuvPartStyles::combine_optional(item_ov, hover_ov);
+            let hov_on_ov: Option<Style> = EuvPartStyles::combine_optional(ov_on, hover_ov);
+            let scene_handle: SceneHandle = Context::current().get_scene().clone();
+            let mut hover_updates: Vec<(NodeId, PaintStyle)> = Vec::new();
+            let rows: Vec<NodeId> = target_keys_sig.with_ref(|targets: &Vec<String>| {
+                let target_set: HashSet<&str> = targets.iter().map(String::as_str).collect();
+                checked_target.with_ref(|checked: &Vec<String>| {
+                    let checked_set: HashSet<&str> = checked.iter().map(String::as_str).collect();
+                    target_query.with_ref(|q: &String| {
+                        scene_handle.with_mount_batch(|| {
+                            let mut out: Vec<NodeId> = Vec::new();
+                            for item in items_tgt_list.iter() {
+                                if !target_set.contains(item.get_key().as_str())
+                                    || !selector_matches_query(item.get_label(), q)
+                                {
+                                    continue;
+                                }
+                                let is_chk: bool = checked_set.contains(item.get_key().as_str());
+                                let is_dis: bool = item.get_disabled();
+                                let rc: SurfaceColors = if is_chk { rc_on } else { rc_off };
+                                let rh: SurfaceColors = if is_chk { rh_on } else { rh_off };
+                                let cur_item_ov: Option<Style> =
+                                    if is_chk { ov_on } else { item_ov };
+                                let cur_hover_ov: Option<Style> =
+                                    if is_chk { hov_on_ov } else { hov_off_ov };
+                                let r_style: Style = style! {
+                                    Width::Size(Length::Percent(100.0))
+                                    Height::Min(Length::Number(live_g.get_control_sm()))
+                                    Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                                    Flex::JustifyContent(JustifyContent::SpaceBetween)
+                                    Flex::AlignItems(AlignItems::Center)
+                                    Space::Gap(Length::Number(SPACE_XS))
+                                    Paint::Background(rc.get_bg())
+                                    Paint::Radius(Length::Number(live_g.get_radius_sm()))
+                                    if is_dis { Paint::Opacity(Opacity::Number(SELECTOR_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
+                                    Interact::Cursor(if is_dis { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
+                                }
+                                .with_overrides(cur_item_ov);
+                                let l_style: Style = style! {
+                                    Flex::Grow(FlexFactor::One)
+                                    Flex::Shrink(FlexFactor::One)
+                                    Width::Min(Length::Number(0.0))
+                                    Text::Size(Length::Number(12.0))
+                                    Text::Weight(if is_chk { FontWeight::Medium } else { FontWeight::Normal })
+                                    Text::Color(rc.get_fg())
+                                    Text::Overflow(TextOverflow::Ellipsis)
+                                }
+                                .with_overrides(label_ov);
+                                let m_style: Style = style! {
+                                    Text::Size(Length::Number(12.0))
+                                    Text::Weight(FontWeight::SemiBold)
+                                    Text::Color(rc.get_fg())
+                                };
+                                let key_owned: String = item.get_key().clone();
+                                let lbl_owned: String = item.get_label().clone();
+                                let on_toggle_row = move |_: &Event| {
+                                    if is_dis {
+                                        return;
+                                    }
+                                    let mut next: Vec<String> = checked_target.get_untracked();
+                                    if let Some(pos) =
+                                        next.iter().position(|k: &String| k == &key_owned)
+                                    {
+                                        let _: String = next.remove(pos);
+                                    } else {
+                                        next.push(key_owned.clone());
+                                    }
+                                    let _: bool = checked_target.set(next);
+                                };
+                                let mark: &str = if is_chk {
+                                    SELECTOR_GLYPH_CHECK
+                                } else {
+                                    SELECTOR_GLYPH_EMPTY
+                                };
+                                let row_node: NodeId = view! {
+                                    row {
+                                        style: r_style
+                                        role: A11yRole::ListItem
+                                        a11y_label: lbl_owned.clone()
+                                        a11y_disabled: is_dis
+                                        on_click: on_toggle_row
+                                        text {
+                                            style: l_style
+                                            { lbl_owned }
+                                        }
+                                        text {
+                                            style: m_style
+                                            { mark }
+                                        }
+                                    }
+                                };
+                                if !is_dis {
+                                    let mut h_paint: PaintStyle = r_style.get_paint();
+                                    let _: &mut PaintStyle =
+                                        h_paint.set_background(Some(rh.get_bg()));
+                                    EuvPartStyles::reapply_paint_overrides(
+                                        &mut h_paint,
+                                        cur_hover_ov,
+                                    );
+                                    hover_updates.push((row_node, h_paint));
+                                }
+                                out.push(row_node);
+                            }
+                            if out.is_empty() {
+                                let e_fg: Color = live_p.readable_foreground_with(
+                                    live_p.get_muted_foreground(),
+                                    live_p.get_card(),
+                                );
+                                let e_style: Style = style! {
+                                    Space::Padding(Edges::all(SPACE_SM))
+                                    Text::Size(Length::Number(12.0))
+                                    Text::Color(e_fg)
+                                }
+                                .with_overrides(empty_ov);
+                                out.push(view! {
+                                    text {
+                                        style: e_style
+                                        { TRANSFER_EMPTY_PANE_TEXT }
+                                    }
+                                });
+                            }
+                            out
+                        })
+                    })
+                })
+            });
+            if !hover_updates.is_empty() {
+                scene_handle.with_write(
+                    |tree: &mut SceneTree| {
+                        for (row_node, h_paint) in hover_updates.into_iter() {
                             if let Some(rn) = tree.get_node_mut(row_node) {
-                                let mut h_paint: PaintStyle = rn.style_ref().get_paint();
-                                let _: &mut PaintStyle = h_paint.set_background(Some(rh.get_bg()));
-                                EuvPartStyles::reapply_paint_overrides(&mut h_paint, cur_hover_ov);
                                 let _: &mut SceneNode = rn.set_hover_style(Some(h_paint));
                             }
-                        },
-                        (),
-                    );
-                }
-                rows.push(row_node);
-            }
-            if rows.is_empty() {
-                let e_fg: Color = live_p
-                    .readable_foreground_with(live_p.get_muted_foreground(), live_p.get_card());
-                let e_style: Style = style! {
-                    Space::Padding(Edges::all(SPACE_SM))
-                    Text::Size(Length::Number(12.0))
-                    Text::Color(e_fg)
-                }
-                .with_overrides(empty_ov);
-                rows.push(view! {
-                    text {
-                        style: e_style
-                        { TRANSFER_EMPTY_PANE_TEXT }
-                    }
-                });
+                        }
+                    },
+                    (),
+                );
             }
             rows
         };

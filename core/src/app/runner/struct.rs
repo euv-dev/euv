@@ -539,9 +539,17 @@ pub struct App {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) last_a11y_tree: Option<A11yTree>,
+    /// Flag indicating scene or focus mutations occurred since the last accessibility sync.
+    #[get(type(copy))]
+    pub(crate) a11y_dirty: bool,
     /// Last detected host OS/browser accessibility preferences snapshot.
     #[get(type(copy))]
     pub(crate) last_a11y_prefs: A11yPreferences,
+    /// Cached steady-state hover pointer-move hit `(tree_rev, hit_node, cursor, has_move_handler)` to skip redundant hover/cursor/ancestor walks at 480Hz.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_pointer_move_cache: Option<(u64, Option<NodeId>, CursorIcon, bool)>,
     /// Node that held keyboard focus immediately before the topmost modal dialog opened, restored upon modal close.
     #[get(skip)]
     pub(crate) pre_modal_focus: Option<NodeId>,

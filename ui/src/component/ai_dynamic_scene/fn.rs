@@ -1704,16 +1704,20 @@ pub(crate) fn compile_ai_dynamic_style(spec: &AiDynamicStyle, live: ThemeTokens)
     if let Some(span) = spec.get_col_span() {
         st = st.apply(Layout::GridSpan(GridSpan::Columns(span.max(1))));
     }
-    if spec.get_top().is_some()
-        || spec.get_right().is_some()
-        || spec.get_bottom().is_some()
-        || spec.get_left().is_some()
+    let inset_top: Option<f32> = spec.get_top();
+    let inset_right: Option<f32> = spec.get_right();
+    let inset_bottom: Option<f32> = spec.get_bottom();
+    let inset_left: Option<f32> = spec.get_left();
+    if inset_top.is_some()
+        || inset_right.is_some()
+        || inset_bottom.is_some()
+        || inset_left.is_some()
     {
         st = st.apply(Space::Inset(Inset::new(
-            spec.get_top(),
-            spec.get_right(),
-            spec.get_bottom(),
-            spec.get_left(),
+            inset_top,
+            inset_right,
+            inset_bottom,
+            inset_left,
         )));
     }
     if let Some(z) = spec.get_z_index() {

@@ -40,6 +40,9 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityNodeProvider;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -53,10 +56,13 @@ import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public final class EuvActivity extends Activity {
     private static final int LAUNCH_BG_LIGHT = 0xFFFAFAFA;
@@ -932,6 +938,12 @@ public final class EuvActivity extends Activity {
         }
     }
 
+    public void notifyA11yTreeUpdated() {
+        if (canvasView != null) {
+            canvasView.notifyA11yTreeUpdated();
+        }
+    }
+
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
@@ -1050,6 +1062,269 @@ public final class EuvActivity extends Activity {
         private double accumBlitMs = 0.0;
         private double maxRenderMs = 0.0;
         private long droppedFrames = 0;
+        private EuvA11yNodeProvider a11yProvider = null;
+
+        @Override
+        public AccessibilityNodeProvider getAccessibilityNodeProvider() {
+            if (a11yProvider == null) {
+                a11yProvider = new EuvA11yNodeProvider(this);
+            }
+            return a11yProvider;
+        }
+
+        void notifyA11yTreeUpdated() {
+            if (a11yProvider != null) {
+                a11yProvider.invalidateCache();
+            }
+            sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+        }
+
+        void dispatchA11yTapLogical(final float logicalX, final float logicalY) {
+            renderHandler.post(() -> {
+                if (destroyed || handle == 0) {
+                    return;
+                }
+                EuvNativeBridge.nativeTouchDown(handle, 0, logicalX, logicalY);
+                EuvNativeBridge.nativeTouchUp(handle, 0, logicalX, logicalY);
+                scheduleNextFrameOnRenderThread(false);
+            });
+        }
+
+        private static final class EuvA11yVirtualNode {
+            final String label;
+            final String value;
+            final String hint;
+            final String nativeRole;
+            final float x;
+            final float y;
+            final float width;
+            final float height;
+            final boolean disabled;
+            final boolean selected;
+
+            EuvA11yVirtualNode(
+                String label,
+                String value,
+                String hint,
+                String nativeRole,
+                float x,
+                float y,
+                float width,
+                float height,
+                boolean disabled,
+                boolean selected
+            ) {
+                this.label = label;
+                this.value = value;
+                this.hint = hint;
+                this.nativeRole = nativeRole;
+                this.x = x;
+                this.y = y;
+                this.width = width;
+                this.height = height;
+                this.disabled = disabled;
+                this.selected = selected;
+            }
+        }
+
+        private static final class EuvA11yNodeProvider extends AccessibilityNodeProvider {
+            private final EuvCanvasView hostView;
+            private String cachedJson = null;
+            private List<EuvA11yVirtualNode> cachedNodes = new ArrayList<>();
+            private int focusedVirtualId = View.NO_ID;
+
+            EuvA11yNodeProvider(EuvCanvasView hostView) {
+                this.hostView = hostView;
+            }
+
+            synchronized void invalidateCache() {
+                cachedJson = null;
+            }
+
+            private synchronized List<EuvA11yVirtualNode> currentNodes() {
+                String raw = EuvNativeBridge.getLatestA11yTreeJson();
+                if (raw == null) {
+                    raw = "";
+                }
+                if (raw.equals(cachedJson)) {
+                    return cachedNodes;
+                }
+                List<EuvA11yVirtualNode> parsed = new ArrayList<>();
+                if (!raw.isEmpty()) {
+                    try {
+                        JSONObject root = new JSONObject(raw);
+                        JSONArray arr = root.optJSONArray("nodes");
+                        if (arr != null) {
+                            for (int i = 0; i < arr.length(); i++) {
+                                JSONObject item = arr.optJSONObject(i);
+                                if (item == null) {
+                                    continue;
+                                }
+                                String lbl = item.optString("label", "");
+                                String val = item.optString("value", "");
+                                if (lbl.isEmpty() && val.isEmpty()) {
+                                    continue;
+                                }
+                                String hint = item.optString("hint", "");
+                                String role = item.optString("native_role", "");
+                                JSONArray bounds = item.optJSONArray("bounds");
+                                float bx = 0.0f;
+                                float by = 0.0f;
+                                float bw = 0.0f;
+                                float bh = 0.0f;
+                                if (bounds != null && bounds.length() >= 4) {
+                                    bx = (float) bounds.optDouble(0, 0.0);
+                                    by = (float) bounds.optDouble(1, 0.0);
+                                    bw = (float) bounds.optDouble(2, 0.0);
+                                    bh = (float) bounds.optDouble(3, 0.0);
+                                }
+                                boolean disabled = item.optBoolean("disabled", false);
+                                boolean selected = item.optBoolean("selected", false);
+                                parsed.add(new EuvA11yVirtualNode(
+                                    lbl, val, hint, role, bx, by, bw, bh, disabled, selected
+                                ));
+                            }
+                        }
+                    } catch (Throwable err) {
+                        Log.w("euv-a11y", "Failed to parse latestA11yTreeJson: " + err.getMessage());
+                    }
+                }
+                cachedJson = raw;
+                cachedNodes = parsed;
+                return cachedNodes;
+            }
+
+            private static String resolveAndroidClassName(String nativeRole) {
+                if (nativeRole == null) {
+                    return "android.view.View";
+                }
+                if (nativeRole.contains("Button")) {
+                    return "android.widget.Button";
+                }
+                if (nativeRole.contains("CheckBox") || nativeRole.contains("Switch")) {
+                    return "android.widget.CheckBox";
+                }
+                if (nativeRole.contains("EditText") || nativeRole.contains("TextField")) {
+                    return "android.widget.EditText";
+                }
+                if (nativeRole.contains("SeekBar") || nativeRole.contains("Adjustable")) {
+                    return "android.widget.SeekBar";
+                }
+                if (nativeRole.contains("Text") || nativeRole.contains("Header")) {
+                    return "android.widget.TextView";
+                }
+                if (nativeRole.contains("Image")) {
+                    return "android.widget.ImageView";
+                }
+                return "android.view.View";
+            }
+
+            @Override
+            public AccessibilityNodeInfo createAccessibilityNodeInfo(int virtualViewId) {
+                List<EuvA11yVirtualNode> nodes = currentNodes();
+                if (virtualViewId == AccessibilityNodeProvider.HOST_VIEW_ID) {
+                    AccessibilityNodeInfo info = AccessibilityNodeInfo.obtain(hostView);
+                    hostView.onInitializeAccessibilityNodeInfo(info);
+                    info.setVisibleToUser(true);
+                    for (int i = 0; i < nodes.size(); i++) {
+                        info.addChild(hostView, i);
+                    }
+                    return info;
+                }
+                if (virtualViewId < 0 || virtualViewId >= nodes.size()) {
+                    return null;
+                }
+                EuvA11yVirtualNode node = nodes.get(virtualViewId);
+                AccessibilityNodeInfo info = AccessibilityNodeInfo.obtain(hostView, virtualViewId);
+                info.setPackageName(hostView.getContext().getPackageName());
+                info.setParent(hostView);
+                info.setSource(hostView, virtualViewId);
+                String className = resolveAndroidClassName(node.nativeRole);
+                info.setClassName(className);
+                String primaryText = !node.label.isEmpty() ? node.label : node.value;
+                info.setContentDescription(primaryText);
+                if (!node.value.isEmpty()) {
+                    info.setText(node.value);
+                } else {
+                    info.setText(primaryText);
+                }
+                if (Build.VERSION.SDK_INT >= 26 && !node.hint.isEmpty()) {
+                    info.setHintText(node.hint);
+                }
+                float density = hostView.displayDensity > 0.0f ? hostView.displayDensity : 1.0f;
+                int left = Math.round(node.x * density);
+                int top = Math.round(node.y * density);
+                int right = Math.round((node.x + Math.max(node.width, 1.0f)) * density);
+                int bottom = Math.round((node.y + Math.max(node.height, 1.0f)) * density);
+                Rect parentRect = new Rect(left, top, right, bottom);
+                info.setBoundsInParent(parentRect);
+                int[] loc = new int[2];
+                hostView.getLocationOnScreen(loc);
+                Rect screenRect = new Rect(
+                    loc[0] + left,
+                    loc[1] + top,
+                    loc[0] + right,
+                    loc[1] + bottom
+                );
+                info.setBoundsInScreen(screenRect);
+                boolean interactive = "android.widget.Button".equals(className)
+                    || "android.widget.CheckBox".equals(className)
+                    || "android.widget.EditText".equals(className)
+                    || "android.widget.SeekBar".equals(className);
+                info.setEnabled(!node.disabled);
+                info.setSelected(node.selected);
+                info.setFocusable(true);
+                info.setVisibleToUser(true);
+                info.setClickable(interactive && !node.disabled);
+                info.setAccessibilityFocused(focusedVirtualId == virtualViewId);
+                if (focusedVirtualId == virtualViewId) {
+                    info.addAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS);
+                } else {
+                    info.addAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
+                }
+                if (interactive && !node.disabled) {
+                    info.addAction(AccessibilityNodeInfo.ACTION_CLICK);
+                }
+                return info;
+            }
+
+            @Override
+            public boolean performAction(int virtualViewId, int action, Bundle arguments) {
+                if (virtualViewId == AccessibilityNodeProvider.HOST_VIEW_ID) {
+                    return hostView.performAccessibilityAction(action, arguments);
+                }
+                List<EuvA11yVirtualNode> nodes = currentNodes();
+                if (virtualViewId < 0 || virtualViewId >= nodes.size()) {
+                    return false;
+                }
+                EuvA11yVirtualNode node = nodes.get(virtualViewId);
+                if (action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS) {
+                    focusedVirtualId = virtualViewId;
+                    AccessibilityEvent ev = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED);
+                    ev.setPackageName(hostView.getContext().getPackageName());
+                    ev.setSource(hostView, virtualViewId);
+                    hostView.getParent().requestSendAccessibilityEvent(hostView, ev);
+                    return true;
+                }
+                if (action == AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS) {
+                    if (focusedVirtualId == virtualViewId) {
+                        focusedVirtualId = View.NO_ID;
+                    }
+                    AccessibilityEvent ev = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED);
+                    ev.setPackageName(hostView.getContext().getPackageName());
+                    ev.setSource(hostView, virtualViewId);
+                    hostView.getParent().requestSendAccessibilityEvent(hostView, ev);
+                    return true;
+                }
+                if (action == AccessibilityNodeInfo.ACTION_CLICK && !node.disabled) {
+                    float cx = node.x + (node.width * 0.5f);
+                    float cy = node.y + (node.height * 0.5f);
+                    hostView.dispatchA11yTapLogical(cx, cy);
+                    return true;
+                }
+                return false;
+            }
+        }
 
         boolean isPumpActive() {
             return pumpActive;

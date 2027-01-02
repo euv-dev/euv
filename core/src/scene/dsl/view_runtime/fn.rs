@@ -23,12 +23,10 @@ pub(crate) fn mount_view_default() -> NodeId {
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 pub(crate) fn mount_view(style: Style) -> NodeId {
-    with_current_context(|context: &Context| {
-        context.get_scene().with_write(
-            |tree: &mut SceneTree| tree.create_view(style),
-            NodeId::default(),
-        )
-    })
+    with_active_scene_write(
+        |tree: &mut SceneTree| tree.create_view(style),
+        NodeId::default(),
+    )
 }
 
 /// Mounts a horizontal `row` flex container with default style in one monomorphic call.
@@ -242,13 +240,26 @@ pub(crate) fn mount_plain_text_str(content: &str) -> NodeId {
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 pub(crate) fn mount_text_str(content: &str, style: Style) -> NodeId {
-    let owned_text: String = content.to_string();
-    with_current_context(|context: &Context| {
-        context.get_scene().with_write(
-            |tree: &mut SceneTree| tree.create_text(owned_text, style),
-            NodeId::default(),
-        )
-    })
+    mount_text_owned(content.to_string(), style)
+}
+
+/// Mounts a static `text` node with `style` consuming an already-owned `String` without cloning.
+///
+/// # Arguments
+///
+/// - `String` - Owned UTF-8 text content.
+/// - `Style` - Text style.
+///
+/// # Returns
+///
+/// - `NodeId` - Created text node handle.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
+pub(crate) fn mount_text_owned(content: String, style: Style) -> NodeId {
+    with_active_scene_write(
+        |tree: &mut SceneTree| tree.create_text(content, style),
+        NodeId::default(),
+    )
 }
 
 /// Mounts an `input` leaf node from `state` and `style` in one monomorphic call.
@@ -264,12 +275,10 @@ pub(crate) fn mount_text_str(content: &str, style: Style) -> NodeId {
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 pub(crate) fn mount_input_node(state: InputNodeState, style: Style) -> NodeId {
-    with_current_context(|context: &Context| {
-        context.get_scene().with_write(
-            |tree: &mut SceneTree| tree.create_input(state, style),
-            NodeId::default(),
-        )
-    })
+    with_active_scene_write(
+        |tree: &mut SceneTree| tree.create_input(state, style),
+        NodeId::default(),
+    )
 }
 
 /// Mounts an `image` leaf node from `buffer` and `style` in one monomorphic call.
@@ -285,12 +294,10 @@ pub(crate) fn mount_input_node(state: InputNodeState, style: Style) -> NodeId {
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 pub(crate) fn mount_image_node(buffer: ImageBuffer, style: Style) -> NodeId {
-    with_current_context(|context: &Context| {
-        context.get_scene().with_write(
-            |tree: &mut SceneTree| tree.create_image(buffer, style),
-            NodeId::default(),
-        )
-    })
+    with_active_scene_write(
+        |tree: &mut SceneTree| tree.create_image(buffer, style),
+        NodeId::default(),
+    )
 }
 
 /// Mounts a `canvas` leaf node with `style`, `caching`, and `painter` in one monomorphic call.
@@ -311,12 +318,10 @@ pub(crate) fn mount_canvas_node(
     caching: CanvasCaching,
     painter: CanvasDrawCallback,
 ) -> NodeId {
-    with_current_context(|context: &Context| {
-        context.get_scene().with_write(
-            |tree: &mut SceneTree| tree.create_canvas_with_caching(style, caching, painter),
-            NodeId::default(),
-        )
-    })
+    with_active_scene_write(
+        |tree: &mut SceneTree| tree.create_canvas_with_caching(style, caching, painter),
+        NodeId::default(),
+    )
 }
 
 /// Mounts a `slot` dynamic component slot in one monomorphic call.
@@ -406,14 +411,12 @@ pub(crate) fn mount_slot_fallback_column() -> NodeId {
 /// - `NodeId` - Child node handle to attach.
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 pub(crate) fn append_view_child(parent: NodeId, child: NodeId) {
-    with_current_context(|context: &Context| {
-        context.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                tree.append_child(parent, child);
-            },
-            (),
-        );
-    });
+    with_active_scene_write(
+        |tree: &mut SceneTree| {
+            tree.append_child(parent, child);
+        },
+        (),
+    );
 }
 
 /// Appends a slice of `children` to `parent` in one monomorphic call.
@@ -427,14 +430,12 @@ pub(crate) fn append_view_children(parent: NodeId, children: &[NodeId]) {
     if children.is_empty() {
         return;
     }
-    with_current_context(|context: &Context| {
-        context.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                tree.append_children(parent, children);
-            },
-            (),
-        );
-    });
+    with_active_scene_write(
+        |tree: &mut SceneTree| {
+            tree.append_children(parent, children);
+        },
+        (),
+    );
 }
 
 /// Mounts every item in `items` and appends the resulting slice to `parent`.
@@ -448,8 +449,10 @@ where
     Iter: IntoIterator<Item = Item>,
     Item: Component,
 {
-    let mounted: Vec<NodeId> = items.into_iter().map(Component::mount).collect();
-    append_view_children(parent, &mounted);
+    for item in items {
+        let child: NodeId = Component::mount(item);
+        append_view_child(parent, child);
+    }
 }
 
 /// Mounts every item in `items` and appends the resulting `NodeId`s into `batch`.
@@ -510,21 +513,19 @@ where
 /// - `EventHandler` - Click callback handler.
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 pub(crate) fn bind_node_on_click(node: NodeId, handler: EventHandler) {
-    with_current_context(|context: &Context| {
-        context.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                if let Some(scene_node) = tree.get_node_mut(node) {
-                    scene_node.get_mut_handlers().set_on_click(Some(handler));
-                    scene_node.get_mut_interaction().set_focusable(true);
-                    let paint: &mut PaintStyle = scene_node.get_mut_style().get_mut_paint();
-                    if paint.get_cursor() == CursorIcon::Default {
-                        paint.set_cursor(CursorIcon::Pointer);
-                    }
+    with_active_scene_write(
+        |tree: &mut SceneTree| {
+            if let Some(scene_node) = tree.get_node_mut(node) {
+                scene_node.get_mut_handlers().set_on_click(Some(handler));
+                scene_node.get_mut_interaction().set_focusable(true);
+                let paint: &mut PaintStyle = scene_node.get_mut_style().get_mut_paint();
+                if paint.get_cursor() == CursorIcon::Default {
+                    paint.set_cursor(CursorIcon::Pointer);
                 }
-            },
-            (),
-        );
-    });
+            }
+        },
+        (),
+    );
 }
 
 /// Appends a single child `NodeId` to `parent` and returns `parent` for zero-local expression chaining.
@@ -617,74 +618,72 @@ pub(crate) fn apply_node_init_patch(node: NodeId, patch: NodeInitPatch) {
         on_blur,
         a11y,
     } = patch;
-    with_current_context(|context: &Context| {
-        context.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                let Some(scene_node) = tree.get_node_mut(node) else {
-                    return;
-                };
-                if let Some(is_focusable) = focusable {
-                    scene_node.get_mut_interaction().set_focusable(is_focusable);
+    with_active_scene_write(
+        |tree: &mut SceneTree| {
+            let Some(scene_node) = tree.get_node_mut(node) else {
+                return;
+            };
+            if let Some(is_focusable) = focusable {
+                scene_node.get_mut_interaction().set_focusable(is_focusable);
+            }
+            if let Some(handler) = on_click {
+                scene_node.get_mut_handlers().set_on_click(Some(handler));
+                scene_node.get_mut_interaction().set_focusable(true);
+                let paint: &mut PaintStyle = scene_node.get_mut_style().get_mut_paint();
+                if paint.get_cursor() == CursorIcon::Default {
+                    paint.set_cursor(CursorIcon::Pointer);
                 }
-                if let Some(handler) = on_click {
-                    scene_node.get_mut_handlers().set_on_click(Some(handler));
-                    scene_node.get_mut_interaction().set_focusable(true);
-                    let paint: &mut PaintStyle = scene_node.get_mut_style().get_mut_paint();
-                    if paint.get_cursor() == CursorIcon::Default {
-                        paint.set_cursor(CursorIcon::Pointer);
-                    }
+            }
+            if let Some(handler) = on_change {
+                scene_node.get_mut_handlers().set_on_change(Some(handler));
+            }
+            if let Some(handler) = on_scroll {
+                scene_node.get_mut_handlers().set_on_scroll(Some(handler));
+            }
+            if let Some(handler) = on_pointer_down {
+                scene_node
+                    .get_mut_handlers()
+                    .set_on_pointer_down(Some(handler));
+                let paint: &mut PaintStyle = scene_node.get_mut_style().get_mut_paint();
+                if paint.get_cursor() == CursorIcon::Default {
+                    paint.set_cursor(CursorIcon::Pointer);
                 }
-                if let Some(handler) = on_change {
-                    scene_node.get_mut_handlers().set_on_change(Some(handler));
-                }
-                if let Some(handler) = on_scroll {
-                    scene_node.get_mut_handlers().set_on_scroll(Some(handler));
-                }
-                if let Some(handler) = on_pointer_down {
-                    scene_node
-                        .get_mut_handlers()
-                        .set_on_pointer_down(Some(handler));
-                    let paint: &mut PaintStyle = scene_node.get_mut_style().get_mut_paint();
-                    if paint.get_cursor() == CursorIcon::Default {
-                        paint.set_cursor(CursorIcon::Pointer);
-                    }
-                }
-                if let Some(handler) = on_pointer_move {
-                    scene_node
-                        .get_mut_handlers()
-                        .set_on_pointer_move(Some(handler));
-                }
-                if let Some(handler) = on_pointer_up {
-                    scene_node
-                        .get_mut_handlers()
-                        .set_on_pointer_up(Some(handler));
-                }
-                if let Some(handler) = on_pointer_enter {
-                    scene_node
-                        .get_mut_handlers()
-                        .set_on_pointer_enter(Some(handler));
-                }
-                if let Some(handler) = on_pointer_leave {
-                    scene_node
-                        .get_mut_handlers()
-                        .set_on_pointer_leave(Some(handler));
-                }
-                if let Some(handler) = on_key_down {
-                    scene_node.get_mut_handlers().set_on_key_down(Some(handler));
-                    scene_node.get_mut_interaction().set_focusable(true);
-                }
-                if let Some(handler) = on_focus {
-                    scene_node.get_mut_handlers().set_on_focus(Some(handler));
-                    scene_node.get_mut_interaction().set_focusable(true);
-                }
-                if let Some(handler) = on_blur {
-                    scene_node.get_mut_handlers().set_on_blur(Some(handler));
-                }
-                if let Some(props) = a11y {
-                    scene_node.set_a11y(Some(props));
-                }
-            },
-            (),
-        );
-    });
+            }
+            if let Some(handler) = on_pointer_move {
+                scene_node
+                    .get_mut_handlers()
+                    .set_on_pointer_move(Some(handler));
+            }
+            if let Some(handler) = on_pointer_up {
+                scene_node
+                    .get_mut_handlers()
+                    .set_on_pointer_up(Some(handler));
+            }
+            if let Some(handler) = on_pointer_enter {
+                scene_node
+                    .get_mut_handlers()
+                    .set_on_pointer_enter(Some(handler));
+            }
+            if let Some(handler) = on_pointer_leave {
+                scene_node
+                    .get_mut_handlers()
+                    .set_on_pointer_leave(Some(handler));
+            }
+            if let Some(handler) = on_key_down {
+                scene_node.get_mut_handlers().set_on_key_down(Some(handler));
+                scene_node.get_mut_interaction().set_focusable(true);
+            }
+            if let Some(handler) = on_focus {
+                scene_node.get_mut_handlers().set_on_focus(Some(handler));
+                scene_node.get_mut_interaction().set_focusable(true);
+            }
+            if let Some(handler) = on_blur {
+                scene_node.get_mut_handlers().set_on_blur(Some(handler));
+            }
+            if let Some(props) = a11y {
+                scene_node.set_a11y(Some(props));
+            }
+        },
+        (),
+    );
 }

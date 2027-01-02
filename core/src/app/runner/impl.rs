@@ -461,7 +461,9 @@ impl App {
             guest_http_handler: None,
             guest_updater_handler: None,
             last_a11y_tree: None,
+            a11y_dirty: true,
             last_a11y_prefs: A11yPreferences::default(),
+            last_pointer_move_cache: None,
             pre_modal_focus: None,
             last_active_modal: None,
         })
@@ -1831,6 +1833,7 @@ impl App {
                         tree,
                         self.get_layout_engine().hit_test(tree, fling_pos),
                         fling_vel,
+                        Some(fling_pos),
                     )
                 },
                 None,
@@ -1853,6 +1856,7 @@ impl App {
                         tree,
                         self.get_layout_engine().hit_test(tree, smooth_pos),
                         smooth_pending,
+                        Some(smooth_pos),
                     )
                 },
                 None,
@@ -3370,11 +3374,14 @@ impl App {
             old();
         }
         let ctx: Context = self.get_context().clone();
+        let mount_scene: SceneHandle = self.get_scene().clone();
         let (owner_tag, cleanup_opt, root_child): CoreScopedMountOutput<NodeId> =
             core_run_in_mount_scope(|| {
                 with_context(ctx, || {
-                    let component: CodeValue = builder();
-                    component.mount()
+                    mount_scene.with_mount_batch(|| {
+                        let component: CodeValue = builder();
+                        component.mount()
+                    })
                 })
             });
         {
@@ -3388,7 +3395,7 @@ impl App {
         }
         let scene: SceneHandle = self.get_scene().clone();
         let root: NodeId = scene.with_read(SceneTree::get_root, NodeId::default());
-        scene.replace_children_safe(root, vec![root_child]);
+        scene.replace_children_safe(root, &[root_child]);
         scene.activate_subtree(root_child);
         self.set_pending_full_damage(FullRedrawReason::Forced);
         root_child
@@ -3730,6 +3737,7 @@ impl App {
                 platform.announce_accessibility(wid, ann);
             }
         }
+        self.set_a11y_dirty(false);
         diff
     }
 
@@ -3834,9 +3842,20 @@ impl App {
     /// - `Option<NodeId>` - Topmost visible modal dialog container node, if any.
     #[must_use]
     fn find_active_modal_root(tree: &SceneTree) -> Option<NodeId> {
-        let mut stack: Vec<NodeId> = vec![tree.get_root()];
+        let mut inline_stack: [NodeId; 64] = [NodeId::default(); 64];
+        let mut inline_len: usize = 1;
+        inline_stack[0] = tree.get_root();
+        let mut heap_stack: Vec<NodeId> = Vec::new();
         let mut topmost: Option<NodeId> = None;
-        while let Some(nid) = stack.pop() {
+        loop {
+            let nid: NodeId = if let Some(h_id) = heap_stack.pop() {
+                h_id
+            } else if inline_len > 0 {
+                inline_len -= 1;
+                inline_stack[inline_len]
+            } else {
+                break;
+            };
             let Some(node) = tree.get_node(nid) else {
                 continue;
             };
@@ -3849,9 +3868,15 @@ impl App {
             if node.a11y_props_ref().is_some_and(A11yProps::get_modal) {
                 topmost = Some(nid);
             }
-            let children: Vec<NodeId> = tree.children_iter(nid).collect();
-            for child_id in children.into_iter().rev() {
-                stack.push(child_id);
+            let mut cur_child: Option<NodeId> = tree.last_child(nid);
+            while let Some(child_id) = cur_child {
+                if heap_stack.is_empty() && inline_len < inline_stack.len() {
+                    inline_stack[inline_len] = child_id;
+                    inline_len += 1;
+                } else {
+                    heap_stack.push(child_id);
+                }
+                cur_child = tree.prev_sibling(child_id);
             }
         }
         topmost
@@ -4266,7 +4291,11 @@ impl App {
             }
         }
         self.get_mut_input_state().ingest(&event);
-        if !matches!(event, WindowEvent::System(_)) {
+        let has_guest_attached: bool = {
+            let Self { guest_hot_swap, .. } = self;
+            guest_hot_swap.is_some()
+        };
+        if has_guest_attached && !matches!(event, WindowEvent::System(_)) {
             self.forward_guest_event(GuestHostEvent::Window(event.clone()));
         }
         let guest_active: bool = self.is_guest_hot_swap_active();
@@ -5981,31 +6010,36 @@ impl App {
                     } else {
                         DIRTY_RECT_FULL_FRAME_THRESHOLD
                     };
-                    for &nid in tree.portal_nodes() {
-                        if let Some(p_node) = tree.get_node(nid)
-                            && tree.is_node_visible(nid)
-                            && Self::portal_needs_backdrop_damage(tree, nid, p_node)
-                        {
-                            let bounds: Rect = tree
-                                .node_screen_bounds(nid)
-                                .unwrap_or_else(|| p_node.get_layout_box().get_bounds());
-                            if bounds.get_width() > 0.0 && bounds.get_height() > 0.0 {
-                                let blur_radius: f32 = tree.backdrop_blur_radius(nid);
-                                let portal_dirty: bool =
-                                    p_node.get_dirty().get_bits() != DIRTY_NONE;
-                                let is_new_or_moved: bool = !frame_arena.visible_portals.iter().any(
-                                    |existing: &PortalBackdropRegion| {
-                                        existing.get_bounds() == bounds
-                                            && existing.get_blur_radius().to_bits()
-                                                == blur_radius.to_bits()
-                                    },
-                                );
-                                if is_new_or_moved {
-                                    frame_arena.visible_portals.push(PortalBackdropRegion::new(
-                                        bounds,
-                                        blur_radius,
-                                        portal_dirty,
-                                    ));
+                    if !tree.portal_nodes().is_empty() {
+                        for &nid in tree.portal_nodes() {
+                            if let Some(p_node) = tree.get_node(nid)
+                                && tree.is_node_visible(nid)
+                                && Self::portal_needs_backdrop_damage(tree, nid, p_node)
+                            {
+                                let bounds: Rect = tree
+                                    .node_screen_bounds(nid)
+                                    .unwrap_or_else(|| p_node.get_layout_box().get_bounds());
+                                if bounds.get_width() > 0.0 && bounds.get_height() > 0.0 {
+                                    let blur_radius: f32 = tree.backdrop_blur_radius(nid);
+                                    let portal_dirty: bool =
+                                        p_node.get_dirty().get_bits() != DIRTY_NONE;
+                                    let is_new_or_moved: bool = !frame_arena
+                                        .visible_portals
+                                        .iter()
+                                        .any(|existing: &PortalBackdropRegion| {
+                                            existing.get_bounds() == bounds
+                                                && existing.get_blur_radius().to_bits()
+                                                    == blur_radius.to_bits()
+                                        });
+                                    if is_new_or_moved {
+                                        frame_arena.visible_portals.push(
+                                            PortalBackdropRegion::new(
+                                                bounds,
+                                                blur_radius,
+                                                portal_dirty,
+                                            ),
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -6281,26 +6315,61 @@ impl App {
         self.set_last_native_text_metrics(use_native_text_metrics);
         self.set_pending_damage(DamageRegion::default());
         self.set_pending_full_redraw_reason(FullRedrawReason::None);
-        let (has_prev_a11y, prev_focus_id): (bool, Option<NodeId>) = {
-            let Self { last_a11y_tree, .. } = self;
-            (
-                last_a11y_tree.is_some(),
-                last_a11y_tree.as_ref().and_then(A11yTree::focused_node),
-            )
+        let (cur_focus_id, post_rev, has_portals): (Option<NodeId>, u64, bool) =
+            self.get_scene().with_read(
+                |tree: &SceneTree| {
+                    (
+                        tree.get_focus().focused_node(),
+                        tree.get_revision(),
+                        !tree.portal_nodes().is_empty(),
+                    )
+                },
+                (None, scene_rev, false),
+            );
+        let had_active_modal: bool = {
+            let Self {
+                last_active_modal, ..
+            } = self;
+            last_active_modal.is_some()
         };
-        let cur_focus_id: Option<NodeId> = self
-            .get_scene()
-            .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None);
-        let a11y_needs_sync: bool = !has_prev_a11y
-            || prev_rendered_rev != scene_rev
-            || prev_focus_id != cur_focus_id
-            || !self.get_services().get_announcements().is_empty();
-        if a11y_needs_sync {
-            let _: A11yTreeDiff = self.sync_accessibility_to_platform();
+        if has_portals || had_active_modal {
+            self.sync_modal_focus_restoration();
         }
-        let post_rev: u64 = self
-            .get_scene()
-            .with_read(SceneTree::get_revision, scene_rev);
+        let a11y_active: bool = {
+            let Self { platform, .. } = self;
+            platform.a11y_consumer_active()
+        } || self.get_last_a11y_prefs().get_screen_reader_active();
+        let has_announcements: bool = !self.get_services().get_announcements().is_empty();
+        if a11y_active {
+            let (has_prev_a11y, prev_focus_id): (bool, Option<NodeId>) = {
+                let Self { last_a11y_tree, .. } = self;
+                (
+                    last_a11y_tree.is_some(),
+                    last_a11y_tree.as_ref().and_then(A11yTree::focused_node),
+                )
+            };
+            let a11y_needs_sync: bool = !has_prev_a11y
+                || self.get_a11y_dirty()
+                || prev_rendered_rev != scene_rev
+                || prev_focus_id != cur_focus_id
+                || has_announcements;
+            if a11y_needs_sync {
+                let _: A11yTreeDiff = self.sync_accessibility_to_platform();
+            }
+        } else {
+            if prev_rendered_rev != scene_rev {
+                self.set_a11y_dirty(true);
+            }
+            if has_announcements {
+                let queued: Vec<A11yAnnouncement> =
+                    self.get_mut_services().drain_a11y_announcements();
+                let wid: WindowId = self.get_window_state().get_id();
+                let Self { platform, .. } = self;
+                for ann in queued.iter() {
+                    platform.announce_accessibility(wid, ann);
+                }
+            }
+        }
         if post_rev != scene_rev {
             notify_frame_needed();
         }
@@ -7614,8 +7683,24 @@ impl App {
         locked: Option<NodeId>,
         max_pending: f32,
     ) {
-        let cur_pending: Point = self.get_smooth_scroll_pending();
-        let cur_vel: Point = self.get_smooth_scroll_velocity();
+        let prev_target: Option<NodeId> = {
+            let Self {
+                smooth_scroll_target,
+                ..
+            } = self;
+            *smooth_scroll_target
+        };
+        let target_changed: bool = locked != prev_target;
+        let cur_pending: Point = if target_changed {
+            Point::default()
+        } else {
+            self.get_smooth_scroll_pending()
+        };
+        let cur_vel: Point = if target_changed {
+            Point::default()
+        } else {
+            self.get_smooth_scroll_velocity()
+        };
         let (base_x, keep_vx): (f32, f32) = if cur_pending.get_x() * delta.get_x() < 0.0 {
             (0.0, 0.0)
         } else {
@@ -7977,6 +8062,7 @@ impl App {
     /// - `Option<NodeId>` - Live starting hit node inside the overlay.
     /// - `NodeId` - Active vertical scroll target.
     /// - `f32` - Horizontal scroll delta to dispatch alongside vertical drag.
+    /// - `Point` - Logical pointer position for bounds-checked horizontal target resolution.
     ///
     /// # Returns
     ///
@@ -7987,6 +8073,7 @@ impl App {
         live_start: Option<NodeId>,
         vertical_target: NodeId,
         dx: f32,
+        pointer_pos: Point,
     ) -> NodeId {
         if dx.abs() <= SCROLL_DELTA_EPS {
             return vertical_target;
@@ -7999,7 +8086,7 @@ impl App {
         if target_has_x {
             return vertical_target;
         }
-        find_scroll_chain_target(tree, live_start, Point::new(dx, 0.0))
+        find_scroll_chain_target(tree, live_start, Point::new(dx, 0.0), Some(pointer_pos))
             .filter(|&hid: &NodeId| Self::has_ancestor(tree, Some(hid), vertical_target))
             .unwrap_or(vertical_target)
     }
@@ -8961,6 +9048,7 @@ impl App {
                                         live_start,
                                         vertical_target,
                                         dispatch_dx,
+                                        pos,
                                     )
                                 } else {
                                     vertical_target
@@ -9144,6 +9232,7 @@ impl App {
                                                             live_start,
                                                             scroll_node,
                                                             init_dx,
+                                                            pos,
                                                         )
                                                     },
                                                     scroll_node,
@@ -9287,6 +9376,7 @@ impl App {
                                         tree,
                                         Some(hit_id),
                                         Point::new(-total_dx, -total_dy),
+                                        Some(pos),
                                     )
                                 },
                                 None,
@@ -9375,6 +9465,7 @@ impl App {
                 scene,
                 frame_arena,
                 layout_engine,
+                last_pointer_move_cache,
                 ..
             } = self;
             frame_arena.callbacks.clear();
@@ -9571,6 +9662,20 @@ impl App {
                     } else {
                         None
                     };
+                    let cur_rev: u64 = tree.get_revision();
+                    if !is_touch
+                        && !is_scrollbar_gesture
+                        && pressed_opt.is_none()
+                        && in_viewport
+                        && let Some((cached_rev, cached_hit, cached_cursor, has_move)) =
+                            *last_pointer_move_cache
+                        && cached_rev == cur_rev
+                        && cached_hit == hit
+                        && !has_move
+                        && tree.get_focus().hovered_node() == hit
+                    {
+                        return cached_cursor;
+                    }
                     if is_scrollbar_gesture || (!is_touch && !in_viewport) {
                         Self::sync_hover_chain(tree, None, show_desktop_scrollbar, out);
                     } else if !is_touch && pressed_opt.is_none() {
@@ -9593,6 +9698,7 @@ impl App {
                     {
                         out.push((span_height, Event::new(pid, EventKind::PointerMove(pos))));
                     }
+                    let mut found_move_handler: bool = false;
                     if !is_touch {
                         let mut move_walk: Option<NodeId> = hit;
                         let move_event_kind: EventKind = EventKind::PointerMove(pos);
@@ -9604,6 +9710,7 @@ impl App {
                                 && let Some(handler) =
                                     node.get_handlers().handler_for(&move_event_kind)
                             {
+                                found_move_handler = true;
                                 out.push((
                                     handler,
                                     Event::new(curr_id, EventKind::PointerMove(pos)),
@@ -9614,6 +9721,16 @@ impl App {
                             }
                             move_walk = node.parent_id();
                         }
+                    }
+                    if !is_touch && !is_scrollbar_gesture && pressed_opt.is_none() && in_viewport {
+                        *last_pointer_move_cache = Some((
+                            tree.get_revision(),
+                            hit,
+                            resolved_cursor,
+                            found_move_handler,
+                        ));
+                    } else {
+                        *last_pointer_move_cache = None;
                     }
                     resolved_cursor
                 },
@@ -10997,11 +11114,12 @@ impl App {
                     |tree: &SceneTree| {
                         let hit: Option<NodeId> = self.get_layout_engine().hit_test(tree, pos);
                         let can_scroll_v: bool =
-                            find_scroll_chain_target(tree, hit, Point::new(0.0, sy)).is_some();
+                            find_scroll_chain_target(tree, hit, Point::new(0.0, sy), Some(pos))
+                                .is_some();
                         let is_h_only: bool = if sx.abs() >= sy.abs()
                             || (!can_scroll_v && sx.abs() >= sy.abs() * 0.45)
                         {
-                            find_scroll_chain_target(tree, hit, Point::new(sx, 0.0))
+                            find_scroll_chain_target(tree, hit, Point::new(sx, 0.0), Some(pos))
                                 .and_then(|id: NodeId| tree.get_node(id))
                                 .map(|scene_node: &SceneNode| {
                                     let metrics: ScrollAxisMetrics =
@@ -11018,7 +11136,7 @@ impl App {
                         } else {
                             false
                         };
-                        let is_2d: bool = find_scroll_chain_target(tree, hit, shifted)
+                        let is_2d: bool = find_scroll_chain_target(tree, hit, shifted, Some(pos))
                             .and_then(|id: NodeId| tree.get_node(id))
                             .map(|scene_node: &SceneNode| {
                                 let matrix_elems: ScrollAxisMetrics =
@@ -11061,12 +11179,14 @@ impl App {
             self.set_gesture_hold_secs(0.0);
             self.set_long_press_fired(false);
         }
-        let has_pressed: bool = self.get_scene().with_read(
-            |tree: &SceneTree| tree.get_focus().pressed_node().is_some(),
-            false,
-        );
-        if has_active_touch && has_pressed && !self.get_scrollbar_dragging() {
-            self.cancel_pressed_node_with_event();
+        if has_active_touch && !self.get_scrollbar_dragging() {
+            let has_pressed: bool = self.get_scene().with_read(
+                |tree: &SceneTree| tree.get_focus().pressed_node().is_some(),
+                false,
+            );
+            if has_pressed {
+                self.cancel_pressed_node_with_event();
+            }
         }
         let _: bool = self.get_context().set_swipe_drag_offset(0.0);
         if self.platform_kind() == PlatformKind::Headless {
@@ -11127,7 +11247,8 @@ impl App {
             self.get_scene().with_read(
                 |tree: &SceneTree| {
                     let hit: Option<NodeId> = self.get_layout_engine().hit_test(tree, pos);
-                    let chain_target: Option<NodeId> = find_scroll_chain_target(tree, hit, delta);
+                    let chain_target: Option<NodeId> =
+                        find_scroll_chain_target(tree, hit, delta, Some(pos));
                     if chain_target.is_some() {
                         return (chain_target, false);
                     }
@@ -11203,13 +11324,14 @@ impl App {
                     tree,
                     self.get_layout_engine().hit_test(tree, pointer_pos),
                     probe,
+                    Some(pointer_pos),
                 )
                 .or_else(|| {
                     let hovered: Option<NodeId> =
                         tree.get_focus().hovered_node().filter(|id: &NodeId| {
                             tree.get_node(*id).is_some() && tree.is_node_visible(*id)
                         });
-                    find_scroll_chain_target(tree, hovered, probe)
+                    find_scroll_chain_target(tree, hovered, probe, None)
                 });
                 if target.is_none() {
                     target = Self::find_fallback_vertical_scroll_node(tree, probe.get_y());
@@ -11292,7 +11414,7 @@ impl App {
             |tree: &SceneTree| {
                 let hit: Option<NodeId> = self.get_layout_engine().hit_test(tree, pos);
                 let hit_barrier: Option<NodeId> = GestureArena::find_overlay_barrier(tree, hit);
-                find_scroll_chain_target(tree, hit, delta)
+                find_scroll_chain_target(tree, hit, delta, Some(pos))
                     .or_else(|| {
                         prev_smooth_target.filter(|id: &NodeId| {
                             tree.is_node_interactive(*id)
@@ -11318,7 +11440,11 @@ impl App {
             return;
         }
         if allow_large_extent {
-            let cur_vel: Point = self.get_smooth_scroll_velocity();
+            let cur_vel: Point = if locked == prev_smooth_target {
+                self.get_smooth_scroll_velocity()
+            } else {
+                Point::default()
+            };
             let keep_vy: f32 = if cur_vel.get_y() * delta.get_y() > 0.0 {
                 cur_vel.get_y()
             } else {
@@ -11374,7 +11500,7 @@ impl App {
                         locked_target.filter(|id: &NodeId| tree.is_node_interactive(*id));
                     let mut cursor: Option<NodeId> = live_locked.or_else(|| {
                         let hit: Option<NodeId> = layout_engine.hit_test(tree, lookup_pos);
-                        find_scroll_chain_target(tree, hit, delta).or(hit)
+                        find_scroll_chain_target(tree, hit, delta, Some(lookup_pos)).or(hit)
                     });
                     if cursor.is_none() && allow_scene_fallback {
                         cursor = tree.get_focus().hovered_node().filter(|id: &NodeId| {
@@ -13661,7 +13787,7 @@ impl App {
             || self.get_guest_needs_redraw()
             || self.get_pending_full_redraw_reason() != FullRedrawReason::None;
         let reactive_us: u64 = Self::phase_lap_us(phase_mark);
-        if let Some(staged_dl) = swapped_display_list {
+        if let Some(mut staged_dl) = swapped_display_list {
             let effective_clear: Color = match staged_dl.get_commands().first() {
                 Some(DrawCommand::Clear(guest_clear)) => *guest_clear,
                 _ => clear,
@@ -13681,9 +13807,9 @@ impl App {
             let _: &mut FrameRenderParams = params
                 .set_clear_color(effective_clear)
                 .set_damage(DamageRegion::full());
-            let frame_stats: FrameStats = self
-                .get_mut_renderer()
-                .render_display_list(&staged_dl, &params)?;
+            let renderer: &mut Renderer = self.get_mut_renderer();
+            swap(renderer.get_mut_display_list(), &mut staged_dl);
+            let frame_stats: FrameStats = renderer.render_current_display_list(&params)?;
             let raster_us: u64 = Self::phase_lap_us(phase_mark);
             let presented: FrameStats = self.present_guest_rendered_frame(
                 frame_stats,

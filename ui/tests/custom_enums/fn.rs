@@ -469,3 +469,292 @@ fn custom_result_kanban_codeblock_markdown_find_token_and_inspector_enums() {
         (),
     );
 }
+
+#[test]
+fn all_13_additional_visual_enums_support_custom_variants_and_virtual_list_overrides() {
+    assert_copy_ord_hash::<AiDynamicTone>();
+    assert_copy_ord_hash::<AiDynamicButtonVariant>();
+    assert_copy_ord_hash::<AiDynamicTextStyle>();
+    assert_copy_ord_hash::<AiDynamicChartKind>();
+    assert_copy_eq_hash::<EuvChartKind>();
+    assert_copy_eq_hash::<EuvChartSymbol>();
+    assert_copy_eq_hash::<MermaidNodeShape>();
+    assert_copy_eq_hash::<MermaidEdgeStyle>();
+    assert_copy_ord_hash::<EuvDateRangePreset>();
+    assert_copy_eq_hash::<EuvRaytracePreset>();
+    assert_copy_ord_hash::<LogLevel>();
+    assert_copy_eq_hash::<VscodeGitStatus>();
+    let custom_tone: AiDynamicTone = AiDynamicTone::Custom(0x7C3AED);
+    let mapped_tone: EuvTone = map_ai_dynamic_tone(custom_tone);
+    assert!(matches!(mapped_tone, EuvTone::Custom(_)));
+    let custom_btn: AiDynamicButtonVariant = AiDynamicButtonVariant::Custom(0x2563EB);
+    assert!(matches!(
+        map_ai_dynamic_button_variant(custom_btn),
+        EuvButtonVariant::Custom(_)
+    ));
+    let custom_text_style: AiDynamicTextStyle = AiDynamicTextStyle::Custom {
+        size_px: 16,
+        bold: true,
+        mono: true,
+    };
+    assert_ne!(custom_text_style, AiDynamicTextStyle::Body);
+    let custom_ai_chart: AiDynamicChartKind = AiDynamicChartKind::Custom {
+        smooth: true,
+        area_opacity_pct: 40,
+    };
+    assert_ne!(custom_ai_chart, AiDynamicChartKind::Bar);
+    let mut symbol_dl: DisplayList = DisplayList::default();
+    draw_symbol(
+        &mut symbol_dl,
+        EuvChartSymbol::Custom("M 2 8 L 14 8 M 8 2 L 8 14"),
+        Point::new(12.0, 12.0),
+        5.0,
+        Color::hex(0x0EA5E9),
+        Color::hex(0xFFFFFF),
+    );
+    assert!(!symbol_dl.get_commands().is_empty());
+    let mut tb_dl: DisplayList = DisplayList::default();
+    draw_chart_toolbox_icon(
+        ChartToolboxIcon::Custom("M 2 8 L 14 8"),
+        Rect::new(0.0, 0.0, 24.0, 24.0),
+        &mut tb_dl,
+        Color::hex(0xF59E0B),
+    );
+    assert!(!tb_dl.get_commands().is_empty());
+    let custom_shape: MermaidNodeShape = MermaidNodeShape::Custom {
+        corner_radius_px: 10,
+        double_border: true,
+    };
+    let (m_sz, _): (Size, MermaidWrappedText) = mermaid_measure_node_box(custom_shape, "Custom");
+    assert!(m_sz.get_width() >= 94.0 && m_sz.get_height() >= 42.0);
+    let custom_edge: MermaidEdgeStyle = MermaidEdgeStyle::Custom {
+        stroke_width_tenths: 24,
+        dashed: true,
+        arrow_end: true,
+        arrow_start: true,
+    };
+    assert_ne!(custom_edge, MermaidEdgeStyle::Solid);
+    let anchor: EuvCalendarDate = EuvCalendarDate::new(2026, 6, 15);
+    let custom_preset: EuvDateRangePreset = EuvDateRangePreset::Custom {
+        label: "Last 14 Days",
+        days_back: 13,
+    };
+    assert_eq!(custom_preset.label(), "Last 14 Days");
+    let resolved_range: EuvDateRange = custom_preset.resolve(anchor);
+    assert_eq!(
+        resolved_range,
+        EuvDateRange::normalized(EuvCalendarDate::new(2026, 6, 2), anchor)
+    );
+    let custom_rt: EuvRaytracePreset = EuvRaytracePreset::Custom(7);
+    assert_eq!(raytrace_preset_label(custom_rt), "Custom");
+    let custom_log: LogLevel = LogLevel::Custom("AUDIT");
+    assert_eq!(EuvLogViewer::log_level_meta(custom_log).0, "AUDIT");
+    assert_eq!(EuvLogViewer::log_level_index(custom_log), 2);
+    let custom_git: VscodeGitStatus = VscodeGitStatus::Custom(Color::hex(0xFF33AA), "X");
+    assert_eq!(custom_git.badge_label(), Some("X"));
+    let pal: VscodeExplorerPalette = VscodeExplorerPalette::eva_defaults(ThemeMode::Dark);
+    assert_eq!(pal.color_for_git_status(custom_git), Color::hex(0xFF33AA));
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg
+        .set_window(WindowConfig::default().set_size(640, 480).clone())
+        .set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let chart_bg: Color = Color::hex(0x10B981);
+    let vlist_bg: Color = Color::hex(0x112233);
+    let vlist_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let vlist_cap: Rc<Cell<NodeId>> = Rc::clone(&vlist_ref);
+    let scroll_sig: Signal<f32> = Signal::new(0.0);
+    let _: NodeId = app.mount(move || {
+        let chart_node: NodeId = EuvChart::new(
+            "Custom Chart".to_string(),
+            EuvChartKind::Custom(chart_bg),
+            vec![
+                EuvChartPoint::new("A".to_string(), 10.0),
+                EuvChartPoint::new("B".to_string(), 25.0),
+            ],
+            tokens,
+        )
+        .mount();
+        let vlist_parts: EuvPartStyles = EuvPartStyles::new().with(
+            EuvUiPart::Content,
+            style! {
+                Space::Gap(Length::Number(6.0))
+            },
+        );
+        let handle: EuvVirtualListHandle = EuvVirtualList::new(10, 20.0, scroll_sig, tokens)
+            .viewport_height(120.0)
+            .style(style! {
+                Paint::Background(vlist_bg)
+            })
+            .parts(vlist_parts)
+            .mount_with_handle(|idx: usize| {
+                view! {
+                    text { { format!("R{idx}") } }
+                }
+            });
+        let vlist_id: NodeId = handle.root();
+        vlist_cap.set(vlist_id);
+        view! {
+            column {
+                { chart_node }
+                { vlist_id }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let actual_bg: Option<Color> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(vlist_ref.get())
+                .and_then(|n: &SceneNode| n.style_ref().get_paint().background_color())
+        },
+        None,
+    );
+    assert_eq!(actual_bg, Some(vlist_bg));
+}
+
+#[test]
+fn custom_mermaid_chart_symbol_and_ai_dynamic_variants_render_cleanly() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let eva: CodeThemePalette = CodeThemePalette::resolve(ThemeMode::Light);
+    let mut fc: MermaidFlowchart = MermaidFlowchart::default();
+    let _: &mut MermaidFlowchart = fc
+        .set_nodes(vec![
+            MermaidFlowNode::new(
+                "A".to_string(),
+                "Custom Double".to_string(),
+                MermaidNodeShape::Custom {
+                    corner_radius_px: 10,
+                    double_border: true,
+                },
+                None,
+            ),
+            MermaidFlowNode::new(
+                "B".to_string(),
+                "Custom Single".to_string(),
+                MermaidNodeShape::Custom {
+                    corner_radius_px: 4,
+                    double_border: false,
+                },
+                None,
+            ),
+        ])
+        .set_edges(vec![
+            MermaidFlowEdge::new(
+                "A".to_string(),
+                "B".to_string(),
+                "bi".to_string(),
+                MermaidEdgeStyle::Custom {
+                    stroke_width_tenths: 24,
+                    dashed: true,
+                    arrow_end: true,
+                    arrow_start: true,
+                },
+            ),
+            MermaidFlowEdge::new(
+                "B".to_string(),
+                "A".to_string(),
+                "solid".to_string(),
+                MermaidEdgeStyle::Custom {
+                    stroke_width_tenths: 14,
+                    dashed: false,
+                    arrow_end: true,
+                    arrow_start: false,
+                },
+            ),
+        ]);
+    let cmds: Vec<DrawCommand> = build_flowchart_commands(&fc, tokens, eva);
+    assert!(cmds.len() >= 4);
+    let mut empty_sym_dl: DisplayList = DisplayList::default();
+    draw_symbol(
+        &mut empty_sym_dl,
+        EuvChartSymbol::Custom(""),
+        Point::new(10.0, 10.0),
+        4.0,
+        Color::hex(0x10B981),
+        Color::hex(0xFFFFFF),
+    );
+    assert_eq!(empty_sym_dl.get_commands().len(), 2);
+    let spec: AiDynamicSpec = AiDynamicSpec::new(
+        AI_DYNAMIC_SCHEMA_VERSION,
+        "Custom Enums Spec".to_string(),
+        String::new(),
+        AiDynamicStateMap::new(),
+        AiDynamicNode::Column {
+            gap: 8.0,
+            padding: 8.0,
+            align: AiDynamicAlign::Stretch,
+            children: vec![
+                AiDynamicNode::Text {
+                    text: "Bold Mono Custom".to_string(),
+                    style: AiDynamicTextStyle::Custom {
+                        size_px: 15,
+                        bold: true,
+                        mono: true,
+                    },
+                    tone: AiDynamicTone::Custom(0x3B82F6),
+                },
+                AiDynamicNode::Text {
+                    text: "Plain Custom".to_string(),
+                    style: AiDynamicTextStyle::Custom {
+                        size_px: 6,
+                        bold: false,
+                        mono: false,
+                    },
+                    tone: AiDynamicTone::Custom(0x10B981),
+                },
+                AiDynamicNode::Button {
+                    label: "Custom Btn".to_string(),
+                    variant: AiDynamicButtonVariant::Custom(0xEF4444),
+                    full_width: false,
+                    disabled_expr: String::new(),
+                    on_click: Vec::new(),
+                },
+                AiDynamicNode::Chart {
+                    title: "Custom Area".to_string(),
+                    kind: AiDynamicChartKind::Custom {
+                        smooth: true,
+                        area_opacity_pct: 40,
+                    },
+                    data: vec![
+                        AiDynamicChartDatum::new("Q1".to_string(), 12.0, String::new()),
+                        AiDynamicChartDatum::new("Q2".to_string(), 28.0, String::new()),
+                    ],
+                    height: 160.0,
+                },
+                AiDynamicNode::Chart {
+                    title: "Custom Line".to_string(),
+                    kind: AiDynamicChartKind::Custom {
+                        smooth: false,
+                        area_opacity_pct: 0,
+                    },
+                    data: vec![
+                        AiDynamicChartDatum::new("Q1".to_string(), 5.0, String::new()),
+                        AiDynamicChartDatum::new("Q2".to_string(), 15.0, String::new()),
+                    ],
+                    height: 160.0,
+                },
+                AiDynamicNode::Collapsible {
+                    title: "Open Branch".to_string(),
+                    default_open: true,
+                    state_key: "open_branch".to_string(),
+                    children: vec![AiDynamicNode::Text {
+                        text: "Visible Child".to_string(),
+                        style: AiDynamicTextStyle::Body,
+                        tone: AiDynamicTone::Neutral,
+                    }],
+                },
+            ],
+        },
+    );
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(640, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).expect("create headless app");
+    let _: NodeId = app.mount(move || EuvAiDynamicUi::from_spec(spec.clone(), tokens).render());
+    let stats: FrameStats = app.step_frame().expect("step custom enums ui");
+    assert!(stats.get_layout_nodes() > 10);
+    ReactiveRuntime::reset();
+}

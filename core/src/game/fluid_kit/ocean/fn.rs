@@ -147,11 +147,128 @@ pub(crate) fn synthesize_jonswap_gerstner_waves(config: OceanConfig) -> Vec<Gers
     waves
 }
 
-/// Evaluates analytical Gerstner 3D displacement, exact tangents, unit normal, Jacobian, and foam mask.
+/// Precomputes time-invariant dispersion, wavenumber, and directional derivative constants for `waves` at `sim_time`.
 ///
 /// # Arguments
 ///
-/// - `&[GerstnerWaveComponent]` - Active directional wave train slice.
+/// - `&[GerstnerWaveComponent]` - Active directional Gerstner wave components.
+/// - `f32` - Gravitational acceleration in `m/s^2`.
+/// - `f32` - Elapsed simulation time in seconds.
+///
+/// # Returns
+///
+/// - `Vec<PreparedGerstnerWave>` - Precomputed wave records ready for tight per-vertex evaluation.
+pub(crate) fn prepare_gerstner_waves(
+    waves: &[GerstnerWaveComponent],
+    gravity: f32,
+    sim_time: f32,
+) -> Vec<PreparedGerstnerWave> {
+    let mut out: Vec<PreparedGerstnerWave> = Vec::with_capacity(waves.len());
+    for wave in waves.iter() {
+        let wl: f32 = wave.get_wavelength_m().max(0.05);
+        let k_val: f32 = TAU / wl;
+        let omega: f32 = (gravity * k_val).sqrt() * wave.get_speed_multiplier();
+        let dir: Vec2 = wave.get_direction();
+        let dx: f32 = dir.get_x();
+        let dz: f32 = dir.get_y();
+        let amp: f32 = wave.get_amplitude_m();
+        let steep: f32 = wave.get_steepness();
+        out.push(PreparedGerstnerWave {
+            dx,
+            dz,
+            k_val,
+            amp,
+            steep,
+            horiz_amp: steep / k_val,
+            k_amp: k_val * amp,
+            dx2: dx * dx,
+            dxz: dx * dz,
+            dz2: dz * dz,
+            time_phase: wave.get_phase_offset() - omega * sim_time,
+        });
+    }
+    out
+}
+
+/// Evaluates analytical Gerstner 3D displacement, exact surface normal, tangent basis, Jacobian, and foam mask from precomputed `PreparedGerstnerWave` records.
+///
+/// # Arguments
+///
+/// - `&[PreparedGerstnerWave]` - Precomputed wave records for the current timestamp.
+/// - `OceanConfig` - Active ocean configuration.
+/// - `f32` - Undisplaced horizontal X coordinate.
+/// - `f32` - Undisplaced horizontal Z coordinate.
+///
+/// # Returns
+///
+/// - `OceanSurfaceSample` - Exact analytical surface geometry and Jacobian foam sample.
+pub(crate) fn evaluate_gerstner_prepared(
+    prepared: &[PreparedGerstnerWave],
+    config: OceanConfig,
+    coord_x: f32,
+    coord_z: f32,
+) -> OceanSurfaceSample {
+    let safe_x: f32 = ocean_sanitize_f32(coord_x, 0.0);
+    let safe_z: f32 = ocean_sanitize_f32(coord_z, 0.0);
+    let mut disp_x: f32 = 0.0;
+    let mut disp_y: f32 = 0.0;
+    let mut disp_z: f32 = 0.0;
+    let mut dpx_dx: f32 = 1.0;
+    let mut dpy_dx: f32 = 0.0;
+    let mut dpz_dx: f32 = 0.0;
+    let mut dpx_dz: f32 = 0.0;
+    let mut dpy_dz: f32 = 0.0;
+    let mut dpz_dz: f32 = 1.0;
+    for wave in prepared.iter() {
+        let theta: f32 = wave.k_val * (wave.dx * safe_x + wave.dz * safe_z) + wave.time_phase;
+        let (sin_t, cos_t): (f32, f32) = theta.sin_cos();
+        let h_sin: f32 = wave.horiz_amp * sin_t;
+        disp_x -= h_sin * wave.dx;
+        disp_y += wave.amp * cos_t;
+        disp_z -= h_sin * wave.dz;
+        let steep_cos: f32 = wave.steep * cos_t;
+        let k_amp_sin: f32 = wave.k_amp * sin_t;
+        dpx_dx -= steep_cos * wave.dx2;
+        dpy_dx -= k_amp_sin * wave.dx;
+        dpz_dx -= steep_cos * wave.dxz;
+        dpx_dz -= steep_cos * wave.dxz;
+        dpy_dz -= k_amp_sin * wave.dz;
+        dpz_dz -= steep_cos * wave.dz2;
+    }
+    let tangent_x: Vec3 = Vec3::new(dpx_dx, dpy_dx, dpz_dx);
+    let tangent_z: Vec3 = Vec3::new(dpx_dz, dpy_dz, dpz_dz);
+    let normal: Vec3 = tangent_z.cross(tangent_x).normalize();
+    let jacobian: f32 = ocean_sanitize_f32(dpx_dx * dpz_dz - dpx_dz * dpz_dx, 1.0);
+    let foam_thresh: f32 = config.get_optics().get_foam_jacobian_threshold();
+    let fold_foam: f32 = if jacobian < foam_thresh {
+        ((foam_thresh - jacobian) / foam_thresh.max(0.1)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let crest_boost: f32 = (disp_y.max(0.0) * 0.25 * (1.0 - jacobian).max(0.0)).clamp(0.0, 0.45);
+    let foam_mask: f32 = (fold_foam + crest_boost).clamp(0.0, 1.0);
+    let displacement: Vec3 = Vec3::new(disp_x, disp_y, disp_z);
+    let displaced_position: Vec3 = Vec3::new(
+        safe_x + disp_x,
+        config.get_mean_water_level_y() + disp_y,
+        safe_z + disp_z,
+    );
+    OceanSurfaceSample::new(
+        displaced_position,
+        displacement,
+        normal,
+        tangent_x,
+        tangent_z,
+        jacobian,
+        foam_mask,
+    )
+}
+
+/// Evaluates analytical Gerstner 3D displacement, exact surface normal, tangent basis, Jacobian, and foam mask.
+///
+/// # Arguments
+///
+/// - `&[GerstnerWaveComponent]` - Active directional Gerstner wave components.
 /// - `OceanConfig` - Active ocean configuration.
 /// - `f32` - Elapsed simulation time in seconds.
 /// - `f32` - Undisplaced horizontal X coordinate.

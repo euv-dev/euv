@@ -378,9 +378,8 @@ fn e2e_fixture_d_first_attempt_timeout_and_clean_retry_classified_flaky() {
             ),
         ],
     );
-    let replayer: UiE2eReplayer = UiE2eReplayer::for_build("v0.45.0")
-        .with_max_retries(2)
-        .with_max_wait_frames(3);
+    let mut replayer: UiE2eReplayer = UiE2eReplayer::for_build("v0.45.0");
+    let _: &mut UiE2eReplayer = replayer.set_max_retries(2).set_max_wait_frames(3);
     let result: UiE2eResultV1 =
         replayer.replay_with_clean_retries(&flow, "run-flaky-1", |attempt: u32| {
             mount_orders_app("nav.orders", attempt >= 2, false)

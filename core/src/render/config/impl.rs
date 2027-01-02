@@ -66,22 +66,6 @@ impl RenderConfig {
         config_spec
     }
 
-    /// Configures an optional explicit frame-rate cap (`None` = uncapped maximum throughput).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base render configuration.
-    /// - `Option<u32>` - Optional explicit FPS cap, or `None` for uncapped throughput.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated render configuration.
-    #[must_use]
-    pub fn with_max_fps(mut self, max_fps: Option<u32>) -> Self {
-        self.set_max_fps(max_fps.unwrap_or(DEFAULT_MAX_FPS));
-        self
-    }
-
     /// Returns the configured optional frame-rate cap (`None` when uncapped).
     ///
     /// # Arguments
@@ -95,22 +79,6 @@ impl RenderConfig {
     pub fn max_fps_limit(&self) -> Option<u32> {
         let raw: u32 = self.get_max_fps();
         if raw == 0 { None } else { Some(raw) }
-    }
-
-    /// Configures the bounded in-flight frame queue depth clamped to `1..=MAX_ALLOWED_FRAMES_IN_FLIGHT`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base render configuration.
-    /// - `u32` - Desired maximum frames in flight.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated render configuration.
-    #[must_use]
-    pub fn with_max_frames_in_flight(mut self, max_frames_in_flight: u32) -> Self {
-        self.set_max_frames_in_flight(max_frames_in_flight.clamp(1, MAX_ALLOWED_FRAMES_IN_FLIGHT));
-        self
     }
 
     /// Creates a hybrid CPU-tile + GPU-compositor rendering configuration.

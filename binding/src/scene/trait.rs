@@ -55,6 +55,21 @@ pub trait ReactiveSceneHandleExt {
     where
         CallbackFn: FnMut() -> String + 'static;
 
+    /// Binds a zero-allocation reactive text writer closure reusing one persistent `String` scratch buffer on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target text node handle.
+    /// - `CallbackFn` - Writer closure formatting updated text into the provided `&mut String`.
+    ///
+    /// # Returns
+    ///
+    /// - `Effect` - Registered reactive effect updating `node_id` in place.
+    fn bind_text_into<CallbackFn>(&self, node_id: NodeId, writer: CallbackFn) -> Effect
+    where
+        CallbackFn: FnMut(&mut String) + 'static;
+
     /// Binds a reactive `Style` producer closure to `node_id` via a surgical `Effect`.
     ///
     /// # Arguments

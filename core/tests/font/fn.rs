@@ -2996,12 +2996,15 @@ fn canonical_line_baseline_offset_and_line_y_offset_align_mixed_height_glyphs_to
         quantize_physical_font_size(9999.0),
         GLYPH_DIRECT_RASTER_MAX_PX
     );
-    let latin: RasterizedGlyph =
-        RasterizedGlyph::new(8, 18, 9, vec![255u8; 8 * 18]).with_baseline_y(14);
-    let cjk: RasterizedGlyph =
-        RasterizedGlyph::new(16, 22, 16, vec![255u8; 16 * 22]).with_baseline_y(18);
-    let emoji: RasterizedGlyph =
-        RasterizedGlyph::new(18, 18, 18, vec![255u8; 18 * 18 * 4]).with_metrics(288, -1, 15);
+    let mut latin: RasterizedGlyph = RasterizedGlyph::new(8, 18, 9, vec![255u8; 8 * 18]);
+    let _: &mut RasterizedGlyph = latin.set_baseline_y(14);
+    let mut cjk: RasterizedGlyph = RasterizedGlyph::new(16, 22, 16, vec![255u8; 16 * 22]);
+    let _: &mut RasterizedGlyph = cjk.set_baseline_y(18);
+    let mut emoji: RasterizedGlyph = RasterizedGlyph::new(18, 18, 18, vec![255u8; 18 * 18 * 4]);
+    let _: &mut RasterizedGlyph = emoji
+        .set_advance_q4(288)
+        .set_bearing_x(-1)
+        .set_baseline_y(15);
     assert_eq!(emoji.get_advance_q4(), 288);
     assert_eq!(emoji.get_bearing_x(), -1);
     assert_eq!(emoji.get_baseline_y(), 15);

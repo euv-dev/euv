@@ -1675,14 +1675,14 @@ impl EuvDiffViewer {
                 let i18n_diff: UiI18nStrings = UiI18nStrings::use_global().get();
                 let btns: Vec<NodeId> = Context::with(ctx_mode.clone(), || {
                     let unified_btn: NodeId = if cur_mode == DiffViewMode::Unified {
-                        EuvButton::new(i18n_diff.get_diff_unified().clone(), tok)
+                        EuvButton::new(i18n_diff.get_diff_unified().to_string(), tok)
                             .small()
                             .on_click(move |_: &Event| {
                                 let _: bool = mode_sig.set_if_changed(DiffViewMode::Unified);
                             })
                             .mount()
                     } else {
-                        EuvButton::new(i18n_diff.get_diff_unified().clone(), tok)
+                        EuvButton::new(i18n_diff.get_diff_unified().to_string(), tok)
                             .outline()
                             .small()
                             .on_click(move |_: &Event| {
@@ -1691,14 +1691,14 @@ impl EuvDiffViewer {
                             .mount()
                     };
                     let sbs_btn: NodeId = if cur_mode == DiffViewMode::SideBySide {
-                        EuvButton::new(i18n_diff.get_diff_side_by_side().clone(), tok)
+                        EuvButton::new(i18n_diff.get_diff_side_by_side().to_string(), tok)
                             .small()
                             .on_click(move |_: &Event| {
                                 let _: bool = mode_sig.set_if_changed(DiffViewMode::SideBySide);
                             })
                             .mount()
                     } else {
-                        EuvButton::new(i18n_diff.get_diff_side_by_side().clone(), tok)
+                        EuvButton::new(i18n_diff.get_diff_side_by_side().to_string(), tok)
                             .outline()
                             .small()
                             .on_click(move |_: &Event| {
@@ -1708,7 +1708,7 @@ impl EuvDiffViewer {
                     };
                     vec![unified_btn, sbs_btn]
                 });
-                handle_mode.replace_children_safe(mode_host, btns);
+                handle_mode.replace_children_safe(mode_host, &btns);
             });
             Effect::new(move || {
                 let raw_mode: DiffViewMode = mode_sig.get();
@@ -1946,7 +1946,7 @@ impl EuvDiffViewer {
                     }
                     built
                 });
-                handle_body.replace_children_safe(body_host, rows);
+                handle_body.replace_children_safe(body_host, &rows);
             })
         });
         ctx.get_scene().with_write(
@@ -2087,7 +2087,7 @@ impl EuvDiffViewer {
     ///
     /// - `&str` - Raw source line text.
     /// - `&[DiffWordSpan]` - Inline word-level diff spans covering the exact bytes of `line_text`.
-    /// - `CodeLang` - Pre-resolved language hint for Eva tokenization.
+    /// - `&EuvCodeLanguage` - Language identifier for Eva tokenization.
     ///
     /// # Returns
     ///
@@ -2096,8 +2096,8 @@ impl EuvDiffViewer {
     pub fn intersect_diff_syntax_and_words(
         line_text: &str,
         word_spans: &[DiffWordSpan],
-        lang: CodeLang,
+        lang: &EuvCodeLanguage,
     ) -> Vec<(String, CodeTokenKind, bool)> {
-        intersect_diff_syntax_and_words(line_text, word_spans, lang)
+        intersect_diff_syntax_and_words(line_text, word_spans, lang.to_code_lang())
     }
 }

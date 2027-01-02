@@ -738,8 +738,13 @@ pub(crate) const fn fnv1a_mix_u64(mut hash: u64, value: u64) -> u64 {
 /// - `u64` - Deterministic row hash.
 #[must_use]
 pub(crate) fn hash_terminal_row(cells: &[TerminalCell]) -> u64 {
+    let blank: TerminalCell = TerminalCell::blank();
+    let mut trimmed_len: usize = cells.len();
+    while trimmed_len > 0 && cells[trimmed_len - 1] == blank {
+        trimmed_len -= 1;
+    }
     let mut hash: u64 = TERMINAL_FNV_OFFSET_BASIS;
-    for cell in cells.iter() {
+    for cell in cells[..trimmed_len].iter() {
         let fg_bits: u64 = match cell.fg_color() {
             Some(char_item) => {
                 0x0100_0000_u64

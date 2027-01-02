@@ -310,6 +310,20 @@ def evaluate_ratchet(
             f"Missing {len(missing_stress)} baseline stress scenarios: {', '.join(missing_stress)}"
         )
 
+    if not update_on_pass:
+        unbaselined_benches = sorted(set(curr_map.keys()) - set(base_map.keys()))
+        if unbaselined_benches:
+            violations.append(
+                f"Unbaselined {len(unbaselined_benches)} current benchmark(s) absent from baseline "
+                f"(refresh baseline with --update-on-pass): {', '.join(unbaselined_benches)}"
+            )
+        unbaselined_stress = sorted(set(curr_stress.keys()) - set(base_stress.keys()))
+        if unbaselined_stress:
+            violations.append(
+                f"Unbaselined {len(unbaselined_stress)} current stress scenario(s) absent from baseline "
+                f"(refresh baseline with --update-on-pass): {', '.join(unbaselined_stress)}"
+            )
+
     common_names = sorted(set(base_map.keys()) & set(curr_map.keys()))
     prev_geo = compute_geo_mean([base_map[n]["ops_per_sec"] for n in common_names])
     curr_geo = compute_geo_mean([curr_map[n]["ops_per_sec"] for n in common_names])
@@ -534,7 +548,29 @@ def run_self_test() -> int:
         )
         assert not ok_alloc, "zero-alloc regression must fail"
 
-        # Clean improvement with new benchmark/scenario must pass and update baseline.
+        # Unbaselined current benchmark or stress scenario must fail when update_on_pass is False.
+        write_json(
+            current,
+            {
+                "metrics": [
+                    {"name": "bench_a", "iterations": 10, "ns_per_op": 800_000.0, "ops_per_sec": 1250.0, "allocs_per_op": 0.0},
+                    {"name": "bench_b", "iterations": 10, "ns_per_op": 400_000.0, "ops_per_sec": 2500.0, "allocs_per_op": 4.0},
+                    {"name": "bench_c", "iterations": 10, "ns_per_op": 200_000.0, "ops_per_sec": 5000.0, "allocs_per_op": 0.0},
+                ],
+                "stress_matrix": {
+                    "entries": [
+                        {"name": "stress_ui_a", "latency": {"p50_us": 380.0, "p95_us": 580.0, "p99_us": 650.0, "mean_allocs_per_frame": 0.0}},
+                        {"name": "stress_ui_unbaselined", "latency": {"p50_us": 120.0, "p95_us": 150.0, "p99_us": 180.0, "mean_allocs_per_frame": 0.0}},
+                    ]
+                },
+            },
+        )
+        ok_unbaselined, _ = evaluate_ratchet(
+            current, baseline, False, "ubuntu-latest", "sha3_check", summary, platform_key="linux-x86_64"
+        )
+        assert not ok_unbaselined, "unbaselined current scenario must fail when not updating baseline"
+
+        # Clean improvement with new benchmark/scenario must pass and update baseline when update_on_pass is True.
         write_json(
             current,
             {

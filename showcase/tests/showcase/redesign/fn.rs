@@ -1057,9 +1057,9 @@ fn all_26_pages_and_mixed_cjk_english_symbols_hidpi_2x_painted_text_zero_overlap
     EuvOverlayStack::clear();
     EuvFullscreenContext::reset();
     UiThemeState::clear_provided();
-    let backend: HeadlessPlatform =
-        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default())
-            .with_refresh_rate_hz(60.0);
+    let mut backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
+    let _: &mut HeadlessPlatform = backend.set_refresh_rate_hz(60.0);
     let mut win_cfg: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win_cfg
         .set_size(1280, 900)
@@ -1115,9 +1115,9 @@ fn all_26_pages_and_mixed_cjk_english_symbols_hidpi_2x_painted_text_zero_overlap
     let mixed_html: &str = "<h2>HTML 预览 · Preview (25℃)</h2><p>中文与 <strong>English/Mix</strong> 符号：—…【测试】🚀</p><ul><li>条目 A/B</li><li>状态 ✓</li></ul>";
     for &(vp_w, vp_h) in [(390u32, 844u32), (1280u32, 900u32)].iter() {
         ReactiveRuntime::reset();
-        let w_backend: HeadlessPlatform =
-            HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default())
-                .with_refresh_rate_hz(60.0);
+        let mut w_backend: HeadlessPlatform =
+            HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
+        let _: &mut HeadlessPlatform = w_backend.set_refresh_rate_hz(60.0);
         let mut w_win: WindowConfig = WindowConfig::default();
         let _: &mut WindowConfig = w_win
             .set_size(vp_w, vp_h)
